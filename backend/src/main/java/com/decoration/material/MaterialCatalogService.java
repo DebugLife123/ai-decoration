@@ -60,7 +60,7 @@ public class MaterialCatalogService {
 
     public Page<CatalogMaterial> list(String region, String category, String query, String styleKey,
                                       boolean includeExpired, int page, int size, String sort) {
-        var where = new StringBuilder(" where m.admin_hidden = false and m.review_status = 'APPROVED' and c.is_demo = false");
+        var where = new StringBuilder(" where m.admin_hidden = false and m.review_status = 'APPROVED' and (c.is_demo = false or c.directory_sample)");
         where.append(" and not exists (select 1 from auth_users u where u.company_id = m.company_id and u.role = 'COMPANY_ADMIN' and u.account_status <> 'ACTIVE')");
         var args = new ArrayList<Object>();
         if (region != null && !region.isBlank()) {
@@ -90,7 +90,7 @@ public class MaterialCatalogService {
         queryArgs.add(size);
         queryArgs.add((long) (page - 1) * size);
         var rows = jdbc.query(
-                "select m.*, coalesce(p.name, c.name) as company_name, "
+                "select m.*, coalesce(p.name, c.name) || case when c.directory_sample then '（演示企业）' else '' end as company_name, "
                         + "p.public_contact_name as company_contact_name, p.public_contact_info as company_contact_info"
                         + BASE_FROM + where
                         + " order by " + order(sort) + " limit ? offset ?",
