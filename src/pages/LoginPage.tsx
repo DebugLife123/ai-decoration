@@ -4,7 +4,7 @@ import { authRequest, type AccountType, type AuthSession } from '../services/aut
 import { useAppStore } from '../stores/appStore';
 import { safeLoginDestination } from '../utils/loginDestination';
 import { toggleReferenceTheme, useReferenceTheme } from '../services/referenceTheme';
-import { Eye, EyeOff, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff, ArrowLeft, ArrowRight, DoorOpen } from 'lucide-react';
 import './LoginPage.css';
 
 type FormMode = 'login' | 'register';
@@ -51,7 +51,7 @@ export default function LoginPage() {
   const registering = mode === 'register';
   return <div className="reference-login">
     <header className="rl-header">
-      <Link to="/" className="rl-home" aria-label="返回简易装首页"><BrandMark />简易装</Link>
+      <div className="rl-brand-nav"><Link to="/" className="rl-back"><ArrowLeft size={27} aria-hidden="true" />返回官网</Link><Link to="/" className="rl-home" aria-label="简易装首页"><BrandMark />简易装</Link></div>
       <button type="button" className="rl-theme" aria-label="深色主题" aria-pressed={theme === 'dark'} onClick={(e) => void toggleReferenceTheme(e.currentTarget)}><img src={`/reference-design/header/${theme === 'dark' ? 'moon' : 'sun'}.svg`} alt="" /></button>
     </header>
     <main className="rl-layout"><ModelOrbit />
@@ -59,6 +59,10 @@ export default function LoginPage() {
         <p className="rl-eyebrow">ACCOUNT ACCESS</p>
         <h2 id="rl-heading">{registering ? '创建账号' : '欢迎回来'}</h2>
         <p className="rl-intro">{registering ? '注册后即可保存设计项目与创作记录。' : '登录后继续你的设计项目与创作记录。'}</p>
+        <div className="rl-demo">
+          <Link to={`/login/demo${location.search}`} className="rl-demo-link" aria-describedby="rl-demo-note"><DoorOpen size={23} aria-hidden="true" /><strong>使用演示账号登录</strong><span className="rl-demo-tag">免注册</span><ArrowRight size={21} aria-hidden="true" /></Link>
+          <small id="rl-demo-note">共享体验账号，请勿上传私人图纸或填写个人信息。</small>
+        </div>
         <div className="rl-modes" role="group" aria-label="登录或注册">
           <button type="button" disabled={pending} aria-pressed={!registering} aria-controls="rl-form" onClick={() => switchMode('login')}>邮箱登录</button>
           <button type="button" disabled={pending} aria-pressed={registering} aria-controls="rl-form" onClick={() => switchMode('register')}>注册账号</button>
@@ -80,7 +84,6 @@ export default function LoginPage() {
             <button className="rl-submit" type="submit" disabled={pending}>{pending ? '正在处理…' : registering ? '创建账号' : '登录'}<ArrowRight size={17} aria-hidden="true" /></button>
           </fieldset>
         </form>
-        <div className="rl-demo"><Link to={`/login/demo${location.search}`}>使用演示账号登录 <ArrowRight size={15} aria-hidden="true" /></Link><small>共享账号，请勿上传私人图纸或填写个人信息。</small></div>
         <div className="rl-foot"><Link to="/admin/login">后台管理入口 <span aria-hidden="true">↗</span></Link></div>
       </div></section>
     </main>

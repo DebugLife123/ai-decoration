@@ -8,6 +8,9 @@
 .reference-login .rl-header > * { pointer-events:auto; }
 .reference-login .rl-home { display:flex; align-items:center; gap:11px; font-size:25px; font-weight:600; color:white; text-decoration:none; }
 .reference-login .rl-home svg { width:43px; height:43px; }
+.rl-brand-nav { display:flex; align-items:center; gap:15px; }
+.reference-login .rl-back { min-height:44px; display:inline-flex; align-items:center; gap:8px; padding:0 12px 0 8px; color:white; background:#14232ed9; border:1px solid #ffffff65; border-radius:6px; font-size:14px; font-weight:650; text-decoration:none; }
+.reference-login .rl-back:hover { background:#243c4c; border-color:white; }
 .reference-login .rl-theme { width:44px; height:44px; display:grid; place-items:center; background:transparent; border:0; }
 .reference-login .rl-theme img { width:20px; height:20px; }
 [data-reference-theme='dark'] .reference-login .rl-theme img { filter:brightness(0) invert(1); }
@@ -81,7 +84,15 @@
 .reference-login .rl-token { transform:rotate(calc(-1 * var(--angle))); }
 .reference-login * { transition:none!important; }
 }
-.rl-demo { margin-top: 18px; display: grid; gap: 5px; }
-.rl-demo a { display: inline-flex; align-items: center; gap: 8px; width: fit-content; color: inherit; font-weight: 650; }
-.rl-demo small { opacity: .72; font-size: 12px; }
+.rl-demo { margin:0 0 22px; display:grid; gap:8px; }
+.rl-demo-link { min-height:52px; padding:10px 16px; display:flex; align-items:center; gap:10px; background:#164d6a; color:white; border-radius:6px; text-decoration:none; }
+.rl-demo-link:hover, .rl-demo-link:focus-visible { background:#0c3e59; color:white; }
+.rl-demo-link strong { font-size:16px; }
+.rl-demo-link svg:last-child { margin-inline-start:auto; }
+.rl-demo-tag { font-size:11px; padding:2px 6px; border:1px solid #a9d7e5; border-radius:3px; white-space:nowrap; }
+[data-reference-theme='dark'] .rl-demo-link { background:#afe0ee; color:#103546; }
+[data-reference-theme='dark'] .rl-demo-link:hover { background:#cff0fa; }
+[data-reference-theme='dark'] .rl-demo-tag { border-color:#507b8b; }
+.rl-demo small { color:var(--soft); font-size:12px; line-height:1.5; }
+@media(max-width:600px) { .reference-login .rl-visual { height:195px; } .reference-login .model-orbit { height:210px; margin-top:48px; } .reference-login .rl-panel { padding-top:24px; } .reference-login .rl-brand-nav { gap:10px; } .reference-login .rl-home { gap:4px; font-size:19px; } .reference-login .rl-home svg { width:32px; height:32px; } }
 .rl-demo-status { min-height: 100svh; display: grid; align-content: center; justify-items: center; gap: 16px; }
