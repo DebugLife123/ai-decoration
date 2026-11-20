@@ -11,9 +11,16 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.RequestParam;
+
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
+@Validated
 @RestController
 @RequestMapping("/api/v1/companies")
 public class PublicCompanyController {
@@ -23,6 +30,12 @@ public class PublicCompanyController {
     public PublicCompanyController(PublicCompanyService companies, BusinessAssetService assets) {
         this.companies = companies;
         this.assets = assets;
+    }
+
+    @GetMapping
+    public ApiResponse<PublicCompanyDtos.DirectoryPage> list(@RequestParam(defaultValue = "") @Size(max = 120) String query,
+            @RequestParam(defaultValue = "1") @Min(1) int page, @RequestParam(defaultValue = "12") @Min(1) @Max(50) int size) {
+        return ApiResponse.success(companies.list(query, page, size));
     }
 
     @GetMapping("/{companyId}")

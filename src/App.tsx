@@ -14,6 +14,7 @@ import InspirationPage from './pages/InspirationPage';
 import WorkspacePage from './pages/WorkspacePage';
 import ProjectsPage from './pages/ProjectsPage';
 import MaterialsPage from './pages/MaterialsPage';
+import CompanyDirectoryPage from './pages/CompanyDirectoryPage';
 import CaseCatalogPage from './pages/CaseCatalogPage';
 import BudgetPage from './pages/BudgetPage';
 import SubscriptionPage from './pages/SubscriptionPage';
@@ -109,7 +110,8 @@ function App() {
           <Route path="/canvas/:id" element={<CanvasRoute><CanvasPage /></CanvasRoute>} />
           <Route path="/projects" element={<RoleRoute role="consumer"><ProjectsPage /></RoleRoute>} />
           <Route path="/materials" element={<PublicDisplayRoute><MaterialsPage /></PublicDisplayRoute>} />
-          <Route path="/cases" element={<PublicDisplayRoute><CaseCatalogPage /></PublicDisplayRoute>} />
+          <Route path="/cases" element={<PublicDisplayRoute><CompanyDirectoryPage /></PublicDisplayRoute>} />
+          <Route path="/cases/projects" element={<PublicDisplayRoute><CaseCatalogPage /></PublicDisplayRoute>} />
           <Route path="/companies/:companyId" element={<PublicDisplayRoute><CompanyPage /></PublicDisplayRoute>} />
           <Route path="/notifications" element={<RoleRoute role="consumer"><NotificationsPage /></RoleRoute>} />
           <Route path="/business/notifications" element={<RoleRoute role="business"><NotificationsPage /></RoleRoute>} />

@@ -15,7 +15,7 @@ type RoomBounds = { x: number; y: number; width: number; height: number };
 type RoomEvidence = { type: string; detail: string };
 type IdentifiedRoom = { id?: string; name: string; description: string; suggestedName?: string; confidence?: number | null; status?: 'confirmed' | 'identified' | 'unknown'; evidence?: RoomEvidence[]; adjacentTo?: string[]; bounds?: RoomBounds | null };
 type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
-type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; referenceAssetId?: string };
+type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
 type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
 type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string };
 type ImageResult = { imageUrl: string };
@@ -400,6 +400,9 @@ function updateGenerationJob(job: GenerationJob, updates: Partial<GenerationJob>
 }
 
 function validateStyleReference(request: GenerateRequest) {
+  if (request.styleReferenceImage !== undefined && (typeof request.styleReferenceImage !== 'string' || request.styleReferenceImage.length > 4 * 1024 * 1024 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(request.styleReferenceImage))) {
+    throw new Error('灵感参考图格式或大小无效。');
+  }
   const style = getWholeHomeStyle(request.style);
   if (style) {
     if (request.templateId !== undefined && request.templateId !== style.id) throw new Error('模板与当前风格不一致，请重新选择风格模板。');
@@ -427,7 +430,7 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
   };
   const libraryStyle = validateStyleReference(request);
   const stylePrompt = libraryStyle ? wholeHomePrompt(libraryStyle) : stylePrompts[request.style] || stylePrompts.modern;
-  const styleReference = libraryStyle ? new Blob([await readFile(resolve(process.cwd(), 'public', `.${libraryStyle.reference.image}`))], { type: 'image/jpeg' }) : undefined;
+  const styleReference = request.styleReferenceImage ? imageBlob(request.styleReferenceImage) : libraryStyle ? new Blob([await readFile(resolve(process.cwd(), 'public', `.${libraryStyle.reference.image}`))], { type: 'image/jpeg' }) : undefined;
   const common = `第一张输入图是完整户型结构依据，只用于确认全屋外轮廓、房间位置、方向、邻接关系、墙体、门窗和固定设施。若存在第二张输入图，它是目标空间的原始裁剪图，只用于确认该空间的局部墙体、门窗、固定设施和比例。${styleReference ? '最后一张输入图是风格参考图，只提取材质、配色、家具轮廓与光线，绝不能使用其户型结构。' : ''}所有结构输入图都必须服从原始户型图；若文字摘要与图片冲突，以图片中可见结构为准。识别结构摘要：${analysis}\n基于同一套住宅户型，保持${request.style}风格并统一材质色彩。${stylePrompt}\n用户补充偏好：${request.prompt || '无'}。${libraryStyle ? libraryStyle.negativePrompt : ''}不得移动、增删或合并墙体、门窗和房间，不得改变空间比例及房间连接；家具只放在对应房间可用区域内，不遮挡门窗和主要动线；不确定结构不要擅自补造。这是室内设计效果图，不是施工图；画面真实、完整、适合方案沟通。不要文字、水印或人物。`;
   if (!job?.cover) updateGenerationJobIfPresent(job, { analysis, totalRooms: selectedRooms.length, stage: 'cover-generation', message: '正在生成全屋总览。' });
   const cover = job?.cover ? { imageUrl: job.cover } : await edit(config, request.floorPlan, `${common}基于第一张完整户型图生成一张严格对应原户型布局的全屋俯视轴测室内效果图。保持原图上下左右方位和各房间相对位置，完整呈现各房间分隔与连接，不要改成新的户型，不要裁掉边缘空间。`, { ...context, stage: 'cover-generation' }, styleReference);

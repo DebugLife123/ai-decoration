@@ -183,7 +183,7 @@ public class BusinessAssetService {
                         join company_profiles p on p.company_id = c.id
                         join business_assets a on a.company_id = c.id
                             and (a.id = p.logo_asset_id or a.id = p.storefront_asset_id)
-                        where c.id = ? and c.is_demo = false and a.id = ?
+                        where c.id = ? and (c.is_demo = false or c.directory_sample) and a.id = ?
                           and not exists (select 1 from auth_users u where u.company_id = c.id and u.role = 'COMPANY_ADMIN' and u.account_status <> 'ACTIVE')
                           and (a.media_type like 'image/%' or lower(a.file_name) like '%.bmp')
                         """, rs -> rs.next() ? storedAsset(rs.getString("file_name"), rs.getString("object_key"), rs.getString("media_type")) : null,

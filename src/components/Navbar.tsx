@@ -14,7 +14,7 @@ const creationItems: NavItem[] = [
 ];
 const resourceItems: NavItem[] = [
   { path: '/materials', label: '材料库', detail: '发现适合你的装修材料', icon: <Image /> },
-  { path: '/cases', label: '认证企业案例', detail: '浏览真实空间与设计案例', icon: <Building2 /> },
+  { path: '/cases', label: '认证企业案例', detail: '查看企业介绍、服务和业务联系方式', icon: <Building2 /> },
   { path: '/budget', label: '预算试算', detail: '让每一份预算心中有数', icon: <Calculator /> },
 ];
 const businessItems: NavItem[] = [

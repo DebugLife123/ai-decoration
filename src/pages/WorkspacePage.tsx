@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { readImage, takeInspirationPlan, type PlanImageMeta } from '../services/inspirationPlan';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAppStore, type DesignStyle } from '../stores/appStore';
 import { analyzeFloorPlan, editRoomImage, generateDesign, resumeGenerationJob, retryGenerationRooms, toSupportedImageDataUrl, type GenerationJob, type IdentifiedRoom, type PlanSource } from '../services/aiClient';
@@ -14,10 +15,9 @@ import './WorkspacePage.css';
 
 type Stage = 1 | 2 | 3 | 4;
 type UploadedFile = { name: string; size: string; preview: string };
-type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
 type WorkKind = 'recognizing' | 'generating' | null;
 type GenerationInput = { analysis: string; rooms: IdentifiedRoom[]; selectedRooms: string[] };
-type GenerationContext = { floorPlan: string; source: PlanSource; style: DesignStyle; imageMeta?: PlanImageMeta };
+type GenerationContext = { floorPlan: string; source: PlanSource; style: DesignStyle; imageMeta?: PlanImageMeta; styleReferenceImage?: string };
 type GeneratePlanRunner = (input: GenerationInput, taskId: string, baseProject: Project, context?: GenerationContext) => Promise<void>;
 type ReportResult = { name: string; imageUrl: string; review?: { status: 'pass' | 'check' | 'unverified'; note: string }; versions?: RoomImageVersion[]; currentVersionId?: string };
 const styleNotes: Partial<Record<DesignStyle, string>> = {
@@ -33,28 +33,6 @@ const reportDetails: Record<string, { subtitle: string; principles: { title: str
 const styleOptions = templates.map((template) => ({ ...template, key: template.styleKey, name: template.style, note: styleNotes[template.styleKey] ?? template.style, details: reportDetails[template.styleKey] ?? { subtitle: template.analysis, principles: template.ruleItems.map((item) => ({ title: item.label, body: item.value })), notes: ['效果图用于方案沟通，实际尺寸、材质与结构请结合现场复核。'] } }));
 function formatSize(bytes: number) { return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`; }
 function newId() { return createId(); }
-function readImage(file: File) { return new Promise<{ data: string; meta: PlanImageMeta }>((resolve, reject) => {
-  if (!file.type.startsWith('image/')) return reject(new Error('请上传 PNG、JPG 或 WEBP 户型图片；CAD/PDF 需先导出为图片。'));
-  const reader = new FileReader();
-  reader.onerror = () => reject(new Error('图片读取失败，请重新选择。'));
-  reader.onload = () => {
-    const image = new Image();
-    image.onerror = () => reject(new Error('图片无法解码，请另存为 PNG 或 JPG 后重试。'));
-    image.onload = () => {
-      const scale = Math.min(1, 2560 / Math.max(image.naturalWidth, image.naturalHeight));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      const context = canvas.getContext('2d');
-      if (!context) return reject(new Error('图片处理失败，请重新选择户型图。'));
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      resolve({ data: canvas.toDataURL('image/jpeg', 0.92), meta: { sourceWidth: image.naturalWidth, sourceHeight: image.naturalHeight, sentWidth: canvas.width, sentHeight: canvas.height, sourceBytes: file.size } });
-    };
-    image.src = String(reader.result);
-  };
-  reader.readAsDataURL(file);
-}); }
-
 function makeRoomReferenceCrop(source: string, bounds: NonNullable<IdentifiedRoom['bounds']>) {
   return new Promise<string>((resolve, reject) => {
     const image = new Image();
@@ -512,14 +490,14 @@ export default function WorkspacePage() {
   };
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => { void selectFile(event.target.files?.[0]); event.target.value = ''; };
   const handleDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); void selectFile(event.dataTransfer.files[0]); };
-  const runRecognition = async () => {
-    if (!imageData) { setMessage('请先上传户型图片。'); return; }
-    setWorkElapsed(0); setWorkKind('recognizing'); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setMessage('');
+  const runRecognition = async (planImage = imageData, meta = imageMeta, styleReferenceImage?: string) => {
+    if (!planImage) { setMessage('请先上传户型图片。'); return; }
+    setStage(2); setWorkElapsed(0); setWorkKind('recognizing'); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setMessage('');
     const now = new Date().toISOString();
     const persistentProjectId = newId();
     let taskId = newId();
     let task: GenerationTask = { id: taskId, mode: 'floorplan', style: workflowStyle, prompt: `${sourceType} floor plan recognition and whole-home generation`, status: 'generating', stage: 'recognizing', startedAt: now };
-    const project: Project = { id: persistentProjectId, name: `${activeStyle.name}全屋方案`, spaceType: sourceType === 'cad' ? 'CAD 全屋设计' : '户型图全屋设计', style: workflowStyle, createdAt: now, updatedAt: now, status: 'generating', floorPlanUrl: imageData, photoUrls: [], versions: [], tasks: [], materialIds: [] };
+    const project: Project = { id: persistentProjectId, name: `${activeStyle.name}全屋方案`, spaceType: sourceType === 'cad' ? 'CAD 全屋设计' : '户型图全屋设计', style: workflowStyle, createdAt: now, updatedAt: now, status: 'generating', floorPlanUrl: planImage, photoUrls: [], versions: [], tasks: [], materialIds: [] };
     let persistedProject: Project;
     try {
       persistedProject = await persistWorkspaceProject(project);
@@ -546,12 +524,12 @@ export default function WorkspacePage() {
       }, { replace: true });
       await loadProjects();
     } catch (error) {
-      setWorkKind(null);
+      setStage(1); setWorkKind(null);
       setMessage(error instanceof Error ? `项目初始化失败：${error.message}` : '项目初始化失败，请稍后重试。');
       return;
     }
     try {
-      const result = await analyzeFloorPlan(imageData, sourceType, imageMeta || undefined);
+      const result = await analyzeFloorPlan(planImage, sourceType, meta || undefined);
       await updatePersistentGenerationTask(taskId, { stage: 'generating', progress: 20, message: '户型空间识别完成，正在准备全屋效果图', completedRooms: 0, totalRooms: result.rooms.length, partialResult: { analysis: result.analysis, rooms: result.rooms } });
       const selected = result.rooms.map((room) => room.name);
       setRooms(result.rooms);
@@ -560,7 +538,7 @@ export default function WorkspacePage() {
       if (!hasPersistentWorkspaceSession()) {
         void saveRunningSnapshot({
           id: taskId, taskId, projectId: persistentProjectId, style: workflowStyle, source: sourceType,
-          floorPlan: imageData, analysis: result.analysis, rooms: result.rooms, selectedRooms: selected,
+          floorPlan: planImage, analysis: result.analysis, rooms: result.rooms, selectedRooms: selected,
           stage: 'generating', progress: 20, completedRooms: 0, totalRooms: result.rooms.length,
           updatedAt: new Date().toISOString(),
         }).catch(() => undefined);
@@ -571,7 +549,7 @@ export default function WorkspacePage() {
       await persistWorkspaceProject(persistedProject).catch((error: unknown) => {
         console.warn('Could not persist the generation-stage checkpoint; continuing the active workflow.', error);
       });
-      await generatePlan({ analysis: result.analysis, rooms: result.rooms, selectedRooms: selected }, taskId, persistedProject);
+      await generatePlan({ analysis: result.analysis, rooms: result.rooms, selectedRooms: selected }, taskId, persistedProject, { floorPlan: planImage, source: sourceType, style: workflowStyle, imageMeta: meta || undefined, styleReferenceImage });
     }
     catch (error) {
       console.error('Floor-plan recognition failed:', error);
@@ -587,12 +565,12 @@ export default function WorkspacePage() {
     const planImage = context?.floorPlan || imageData;
     const planSource = context?.source || sourceType;
     const planStyle = context?.style || workflowStyle;
-    const planTemplate = styleOptions.find((style) => style.key === planStyle);
+    const planTemplate = styleOptions.find(style => style.id === searchParams.get('template') && style.key === planStyle) ?? styleOptions.find((style) => style.key === planStyle);
     if (!planImage) { setMessage('请先上传户型图片。'); setStage(1); return; }
     activeTaskRef.current = taskId;
     setWorkElapsed(0); setWorkKind('generating'); setGenerationProgress(null); setMessage(''); setResults([]); setStage(2);
     const sourcePrompt = planSource === 'cad' ? '输入来源为 CAD 导出的住宅平面图，严格参考图中墙体、门窗和尺寸标注。' : '输入来源为住宅户型图，严格参考图中可见的房间边界与空间连接。';
-    const prompt = [sourcePrompt, planTemplate?.prompt, ...(planStyle === routeStyle ? preferences : []).map(([label, value]) => `${label}:${value}`), `户型识别结果：${input.analysis}`, `识别空间：${input.rooms.map((room) => `${room.name}${room.suggestedName ? `（候选：${room.suggestedName}）` : ''}（${room.description}；${room.evidence?.map((item) => item.detail).join('、') || '无额外可见证据'}）`).join('；')}`].filter(Boolean).join('。');
+    const prompt = [sourcePrompt, planTemplate?.prompt, planStyle === routeStyle && searchParams.get('brief')?.slice(0, 420), ...(planStyle === routeStyle ? preferences : []).map(([label, value]) => `${label}:${value}`), `户型识别结果：${input.analysis}`, `识别空间：${input.rooms.map((room) => `${room.name}${room.suggestedName ? `（候选：${room.suggestedName}）` : ''}（${room.description}；${room.evidence?.map((item) => item.detail).join('、') || '无额外可见证据'}）`).join('；')}`].filter(Boolean).join('。');
     try {
       const roomReferenceImages = await Promise.all(input.rooms.filter((room) => input.selectedRooms.includes(room.name) && room.bounds).map(async (room) => ({ name: room.name, image: await makeRoomReferenceCrop(planImage, room.bounds!) })));
       let progressQueue = Promise.resolve();
@@ -624,7 +602,7 @@ export default function WorkspacePage() {
       await updatePersistentGenerationTask(taskId, { stage: 'generating', progress: 25, message: '正在生成全屋总览和分空间效果图', completedRooms: 0, totalRooms: input.selectedRooms.length });
       let result: Awaited<ReturnType<typeof generateDesign>>;
       try {
-        result = await generateDesign({ mode: 'floorplan', style: planStyle, templateId: planTemplate?.id, referenceAssetId: planTemplate?.referenceAssetId, prompt, floorPlan: planImage, imageMeta: context?.imageMeta || imageMeta || undefined, source: planSource, analysis: input.analysis, rooms: input.rooms, selectedRooms: input.selectedRooms, roomReferenceImages, taskId }, reportProgress);
+        result = await generateDesign({ mode: 'floorplan', style: planStyle, styleReferenceImage: context?.styleReferenceImage, templateId: planTemplate?.id, referenceAssetId: planTemplate?.referenceAssetId, prompt, floorPlan: planImage, imageMeta: context?.imageMeta || imageMeta || undefined, source: planSource, analysis: input.analysis, rooms: input.rooms, selectedRooms: input.selectedRooms, roomReferenceImages, taskId }, reportProgress);
       } catch (error) {
         // The gateway keeps one job per task id. When this task already has a job (a second
         // resume submitting it again), attach to that job instead of failing the run.
@@ -680,6 +658,17 @@ export default function WorkspacePage() {
     finally { setWorkKind(null); }
   };
   useEffect(() => { generatePlanRef.current = generatePlan; });
+  const uploadToken = searchParams.get('upload');
+  const startPreparedPlan = useEffectEvent((token: string | null) => {
+    const prepared = takeInspirationPlan(token);
+    if (!prepared) return;
+    setFile({ name: prepared.name, size: formatSize(prepared.bytes), preview: prepared.data });
+    setImageData(prepared.data);
+    setImageMeta(prepared.meta);
+    void runRecognition(prepared.data, prepared.meta, prepared.styleReferenceImage);
+  });
+  useEffect(() => { startPreparedPlan(uploadToken); }, [uploadToken]);
+
   const retryFailedRooms = async () => {
     if (!generationJobId || !results[0]) return;
     const record = history.find((item) => item.id === activeHistoryId);

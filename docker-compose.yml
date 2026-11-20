@@ -19,6 +19,7 @@ services:
     image: ${BACKEND_IMAGE:-wyx-decoration-backend:local}
     environment:
       CREDIT_GATEWAY_SECRET: ${CREDIT_GATEWAY_SECRET:-}
+      APP_DIRECTORY_INSTALL_SAMPLES: ${APP_DIRECTORY_INSTALL_SAMPLES:-false}
       SERVER_PORT: 8080
       DATABASE_URL: jdbc:postgresql://postgres:5432/decoration
       DATABASE_USERNAME: decoration

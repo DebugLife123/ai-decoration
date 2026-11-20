@@ -93,4 +93,4 @@ deploy_production:
     if ($policy -ne "unless-stopped") { throw "Unexpected restart policy: $policy" }
     docker compose @composeArgs ps
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PROJECT_PATH == "wyxgroup/decoration" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
