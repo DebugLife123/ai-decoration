@@ -81,3 +81,7 @@
 .reference-login .rl-token { transform:rotate(calc(-1 * var(--angle))); }
 .reference-login * { transition:none!important; }
 }
+.rl-demo { margin-top: 18px; display: grid; gap: 5px; }
+.rl-demo a { display: inline-flex; align-items: center; gap: 8px; width: fit-content; color: inherit; font-weight: 650; }
+.rl-demo small { opacity: .72; font-size: 12px; }
+.rl-demo-status { min-height: 100svh; display: grid; align-content: center; justify-items: center; gap: 16px; }

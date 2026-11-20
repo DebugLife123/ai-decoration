@@ -31,7 +31,7 @@ export default function LoginPage() {
     setPending(true);
     try {
       const session = mode === 'login'
-        ? await authRequest<AuthSession>('/api/v1/auth/login', { email, password, accountType: accountType.toUpperCase() })
+        ? await authRequest<AuthSession>('/api/v1/auth/login', { email: accountType === 'personal' && email.trim() === 'yanshi' ? 'yanshi@example.invalid' : email, password, accountType: accountType.toUpperCase() })
         : await authRequest<AuthSession>('/api/v1/auth/register', { email, password, displayName, accountType, companyName: accountType === 'business' ? companyName : undefined });
       setAuthSession(session);
       const next = new URLSearchParams(location.search).get('next');
@@ -71,7 +71,7 @@ export default function LoginPage() {
             </fieldset>
             {registering && <label className="rl-field">称呼<input name="displayName" autoComplete="name" placeholder="怎么称呼你" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required pattern=".*\S.*" maxLength={120} /></label>}
             {registering && accountType === 'business' && <label className="rl-field">企业名称<input name="companyName" autoComplete="organization" placeholder="请输入企业名称" value={companyName} onChange={(e) => setCompanyName(e.target.value)} required pattern=".*\S.*" maxLength={160} /></label>}
-            <label className="rl-field">邮箱地址<input name="email" type="email" autoComplete="username" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={320} /></label>
+            <label className="rl-field">{registering || accountType === 'business' ? '邮箱地址' : '邮箱或演示账号'}<input name="email" type={registering || accountType === 'business' ? 'email' : 'text'} autoCapitalize="none" autoComplete="username" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={320} /></label>
             <div className="rl-field"><label htmlFor="rl-password">密码</label><div className="rl-password">
               <input id="rl-password" name="password" type={visible ? 'text' : 'password'} autoComplete={registering ? 'new-password' : 'current-password'} placeholder={registering ? '至少 8 位字符' : '请输入密码'} minLength={registering ? 8 : undefined} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} required />
               <button type="button" aria-label="显示密码" aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button>
@@ -80,6 +80,7 @@ export default function LoginPage() {
             <button className="rl-submit" type="submit" disabled={pending}>{pending ? '正在处理…' : registering ? '创建账号' : '登录'}<ArrowRight size={17} aria-hidden="true" /></button>
           </fieldset>
         </form>
+        <div className="rl-demo"><Link to={`/login/demo${location.search}`}>使用演示账号登录 <ArrowRight size={15} aria-hidden="true" /></Link><small>共享账号，请勿上传私人图纸或填写个人信息。</small></div>
         <div className="rl-foot"><Link to="/admin/login">后台管理入口 <span aria-hidden="true">↗</span></Link></div>
       </div></section>
     </main>

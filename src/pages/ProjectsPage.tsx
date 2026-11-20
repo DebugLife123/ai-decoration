@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../stores/appStore';
 import { hasPersistentWorkspaceSession, listActiveGenerationTasks, workspaceDataAdapter, type RemoteGenerationTask } from '../services/workspaceData';
@@ -143,6 +143,14 @@ export default function ProjectsPage() {
 
   const closeDrawer = () => setDrawerId(null);
 
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (!deleteTarget || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [deleteTarget]);
+
   const confirmDelete = () => {
     if (!deleteTarget) return;
     removeProject(deleteTarget.id);
@@ -286,6 +294,6 @@ export default function ProjectsPage() {
       </aside>
     </div>}
 
-    {deleteTarget && <div className="project-dialog-backdrop" role="presentation" onClick={() => setDeleteTarget(null)}><div className="project-dialog" role="dialog" aria-modal="true" aria-label="删除项目确认" onClick={(event) => event.stopPropagation()}><button className="dialog-close" onClick={() => setDeleteTarget(null)} aria-label="取消删除"><Icon name="close" /></button><span className="dialog-kicker">REMOVE PROJECT</span><h2>删除“{deleteTarget.name}”？</h2><p>项目、方案版本与生成记录会一并删除，且无法恢复。</p><div className="dialog-actions"><button className="detail-button" onClick={() => setDeleteTarget(null)}>取消</button><button className="detail-button danger solid" onClick={confirmDelete}><Icon name="trash" />确认删除</button></div></div></div>}
+    {deleteTarget && <dialog ref={deleteDialog} className="project-dialog" aria-label="删除项目确认" onCancel={() => setDeleteTarget(null)} onClick={event => { if (event.target === event.currentTarget) { const r = event.currentTarget.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) setDeleteTarget(null); } }}><button className="dialog-close" onClick={() => setDeleteTarget(null)} aria-label="取消删除"><Icon name="close" /></button><span className="dialog-kicker">REMOVE PROJECT</span><h2>删除“{deleteTarget.name}”？</h2><p>项目、方案版本与生成记录会一并删除，且无法恢复。</p><div className="dialog-actions"><button className="detail-button" onClick={() => setDeleteTarget(null)}>取消</button><button className="detail-button danger solid" onClick={confirmDelete}><Icon name="trash" />确认删除</button></div></dialog>}
   </div>;
 }

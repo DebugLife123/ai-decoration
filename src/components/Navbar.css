@@ -122,9 +122,13 @@
   .jyz-header .account-popover { position: fixed; top: 76px; right: 12px; width: min(292px, calc(100vw - 24px)); }
 }
 .jyz-header .header-pill-action:hover { transform: translateY(-2px); }
-.jyz-header.scrolled .subscription-action { background: #fff; box-shadow: inset 0 0 0 1px #dce3e8; }
+.jyz-header.scrolled .header-membership { background: #fff; box-shadow: inset 0 0 0 1px #dce3e8; }
 .jyz-header .auth-action { --nav-hover-bg: #168be8; --nav-hover-text: #fff; color: #fff; background: rgba(23,33,43,.92); }
-.jyz-header .subscription-action { animation-delay: .05s; }
+.jyz-header .header-membership { animation-delay: .05s; padding-inline: 14px; }
+@media (max-width: 600px) {
+  .jyz-header .header-actions :is(.theme-toggle,.account-trigger,.mobile-nav-toggle) { width: 34px; height: 34px; }
+  .jyz-header .header-actions .header-pill-action { height: 34px; padding-inline: 9px; }
+}
 .jyz-header .auth-action { animation-delay: .1s; }
 .jyz-header .membership-icon { flex: none; width: 18px; height: 18px; object-fit: contain; }
 .jyz-header .account-button-name { display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
