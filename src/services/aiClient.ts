@@ -1,5 +1,6 @@
 import type { DesignStyle } from '../stores/appStore';
 import { gatewayIdentityHeaders } from './credits';
+import { reportMark } from './reportTiming';
 export type DesignMode = 'photo' | 'floorplan';
 export type PhotoGeneration = { type: 'photo'; imageUrl: string; analysis: string };
 export type RoomGeneration = { name: string; description: string; imageUrl: string; review?: { status: 'pass' | 'check' | 'unverified'; note: string } };
@@ -20,6 +21,7 @@ export type GenerationResult = PhotoGeneration | FloorPlanGeneration;
 export type PlanSource = 'cad' | 'floorplan';
 export type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
 export type GenerationJob = {
+  updatedAt?: string;
   id: string;
   requestId: string;
   status: 'queued' | 'running' | 'completed' | 'partial' | 'failed';
@@ -136,7 +138,11 @@ async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgr
     if (job.rooms?.length) { rooms.push(...job.rooms); receivedRooms += job.rooms.length; }
     onProgress?.({ ...job, cover: cover || undefined, analysis, rooms: [...rooms] });
     if (job.status === 'completed' || job.status === 'partial' || job.status === 'failed') {
-      if (cover) return { type: 'floorplan', cover, analysis, rooms, jobId, warning: job.error ? `${job.error}（请求编号：${job.requestId}）` : undefined };
+      if (cover && (job.status !== 'completed' || (rooms.length >= job.totalRooms && rooms.every(r => r.imageUrl)))) {
+        if (job.updatedAt) reportMark(jobId, 'gateway-finished', Date.parse(job.updatedAt));
+        reportMark(jobId, 'result-received');
+        return { type: 'floorplan', cover, analysis, rooms, jobId, warning: job.error ? `${job.error}（请求编号：${job.requestId}）` : undefined };
+      }
       throw new Error(`${job.error || '生成失败，请稍后重试。'}（任务编号：${job.requestId}）`);
     }
   }

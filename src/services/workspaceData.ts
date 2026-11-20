@@ -7,6 +7,33 @@ import type { Project, WorkspaceDataAdapter } from './dataContracts';
 type ApiEnvelope<T> = { code: string; message: string; data: T; timestamp: string };
 const canonicalAssetUrls = new Map<string, string>();
 
+export async function readGenerationImage(url: string) {
+  if (!url.startsWith('/api/v1/projects/')) return url;
+  const response = await fetch(`${businessApiConfig.baseUrl}${url}`, { headers: { Authorization: `Bearer ${currentAccessToken()}` } });
+  if (!response.ok) throw new Error('无法读取已保存的效果图');
+  const local = URL.createObjectURL(await response.blob());
+  canonicalAssetUrls.set(local, url);
+  return local;
+}
+
+export function generationAssetStore(projectId: string) {
+  const saved = new Map<string, Promise<string>>();
+  return function store(image: string, name: string): Promise<string> {
+    const value = canonicalAssetUrl(image);
+    if (!value.startsWith('data:') || !hasPersistentWorkspaceSession()) return Promise.resolve(value);
+    const previous = saved.get(value);
+    if (previous) return previous;
+    const pending = (async () => {
+      const body = new FormData();
+      body.append('file', await (await fetch(value)).blob(), name);
+      const { id } = await projectApiRequest<{ id: string }>(`/api/v1/projects/${projectId}/assets`, { method: 'POST', body });
+      return `/api/v1/projects/${projectId}/assets/${id}/content`;
+    })().catch(error => { saved.delete(value); throw error; });
+    saved.set(value, pending);
+    return pending;
+  };
+}
+
 function canonicalAssetUrl(value: string): string {
   return canonicalAssetUrls.get(value) || value;
 }
