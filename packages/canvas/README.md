@@ -37,6 +37,8 @@ function DesignCanvas({ host }: { host: CanvasHost }) {
 
 `CanvasApi` 是宿主和编辑器之间的唯一项目数据边界。宿主需要提供项目、画布文档、素材、任务和版本的统一身份字段；编辑器不会读取宿主的业务聚合对象，也不会自行拼接业务 API。字段清单见 `docs/host-integration.md`。
 
+`createCanvasHttpWorkflow(options)` 提供与 Mock workflow 对等的 HTTP 装配入口：包含项目读取/创建、素材导入、项目素材目录、任务提交/查询/更新/轮询和版本读取。它要求服务端遵循 `CanvasApi` DTO；若业务 API 返回不同字段，宿主仍需在 HTTP transport 或自定义 `CanvasApi` mapper 中完成映射。`loadProject` 默认不猜测任务历史；宿主可以传入 `listTasks(projectId, signal)` 加载自己的任务列表，返回的任务必须先映射为 `CanvasTask`，再由宿主决定哪些任务接续轮询。独立 Demo 已在宿主层接入恢复后的自动查询示例。
+
 标准任务 DTO 使用以下状态和身份关系：
 
 ```json
@@ -63,11 +65,13 @@ function DesignCanvas({ host }: { host: CanvasHost }) {
 
 当前可以作为仓库内源码包接入另一个 React 19 + Vite/TypeScript 宿主：使用本地 `file:` 依赖，提供 `CanvasHostContext` 所需的项目、版本、素材、媒体恢复/读取和上传能力，并按需注入图片/音频/视频生成、Agent、插件及提示词能力。宿主若不注入真实生成能力，画布仍可挂载，但不会因此获得真实模型执行。`apps/canvas-demo` 是同一编辑器的 Mock consumer，可参考其装配方式。
 
+宿主若同时提供 `imageGeneration` 和 `taskExecution`，必须显式设置 `imageExecution: "direct"` 或 `"task"`；未设置时默认使用 task 模式。`direct` 只消费图片生成器返回的单张结果，`task` 才提交宿主任务并由宿主负责查询/轮询，编辑器不会根据 `assetId` 或其他业务字段猜测执行模式。
+
 这还不是可直接从 npm 安装的通用 SDK：包目前为 `private`，exports 指向 TS/TSX 源码，consumer 需要能够编译该源码并满足列出的 peer dependencies、Tailwind 与 Provider 配置；目前没有声明发布产物、版本兼容策略或跨框架支持。若目标是独立于本仓库发布/安装，还需单独完成构建产物出口、外部 consumer 安装验证与发布流程。
 
 “可嵌入”也不等于 CAN-01～CAN-05 全部产品验收完成。`canvas-module` 本身不包含 Spring Boot、PostgreSQL、对象存储、持久任务服务或服务端 Provider Adapter；这些能力由宿主项目提供，HTTP adapter 只定义标准 Canvas 路由和 DTO 边界。
 
-公共入口：主入口导出编辑器与宿主类型；`/contracts` 导出项目/素材/任务/版本 DTO；`/mock` 导出 `createMockCanvasAdapter`；`/api-host-adapters` 导出 `createApiCanvasHostAdapters`，强制项目、素材、任务、结果、版本和媒体 adapter 由同一个 `CanvasApi` 实例装配；`/asset-import` 导出 `importCanvasImage` 和节点素材元数据映射；主入口还导出 `queryCanvasTask` 与参数显式的 `pollCanvasTask`，后者要求宿主传入间隔、等待函数、取消信号，可在不改变包默认行为的前提下接入自动轮询；`/http-adapter` 还导出可注入 transport 的 `createCanvasHttpBinaryUploader`，用于按 upload ticket 执行二进制 PUT。Mock adapter 返回隔离内存项目 store 与 API；素材通过 `assetCommand` 入画布。Mock 任务手动查询推进四态，成功创建新素材与版本，不调用模型，刷新清空数据。local web 可以只注入本地项目素材目录，不需要伪造远端 `assets/tasks` adapter。图片重试的 plan、上下文准备和执行器属于唯一 `CanvasEditor` 的内部编排，不作为宿主集成 API；接入方不要穿透 `src` 引用这些实现。
+公共入口：主入口导出编辑器与宿主类型；`/contracts` 导出项目/素材/任务/版本 DTO；`/mock` 导出 `createMockCanvasAdapter`；`/api-host-adapters` 导出 `createApiCanvasHostAdapters`，强制项目、素材、任务、结果、版本和媒体 adapter 由同一个 `CanvasApi` 实例装配；`/asset-import` 导出 `importCanvasImage` 和节点素材元数据映射；主入口还导出 `queryCanvasTask` 与参数显式的 `pollCanvasTask`，后者要求宿主传入间隔、等待函数、取消信号，可在不改变包默认行为的前提下接入自动轮询；`/http-adapter` 还导出可注入 transport 的 `createCanvasHttpBinaryUploader`，用于按 upload ticket 执行二进制 PUT。Mock adapter 返回隔离内存项目 store 与 API；素材通过 `assetCommand` 入画布。独立 Demo 在宿主层持久化 Mock 项目，并自动查询恢复后的进行中任务；Mock 成功结果复用源图片像素，不调用模型。local web 可以只注入本地项目素材目录，不需要伪造远端 `assets/tasks` adapter。图片重试的 plan、上下文准备和执行器属于唯一 `CanvasEditor` 的内部编排，不作为宿主集成 API；接入方不要穿透 `src` 引用这些实现。
 
 可选 `imageGeneration: CanvasImageGeneration` 从 `/image-generation` 导出：普通/批量图片生成、引用编辑、内置图片面板回填及失败重试每次调用 `execute(request, signal)` 获取单张 `{ dataUrl }`，批量编排仍由编辑器负责。请求仅含 projectId、显式 generate/edit、prompt、model/quality/size/background 和已读取的图片 id/name/type/dataUrl；共用分发器按白名单构建对象，不传 API Key、渠道、代理、systemPrompt 或本地 storageKey。web 的 `services/api/canvas/image-generation.ts` 捕获当前配置快照，沿用原 Provider、渠道/脚本选择和单张参数，项目移除或取消后不返回迟到成功，空结果明确失败。宿主页面 memoize adapter，配置变化才重建，进行中请求保留原快照。没有执行能力时不回退旧 Provider；Mock 不提供此能力，仍用独立模拟任务入口。本接口是旧同步结果的过渡端口，不是 submit/get task，也不返回 taskId、assetId 或 versionId；结果继续经宿主导入器保存，不自动创建版本。蒙版/角度、插件 Host API、音视频执行与配置就绪/界面仍待接入；旧 web 密钥依然在浏览器，本轮未完成服务端迁移。
 
@@ -83,7 +87,7 @@ function DesignCanvas({ host }: { host: CanvasHost }) {
 
 裁剪复用现有弹窗与像素处理，PNG 文件交给宿主导入器；成功后创建独立素材和等比例子节点，保留源节点及源版本，不继承旧 taskId/versionId。保存中防止重复确认，失败提示并保留弹窗，可手动重试；加载/编码失败不调用存储。切项目或卸载后不回填旧请求；源节点已移除时仅保留成功保存的项目素材，不创建悬空连线。Mock 仅写内存目录，原 web 复用本地目录的回滚/引用保护。裁剪尚不自动创建方案版本，不等同于统一编辑任务或完整版本合同。
 
-蒙版复用现有涂抹/撤销/擦除和导出流程，以 `mask.png` 交给同一导入器，成功后才创建新标注节点、待编辑节点与连线，不覆盖源素材或源版本。保存中禁止重复提交和关闭，失败保留涂抹/提示词供手动重试；切项目/卸载忽略迟到回填，源节点移除后仅保留已保存素材。合成上下文或编码失败明确报错，不保存未标注原图。当前仍是原图叠加蓝色标注的参考图，并非独立二值蒙版；Mock 仅支持导出，不调用模型、不自动创建任务/版本。web 的后续真实模型请求仍沿用旧流程，图片结果保存已接宿主导入器；生成失败保留已保存标注图并标记结果节点错误，不承诺跨素材/生成事务。
+蒙版复用现有涂抹/撤销/擦除和导出流程，以同尺寸、不透明黑白二值 `mask.png` 交给同一导入器：白色表示待修改区域，黑色表示保持区域。成功后才创建新蒙版节点、待编辑节点与连线，不覆盖源素材或源版本。保存中禁止重复提交和关闭，失败保留涂抹/提示词供手动重试；切项目/卸载忽略迟到回填，源节点移除后仅保留已保存素材。编码失败明确报错，不保存未标注原图。画布预览仍使用蓝色半透明叠加帮助定位，但交给 Provider 的 mask 已是独立二值 PNG；独立 Demo 可提交并自动查询 Mock 蒙版编辑任务，成功结果复用源图像素，不调用模型。主项目的 AI Gateway 继续处理真实模型调用，图片结果保存已接宿主导入器；生成失败保留已保存蒙版并标记结果节点错误，不承诺跨素材/生成事务。
 
 放大和切图复用现有算法与同一弹窗，PNG 交给宿主导入器，创建新素材/节点，不覆盖源图、不继承源任务/版本，也不自动创建方案版本。既有放大 4096 上限与切图并发方式不变；不等宽切片按实际像素边界布局。切图部分成功时保留成功素材和节点，弹窗列出失败片，手动重试只保存失败项；首次保存后锁定切分参数，关闭会丢弃重试批次但不会删除已保存素材。保存中防重复/关闭，失败留窗；切项目或卸载后忽略迟到回填，源节点移除后仅保留已保存素材。Mock 共用这些工具，刷新清空内存目录。
 
@@ -103,11 +107,15 @@ function DesignCanvas({ host }: { host: CanvasHost }) {
 
 ## 当前边界
 
+- Mock adapter 支持可选 `beforeDeleteAsset(projectId, assetId)` 异步前置检查，检查拒绝时保留素材；独立 Demo 用于保护工作流、精修来源和图册快照，原有画布/版本/任务检查仍执行。此能力不替代正式后端的权限与引用完整性校验。
+
+- `CanvasImageRequest.references` 全部表示普通参考图，首张为主图；局部编辑使用独立的 `mask?: CanvasImageInput`，不再把第二张参考图默认为蒙版。HTTP adapter 和独立 Demo 已按此协议接线，宿主自定义 `buildBody` 也必须显式读取 `request.mask` 并转发全部参考图。新局部编辑结果的 `imageEditInputs` 保存原图与蒙版身份/内容供重试恢复；既有旧宿主 adapter 需要自行接入新字段，不自动推断旧请求用途。
+
 - 普通/批量生图、蒙版/角度结果、内置插件图片回填、重试、既有助手图片插入和视频首/当前/尾帧保存已共用宿主 `importImage`。URL 结果沿用既有下载/代理机制，必须可读取图片字节，不以远程 URL 或假尺寸伪装已保存素材；备选图携带 assetId。切项目/卸载中止图片回填，取消不删除导入器已保存的素材；这些操作不自动创建方案版本。生成音视频及插件 Host API 视频保存、项目/历史版本媒体恢复、编辑器触发的清理、编辑器/插件图片引用、视频生成音视频输入读取及插件图片结果物化已接宿主，画布图片字节在 Provider 内复用；非画布 Provider 默认读取、插件自定义节点媒体身份和底层存储基础设施仍待收敛，Mock 不因此开放真实生成或视频导入。
 - 包导出目前指向 TS/TSX 源码；`build` 生成 JS 和声明用于检查，不是已发布的通用 SDK。
 - package 已移除 `/internal/*` 通配出口；web、demo 和新宿主都应使用主入口或明确命名的 contracts、adapter、feature 子路径，不穿透 `packages/canvas/src`。
 - 基础图片/视频/音频导入、图像工具、生成图片/音视频及视频截帧保存、素材选择弹窗和左侧素材管理已使用宿主 adapter；原 web 相应素材已有按项目隔离的本地持久化目录，不迁移旧全局资产。Mock 继续使用内存图片目录。图像工具交互/像素、生成结果重试、取消、音视频真实播放、刷新和项目隔离仍待浏览器验收。
 - 为保留原功能，旧模型请求、本地媒体/素材/配置 stores、Agent/插件 hooks 与部分全局样式一并迁入，仍待通过 adapter 解耦。旧宿主仍由前端保管 API Key 并直连模型；Mock 不启动这些请求，不能据此宣称已完成服务端安全迁移。
-- 已有可注入 transport 的 HTTP adapter、上传票据/二进制上传与显式任务轮询 helper，但没有正式后端；demo 使用 Mock 手动查询，不代表生产任务自动轮询已接入。统一蒙版编辑任务与二值蒙版契约、完整版本恢复/分支/对比和统一导出仍未完成；当前没有正式 Spring Boot、PostgreSQL 或对象存储。
+- 已有可注入 transport 的 HTTP adapter、上传票据/二进制上传与显式任务轮询 helper，但没有正式后端；独立 Demo 的 Mock 宿主已接入普通和蒙版图片任务自动查询及刷新恢复，不代表生产宿主已实现任务历史加载或自动轮询。蒙版以独立二值 PNG 素材参与图片编辑任务；版本快照记录父版本关系，历史面板可筛选分支、预览对比和恢复分支，父版本存在子版本时不可删除；删除当前叶子版本时会回退到父版本，并同步保存项目文档的 `currentVersionId`，父版本不可用时选择剩余版本列表中的首个版本；生产后端对父版本字段和项目文档指针的持久化仍需接入确认。统一导出仍未完成，当前没有正式 Spring Boot、PostgreSQL 或对象存储。
 
 完整阶段计划见 `docs/content/docs/progress/interior-design-canvas-plan.mdx`，验收项见 `pending-test.mdx`。

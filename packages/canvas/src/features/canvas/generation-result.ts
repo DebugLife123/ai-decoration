@@ -30,6 +30,7 @@ export function resolveCanvasRetryImageMetadata(
               ...(config.background ? { background: config.background } : {}),
               count: savedMetadata.count || 1,
               references: savedMetadata.references,
+              ...(savedMetadata.imageEditInputs ? { imageEditInputs: savedMetadata.imageEditInputs } : {}),
           }
         : {
               generationType: useReferenceImages ? "edit" : "generation",

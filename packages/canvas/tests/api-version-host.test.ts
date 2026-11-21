@@ -31,13 +31,14 @@ describe("API version host", () => {
         await expect(host.deleteVersion("missing", versionId)).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
     });
 
-    test("keeps the published version on delete failure and clears the current id after a successful delete", async () => {
+    test("keeps the published version on delete failure and persists the parent as the new current id", async () => {
         const adapter = setup();
         const projectId = adapter.initialProjectId;
         const firstId = await adapter.api.saveProjectVersion(projectId, { title: "First", createdAt: "fixture", nodes: [], connections: [], backgroundMode: "lines", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 } }).then((version) => version.versionId);
-        const secondId = await adapter.api.saveProjectVersion(projectId, { title: "Second", createdAt: "fixture", nodes: [], connections: [], backgroundMode: "lines", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 } }).then((version) => version.versionId);
+        const secondId = await adapter.api.saveProjectVersion(projectId, { title: "Second", parentVersionId: firstId, createdAt: "fixture", nodes: [], connections: [], backgroundMode: "lines", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 } }).then((version) => version.versionId);
         const deleteProjectVersion = vi.fn().mockRejectedValueOnce(new Error("version service unavailable")).mockImplementation((id: string, versionId: string) => adapter.api.deleteProjectVersion(id, versionId));
-        const host = createApiCanvasVersionHost({ ...adapter.api, deleteProjectVersion });
+        const saveProjectDocument = vi.fn((id: string, document: Parameters<typeof adapter.api.saveProjectDocument>[1]) => adapter.api.saveProjectDocument(id, document));
+        const host = createApiCanvasVersionHost({ ...adapter.api, deleteProjectVersion, saveProjectDocument });
         await host.loadVersions(projectId);
 
         await expect(host.deleteVersion(projectId, secondId)).rejects.toThrow("version service unavailable");
@@ -45,11 +46,13 @@ describe("API version host", () => {
 
         await host.deleteVersion(projectId, secondId);
         const snapshot = host.getSnapshot(projectId);
-        expect(snapshot).toMatchObject({ currentVersionId: null, versions: [{ versionId: firstId }] });
+        expect(snapshot).toMatchObject({ currentVersionId: firstId, versions: [{ versionId: firstId }] });
         expect(selectCanvasVersionId(snapshot.versions, snapshot.currentVersionId)).toBe(firstId);
+        expect(saveProjectDocument).toHaveBeenCalledWith(projectId, expect.objectContaining({ currentVersionId: firstId }));
+        expect((await adapter.api.getProjectDocument(projectId)).currentVersionId).toBe(firstId);
 
         await host.loadVersions(projectId);
-        expect(host.getSnapshot(projectId)).toMatchObject({ currentVersionId: null, versions: [{ versionId: firstId }] });
+        expect(host.getSnapshot(projectId)).toMatchObject({ currentVersionId: firstId, versions: [{ versionId: firstId }] });
     });
 
     test("keeps an empty snapshot stable and ignores a load that finishes after a save", async () => {

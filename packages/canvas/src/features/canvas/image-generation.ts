@@ -9,6 +9,7 @@ export type CanvasImageRequest = {
     prompt: string;
     settings: CanvasImageSettings;
     references: CanvasImageInput[];
+    mask?: CanvasImageInput;
 };
 export type CanvasImageGeneration = {
     execute(request: CanvasImageRequest, signal: AbortSignal): Promise<{ dataUrl: string }>;
@@ -30,6 +31,7 @@ export async function generateCanvasImage(adapter: CanvasImageGeneration | undef
         projectId: request.projectId, operation: request.operation, ...(request.editIntent ? { editIntent: request.editIntent } : {}), prompt: request.prompt,
         settings: { model, quality, size, background },
         references: request.references.map(({ id, name, type, dataUrl }) => ({ id, name, type, dataUrl })),
+        ...(request.mask ? { mask: { id: request.mask.id, name: request.mask.name, type: request.mask.type, dataUrl: request.mask.dataUrl } } : {}),
     }, signal);
     signal.throwIfAborted();
     if (!result?.dataUrl) throw new Error("图片生成未返回可读取的结果");

@@ -10,10 +10,14 @@
 | `CanvasProjectDocument` | `projectId`, nodes, connections, chat sessions, background, image-info setting, viewport and current version |
 | `CanvasProjectAsset` | `assetId`, `projectId`, `name`, `mimeType`, stable `url`, `createdAt`, `kind`; image/video also require width and height |
 | `CanvasTask` | `taskId`, `projectId`, `type`, `status`, source/result asset and version IDs, error, timestamps |
-| `CanvasVersion` | `versionId`, `projectId`, source/result asset IDs, name and creation time |
-| `CanvasVersionDocument` | `versionId`, `projectId`, title, node/connection snapshot, canvas appearance and viewport |
+| `CanvasVersion` | `versionId`, `projectId`, optional `parentVersionId`, source/result asset IDs, name and creation time |
+| `CanvasVersionDocument` | `versionId`, `projectId`, optional `parentVersionId`, title, node/connection snapshot, canvas appearance and viewport |
 
 Task status is `QUEUED`, `RUNNING`, `SUCCEEDED` or `FAILED`. A succeeded task must have both `resultAssetId` and `versionId`; a failed task must have an error and no result identities. Editing creates a new version and preserves the source version.
+
+`parentVersionId` is optional. Hosts should persist it when provided so restoring an older snapshot and saving again remains an explicit branch; older/root versions may omit it or use `null`.
+The editor lists branch leaves and their ancestor snapshots. It prevents deleting a version while child versions reference it; delete leaf versions first.
+When the current leaf is deleted, the version host selects its persisted `parentVersionId` when that parent remains available. If the parent is unavailable, it selects the first remaining version; an empty history clears `currentVersionId`. HTTP hosts must persist that selected ID in `CanvasProjectDocument` as part of the delete flow so a refresh cannot restore a stale pointer.
 
 Example task:
 

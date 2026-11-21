@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 const restoreMedia = vi.hoisted(() => vi.fn());
 vi.mock("../src/features/canvas/media", () => ({ restoreCanvasMedia: restoreMedia }));
 import { restoreCanvasVersionDocument } from "../src/features/canvas/version-restore";
@@ -30,6 +30,8 @@ const version: CanvasVersionDocument = {
 };
 
 const media = {} as CanvasMediaAdapter;
+
+beforeEach(() => vi.clearAllMocks());
 
 describe("Canvas version restore", () => {
     test("materializes version media and saves a document preserving current chat state", async () => {
@@ -74,5 +76,15 @@ describe("Canvas version restore", () => {
         finishSave();
 
         await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    });
+
+    test.each([
+        ["current document", { ...current, projectId: "project-b" }, version],
+        ["version", current, { ...version, projectId: "project-b" }],
+    ])("rejects a mismatched %s before reading or saving", async (_label, document, candidate) => {
+        const saveDocument = vi.fn(async () => undefined);
+        await expect(restoreCanvasVersionDocument("project-a", document, candidate, media, saveDocument, new AbortController().signal)).rejects.toThrow();
+        expect(restoreMedia).not.toHaveBeenCalled();
+        expect(saveDocument).not.toHaveBeenCalled();
     });
 });

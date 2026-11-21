@@ -1,16 +1,17 @@
 import { expect, test, vi } from "vitest";
 import { createCanvasHttpImageGeneration } from "../src/features/canvas/http-image-generation";
-import type { CanvasImageRequest } from "../src/features/canvas/image-generation";
+import { generateCanvasImage, type CanvasImageRequest } from "../src/features/canvas/image-generation";
 
 const request: CanvasImageRequest = {
     projectId: "project",
     operation: "edit",
+    editIntent: "fill",
     prompt: "把门换成黑色",
     settings: { model: "gateway", quality: "auto", size: "auto", background: "auto" },
     references: [
         { id: "source", name: "原图", type: "image/png", dataUrl: "data:image/png;base64,source" },
-        { id: "mask", name: "mask.png", type: "image/png", dataUrl: "data:image/png;base64,mask" },
     ],
+    mask: { id: "mask", name: "mask.png", type: "image/png", dataUrl: "data:image/png;base64,mask" },
 };
 
 test("sends the host-compatible edit body and returns an immediate image", async () => {
@@ -18,7 +19,24 @@ test("sends the host-compatible edit body and returns an immediate image", async
     const result = await createCanvasHttpImageGeneration({ fetch: requestFetch }).execute(request, new AbortController().signal);
     expect(result).toEqual({ dataUrl: "data:image/png;base64,result" });
     expect(requestFetch).toHaveBeenCalledWith("/api/ai/edit-room-image", expect.objectContaining({ method: "POST", signal: expect.any(AbortSignal) }));
-    expect(JSON.parse(requestFetch.mock.calls[0][1].body)).toMatchObject({ image: request.references[0].dataUrl, mask: request.references[1].dataUrl, instruction: request.prompt });
+    expect(JSON.parse(requestFetch.mock.calls[0][1].body)).toMatchObject({ image: request.references[0].dataUrl, mask: request.mask?.dataUrl, references: [], instruction: request.prompt, intent: "fill" });
+});
+
+test("multiple furniture references are sent in order without becoming a mask", async () => {
+    const requestFetch = vi.fn().mockResolvedValue(Response.json({ imageUrl: "result" }));
+    const furniture = ["chair", "table"].map((name) => ({ id: name, name, type: "image/png", dataUrl: `data:image/png;base64,${name}` }));
+    await createCanvasHttpImageGeneration({ fetch: requestFetch }).execute({ ...request, mask: undefined, references: [...request.references, ...furniture] }, new AbortController().signal);
+    const body = JSON.parse(requestFetch.mock.calls[0][1].body);
+    expect(body.image).toBe(request.references[0].dataUrl);
+    expect(body).not.toHaveProperty("mask");
+    expect(body.references).toEqual(furniture.map(({ name, dataUrl }) => ({ name, dataUrl })));
+});
+
+test("an explicit mask stays separate when an edit also has a furniture reference", async () => {
+    const requestFetch = vi.fn().mockResolvedValue(Response.json({ imageUrl: "result" }));
+    const furniture = { id: "chair", name: "chair", type: "image/png", dataUrl: "data:image/png;base64,chair" };
+    await generateCanvasImage(createCanvasHttpImageGeneration({ fetch: requestFetch }), { ...request, references: [...request.references, furniture] }, new AbortController().signal);
+    expect(JSON.parse(requestFetch.mock.calls[0][1].body)).toMatchObject({ mask: request.mask?.dataUrl, references: [{ name: furniture.name, dataUrl: furniture.dataUrl }] });
 });
 
 test("delegates job results to the host poller without choosing timing policy", async () => {

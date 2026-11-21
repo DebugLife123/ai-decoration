@@ -7,6 +7,8 @@ import { CanvasNodeType, type CanvasNodeData } from "../../types/canvas";
 
 type Props = {
     node?: CanvasNodeData;
+    embedded?: boolean;
+    selectionCount?: number;
     onTitleChange: (nodeId: string, title: string) => void;
     onOpenSettings: (node: CanvasNodeData) => void;
     onUpload: (node: CanvasNodeData) => void;
@@ -21,7 +23,7 @@ const nodeTypeLabel: Record<string, string> = {
     [CanvasNodeType.Group]: "分组",
 };
 
-export function CanvasInspectorPanel({ node, onTitleChange, onOpenSettings, onUpload }: Props) {
+export function CanvasInspectorPanel({ node, embedded = false, selectionCount = node ? 1 : 0, onTitleChange, onOpenSettings, onUpload }: Props) {
     const { importVideo, importAudio } = useCanvasHost();
     const { theme } = useCanvasTheme();
     const inspectorOpen = useCanvasSidePanelStore((state) => state.inspectorOpen);
@@ -30,7 +32,7 @@ export function CanvasInspectorPanel({ node, onTitleChange, onOpenSettings, onUp
     const canUpload = node?.type === CanvasNodeType.Image || (node?.type === CanvasNodeType.Video && Boolean(importVideo)) || (node?.type === CanvasNodeType.Audio && Boolean(importAudio));
     const dimensions = useMemo(() => node ? `${Math.round(node.width)} × ${Math.round(node.height)}` : "", [node]);
 
-    if (!inspectorOpen) {
+    if (!embedded && !inspectorOpen) {
         return (
             <button type="button" onClick={toggleInspector} className="absolute right-3 top-20 z-50 grid size-8 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }} aria-label="打开属性面板" title="打开属性面板" data-canvas-no-zoom>
                 <ChevronLeft className="size-4" />
@@ -40,11 +42,11 @@ export function CanvasInspectorPanel({ node, onTitleChange, onOpenSettings, onUp
 
     return (
         <aside
-            className="canvas-inspector-panel flex h-full w-[280px] min-w-0 shrink-0 flex-col overflow-hidden border-l"
+            className={embedded ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "canvas-inspector-panel flex h-full w-[280px] min-w-0 shrink-0 flex-col overflow-hidden border-l"}
             style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             data-canvas-no-zoom
         >
-            <div className="flex items-center justify-between border-b px-4 py-3" style={{ borderColor: theme.toolbar.border }}>
+            {!embedded ? <div className="flex items-center justify-between border-b px-4 py-3" style={{ borderColor: theme.toolbar.border }}>
                 <div>
                     <div className="text-sm font-semibold">属性</div>
                     <div className="mt-0.5 text-[11px] opacity-50">当前选中内容</div>
@@ -52,7 +54,7 @@ export function CanvasInspectorPanel({ node, onTitleChange, onOpenSettings, onUp
                 <button type="button" onClick={toggleInspector} className="grid size-7 place-items-center rounded-md opacity-60 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10" aria-label="收起属性面板" title="收起属性面板">
                     <ChevronRight className="size-4" />
                 </button>
-            </div>
+            </div> : null}
 
             {node ? (
                 <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -70,9 +72,9 @@ export function CanvasInspectorPanel({ node, onTitleChange, onOpenSettings, onUp
                     <div className="mt-5 space-y-3 text-xs">
                         <Property label="画布尺寸" value={dimensions} />
                         <Property label="状态" value={node.metadata?.status === "loading" ? "处理中" : node.metadata?.status === "error" ? "失败" : node.metadata?.status === "success" ? "已完成" : "待处理"} />
-                        {node.metadata?.assetId ? <Property label="素材" value={node.metadata.assetId} mono /> : null}
-                        {node.metadata?.taskId ? <Property label="任务" value={node.metadata.taskId} mono /> : null}
-                        {node.metadata?.versionId ? <Property label="版本" value={node.metadata.versionId} mono /> : null}
+                        {!embedded && node.metadata?.assetId ? <Property label="素材" value={node.metadata.assetId} mono /> : null}
+                        {!embedded && node.metadata?.taskId ? <Property label="任务" value={node.metadata.taskId} mono /> : null}
+                        {!embedded && node.metadata?.versionId ? <Property label="版本" value={node.metadata.versionId} mono /> : null}
                     </div>
 
                     {node.metadata?.errorDetails ? <div className="mt-5 break-words rounded-lg px-3 py-2.5 text-xs leading-5" style={{ background: `color-mix(in srgb, #ef4444 10%, ${theme.toolbar.panel})`, color: theme.node.text }}>{node.metadata.errorDetails}</div> : null}
@@ -88,8 +90,8 @@ export function CanvasInspectorPanel({ node, onTitleChange, onOpenSettings, onUp
                 </div>
             ) : (
                 <div className="flex flex-1 flex-col items-center justify-center px-6 text-center text-sm opacity-55">
-                    <div>选择画布中的内容</div>
-                    <div className="mt-1 text-xs opacity-75">这里会显示尺寸、素材和任务信息</div>
+                    <div>{selectionCount > 1 ? `已选中 ${selectionCount} 个对象` : "选择画布中的内容"}</div>
+                    <div className="mt-1 text-xs opacity-75">{selectionCount > 1 ? "使用画布工具栏批量操作，单选后可编辑属性" : "这里会显示尺寸、素材和任务信息"}</div>
                 </div>
             )}
         </aside>

@@ -34,6 +34,7 @@ export function useCanvasImageEditExecution({
         editIntent = "edit",
         settings,
         references,
+        mask,
         sourceVersionId,
         fallbackMessage,
         onSuccess,
@@ -45,6 +46,7 @@ export function useCanvasImageEditExecution({
         editIntent?: "edit" | "fill";
         settings: CanvasImageSettings;
         references: ReferenceImage[];
+        mask?: ReferenceImage;
         sourceVersionId?: string;
         fallbackMessage: string;
         onSuccess: (image: CanvasImportedImage) => void;
@@ -54,12 +56,13 @@ export function useCanvasImageEditExecution({
         try {
             const referenceAssetIds = references.map(({ assetId }) => assetId).filter((assetId): assetId is string => Boolean(assetId));
             const sourceAssetId = references[0]?.assetId;
-            if (submitNodeTask && sourceAssetId && referenceAssetIds.length === references.length) {
+            if (!mask && submitNodeTask && sourceAssetId && referenceAssetIds.length === references.length) {
                 await submitNodeTask({ projectId, type: "EDIT", editIntent, prompt, sourceAssetId, sourceVersionId, referenceAssetIds, image: settings }, targetNodeId, "图片编辑任务", controller.signal);
                 return;
             }
             const resolvedReferences = await readCanvasReferenceImages(media, projectId, references, controller.signal);
-            const image = await generateCanvasImage(generation, { projectId, operation: "edit", editIntent, prompt, settings, references: resolvedReferences }, controller.signal);
+            const resolvedMask = mask ? (await readCanvasReferenceImages(media, projectId, [mask], controller.signal))[0] : undefined;
+            const image = await generateCanvasImage(generation, { projectId, operation: "edit", editIntent, prompt, settings, references: resolvedReferences, mask: resolvedMask }, controller.signal);
             const uploaded = await saveResultImage(image.dataUrl, `canvas-${targetNodeId}.png`, controller.signal);
             onSuccess(uploaded);
         } catch (error) {

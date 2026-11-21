@@ -21,7 +21,8 @@ export function canvasAssetMetadata(asset: CanvasProjectAsset & Partial<Pick<Can
 }
 
 export function isCanvasAssetReferencedByNodes(nodes: CanvasNodeData[], assetId: string) {
-    return nodes.some((node) => node.metadata?.assetId === assetId || node.metadata?.images?.some((image) => image.assetId === assetId));
+    return nodes.some((node) => node.metadata?.assetId === assetId || node.metadata?.images?.some((image) => image.assetId === assetId)
+        || node.metadata?.imageEditInputs?.source.assetId === assetId || node.metadata?.imageEditInputs?.mask.assetId === assetId);
 }
 
 export function isCanvasAssetReferencedByAssistantSessions(sessions: CanvasAssistantSession[], assetId: string) {

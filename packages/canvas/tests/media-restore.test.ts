@@ -148,22 +148,44 @@ test("API media adapter reads asset bytes, restores image nodes, and keeps sourc
     await expect(media.readImage("project-a", { id: "remote", assetId: asset.assetId, name: asset.name, type: asset.mimeType, dataUrl: "opaque://room" }, new AbortController().signal)).resolves.toBe("data:image/png;base64,cG5n");
 });
 
+test("API media adapter rejects an opaque image without asset identity", async () => {
+    const api = { getAsset: vi.fn(), readAssetContent: vi.fn() };
+    const media = createCanvasApiMediaAdapter(api);
+    const input: CanvasMediaSnapshot = { nodes: [{ ...node("opaque"), metadata: { ...node("opaque").metadata, content: "blob:stale" } }], chatSessions: [] };
+
+    await expect(media.restore("project-a", input, new AbortController().signal)).rejects.toMatchObject({ name: "CanvasApiError", code: "ASSET_ID_MISSING" });
+    expect(api.getAsset).not.toHaveBeenCalled();
+    expect(input.nodes[0].metadata?.content).toBe("blob:stale");
+});
+
+test("API media adapter rejects an image node backed by a non-image asset", async () => {
+    const api = {
+        getAsset: vi.fn().mockResolvedValue({ assetId: "video", projectId: "project-a", name: "room.mp4", kind: "VIDEO" as const, mimeType: "video/mp4", url: "opaque://video", width: 2, height: 1, createdAt: "fixture" }),
+        readAssetContent: vi.fn().mockResolvedValue(new Blob(["video"], { type: "video/mp4" })),
+    };
+    const media = createCanvasApiMediaAdapter(api);
+    const input: CanvasMediaSnapshot = { nodes: [{ ...node("wrong-kind"), metadata: { ...node("wrong-kind").metadata, assetId: "video", content: "opaque://video" } }], chatSessions: [] };
+
+    await expect(media.restore("project-a", input, new AbortController().signal)).rejects.toMatchObject({ name: "CanvasApiError", code: "ASSET_KIND_MISMATCH" });
+    expect(input.nodes[0].metadata?.content).toBe("opaque://video");
+});
+
 test("API media adapter restores alternative images and assistant references by asset identity", async () => {
-    const asset = (assetId: string, name: string) => ({ assetId, projectId: "project-a", name, kind: "IMAGE" as const, mimeType: "image/png", url: `opaque://${assetId}`, width: 2, height: 1, createdAt: "fixture" });
+    const asset = (assetId: string, name: string) => ({ assetId, projectId: "project-a", name, kind: "IMAGE" as const, mimeType: "image/webp", url: `opaque://${assetId}`, width: 320, height: 180, storageRef: { kind: "OBJECT_STORAGE" as const, key: `asset/${assetId}`, mimeType: "image/webp", bytes: 7 }, createdAt: "fixture" });
     const api = {
         getAsset: vi.fn(async (_projectId: string, assetId: string) => asset(assetId, `${assetId}.png`)),
-        readAssetContent: vi.fn(async (_projectId: string, assetId: string) => new Blob([assetId], { type: "image/png" })),
+        readAssetContent: vi.fn(async (_projectId: string, assetId: string) => new Blob([assetId], { type: "image/webp" })),
     };
     const media = createCanvasApiMediaAdapter(api);
     const input: CanvasMediaSnapshot = {
-        nodes: [{ ...node("remote"), metadata: { ...node("remote").metadata, assetId: "main", images: [{ id: "alternative", assetId: "alt", status: "success", content: "opaque://alt", naturalWidth: 2, naturalHeight: 1, bytes: 3, mimeType: "image/png" }] } }],
+        nodes: [{ ...node("remote"), metadata: { ...node("remote").metadata, assetId: "main", naturalWidth: 2, naturalHeight: 1, bytes: 1, mimeType: "image/png", images: [{ id: "alternative", assetId: "alt", status: "success", content: "opaque://alt", naturalWidth: 2, naturalHeight: 1, bytes: 3, mimeType: "image/png" }] } }],
         chatSessions: [{ id: "chat", title: "design", createdAt: "fixture", updatedAt: "fixture", messages: [{ id: "message", role: "user", text: "use this room", references: [{ id: "reference", assetId: "assistant-image", type: CanvasNodeType.Image, title: "reference.png", dataUrl: "opaque://assistant-image" }] }] }],
     };
 
     const restored = await media.restore("project-a", input, new AbortController().signal);
 
-    expect(restored.nodes[0].metadata).toMatchObject({ content: "data:image/png;base64,bWFpbg==", images: [{ id: "alternative", assetId: "alt", content: "data:image/png;base64,YWx0" }] });
-    expect(restored.chatSessions[0].messages[0].references?.[0]).toMatchObject({ assetId: "assistant-image", dataUrl: "data:image/png;base64,YXNzaXN0YW50LWltYWdl" });
+    expect(restored.nodes[0].metadata).toMatchObject({ content: "data:image/webp;base64,bWFpbg==", mimeType: "image/webp", naturalWidth: 320, naturalHeight: 180, bytes: 7, images: [{ id: "alternative", assetId: "alt", content: "data:image/webp;base64,YWx0", mimeType: "image/webp", naturalWidth: 320, naturalHeight: 180, bytes: 7 }] });
+    expect(restored.chatSessions[0].messages[0].references?.[0]).toMatchObject({ assetId: "assistant-image", dataUrl: "data:image/webp;base64,YXNzaXN0YW50LWltYWdl" });
     expect(api.readAssetContent.mock.calls.map(([, assetId]) => assetId)).toEqual(expect.arrayContaining(["main", "alt", "assistant-image"]));
     expect(input.nodes[0].metadata?.content).toBe("blob:old-remote");
     expect(input.nodes[0].metadata?.images?.[0].content).toBe("opaque://alt");

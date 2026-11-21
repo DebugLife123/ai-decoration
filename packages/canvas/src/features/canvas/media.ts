@@ -52,15 +52,19 @@ export function createCanvasApiMediaAdapter(api: CanvasAssetContentApi): CanvasM
         signal.throwIfAborted();
         return { asset, dataUrl };
     };
+    const readImageAsset = async (projectId: string, assetId: string, signal: AbortSignal) => {
+        const result = await readAssetDataUrl(projectId, assetId, signal);
+        const asset = result.asset;
+        if (asset.kind !== "IMAGE") throw new CanvasApiError("ASSET_KIND_MISMATCH", "参考图片指向了非图片素材", { projectId, assetId, actualKind: asset.kind });
+        return { asset, dataUrl: result.dataUrl };
+    };
     const readImage = async (projectId: string, image: ReferenceImage, signal: AbortSignal) => {
         if (!image.assetId) {
             signal.throwIfAborted();
             if (image.dataUrl) return image.dataUrl;
             throw new Error(`无法读取参考素材：${image.name}`);
         }
-        const { asset, dataUrl } = await readAssetDataUrl(projectId, image.assetId, signal);
-        if (asset.kind !== "IMAGE") throw new CanvasApiError("ASSET_KIND_MISMATCH", "参考图片指向了非图片素材", { projectId, assetId: image.assetId, actualKind: asset.kind });
-        return dataUrl;
+        return (await readImageAsset(projectId, image.assetId, signal)).dataUrl;
     };
     const restoreAssistantSessions = async (projectId: string, sessions: CanvasAssistantSession[], signal: AbortSignal) => Promise.all(
         sessions.map(async (session) => ({
@@ -99,13 +103,28 @@ export function createCanvasApiMediaAdapter(api: CanvasAssetContentApi): CanvasM
                     };
                 }
                 if (node.type !== CanvasNodeType.Image) return node;
-                const [content, images] = await Promise.all([
-                    metadata.assetId ? readImage(projectId, { id: node.id, assetId: metadata.assetId, name: node.title || node.id, type: metadata.mimeType || "image/png", dataUrl: metadata.content || "" }, signal) : metadata.content,
-                    metadata.images ? Promise.all(metadata.images.map(async (image) => image.assetId
-                        ? { ...image, content: await readImage(projectId, { id: image.id, assetId: image.assetId, name: image.id, type: image.mimeType, dataUrl: image.content }, signal) }
-                        : image)) : undefined,
+                if (!metadata.assetId && metadata.content && !metadata.content.startsWith("data:")) {
+                    throw new CanvasApiError("ASSET_ID_MISSING", "版本图片缺少素材身份，无法恢复", { projectId, nodeId: node.id });
+                }
+                const [main, images] = await Promise.all([
+                    metadata.assetId ? readImageAsset(projectId, metadata.assetId, signal) : undefined,
+                    metadata.images ? Promise.all(metadata.images.map(async (image) => {
+                        if (!image.assetId) {
+                            if (image.content && !image.content.startsWith("data:")) throw new CanvasApiError("ASSET_ID_MISSING", "版本备选图片缺少素材身份，无法恢复", { projectId, nodeId: node.id, imageId: image.id });
+                            return image;
+                        }
+                        const { asset, dataUrl } = await readImageAsset(projectId, image.assetId, signal);
+                        return { ...image, content: dataUrl, mimeType: asset.mimeType, naturalWidth: asset.width, naturalHeight: asset.height, bytes: asset.storageRef?.bytes ?? image.bytes };
+                    })) : undefined,
                 ]);
-                return { ...node, metadata: { ...metadata, content, ...(images ? { images } : {}) } };
+                return {
+                    ...node,
+                    metadata: {
+                        ...metadata,
+                        ...(main ? { content: main.dataUrl, mimeType: main.asset.mimeType, naturalWidth: main.asset.width, naturalHeight: main.asset.height, bytes: main.asset.storageRef?.bytes ?? metadata.bytes } : {}),
+                        ...(images ? { images } : {}),
+                    },
+                };
             }));
             const chatSessions = await restoreAssistantSessions(projectId, snapshot.chatSessions, signal);
             return { nodes, chatSessions };

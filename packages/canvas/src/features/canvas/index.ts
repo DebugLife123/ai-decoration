@@ -1,8 +1,9 @@
 export { CanvasEditor } from "./canvas-editor";
 export { CanvasWorkbenchLayout } from "./canvas-workbench-layout";
+export { CanvasWorkbenchChrome, type CanvasWorkbenchChromeProps } from "../../components/canvas/canvas-workbench-chrome";
 export { applyGroupSelection, applyUngroupSelection, canGroupSelectedNodes, canUngroupSelectedNodes, collectGroupMemberNodes, findContainingGroupId, findGroupDropTarget, getGroupWrapRect, GROUP_WRAP_PADDING, GROUP_WRAP_TOP_PADDING, snapNodesIntoGroup } from "./group-actions";
 export type { CanvasAgentBridge, CanvasAgentBridgeContext } from "./agent-bridge-contract";
-export { CanvasHostContext, useCanvasTheme, type CanvasAgentPanel, type CanvasConfigAccess, type CanvasDirectorDesk, type CanvasHost, type CanvasHostTaskRecord, type CanvasUserAsset } from "./canvas-host";
+export { CanvasHostContext, useCanvasTheme, type CanvasAgentPanel, type CanvasConfigAccess, type CanvasDirectorDesk, type CanvasHost, type CanvasHostTaskRecord, type CanvasSelection, type CanvasUserAsset } from "./canvas-host";
 export { CanvasTaskStatusPanel } from "../../components/canvas/canvas-task-status-panel";
 export type { CanvasInstalledPlugin, CanvasOfficialPlugin, CanvasPluginManager } from "./plugin-manager";
 export { createApiCanvasHostAdapters, type CanvasHostAdapterBundle } from "./api-host-adapters";

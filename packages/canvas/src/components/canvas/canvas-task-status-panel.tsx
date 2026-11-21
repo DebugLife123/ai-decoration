@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock3, Download, LocateFixed, RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock3, ClipboardList, Download, LocateFixed, RefreshCw } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -15,6 +15,11 @@ type Props = {
     onRetry?: (node: CanvasNodeData, imageId?: string) => void;
     onExportResults?: () => void;
     exporting?: boolean;
+    selectedTaskId?: string;
+    onTaskChange?: (taskId: string) => void;
+    onQueryTask?: (taskId: string) => void;
+    busy?: boolean;
+    selectedTaskBg?: string;
 };
 
 type NodeTaskRow = { kind: "node"; key: string; node: CanvasNodeData; state: TaskState; counts: ReturnType<typeof getCounts> };
@@ -57,7 +62,7 @@ function getHostTaskState(record: CanvasHostTaskRecord): TaskState {
     return record.task.status === "SUCCEEDED" ? "completed" : "failed";
 }
 
-export function CanvasTaskStatusPanel({ nodes, taskRecords = [], onFocusNode, onRetry, onExportResults, exporting = false }: Props) {
+export function CanvasTaskStatusPanel({ nodes, taskRecords = [], onFocusNode, onRetry, onExportResults, exporting = false, selectedTaskId, onTaskChange, onQueryTask, busy = false, selectedTaskBg }: Props) {
     const { t } = useTranslation();
     const rows = useMemo(
         () => {
@@ -111,23 +116,27 @@ export function CanvasTaskStatusPanel({ nodes, taskRecords = [], onFocusNode, on
                             const task = row.kind === "task" ? row.record.task : undefined;
                             const title = node?.title || (row.kind === "task" ? row.record.title : undefined) || t("canvas.sidePanel.tasks");
                             const taskId = task?.taskId || node?.metadata?.taskId;
+                            const selected = row.kind === "task" && row.record.task.taskId === selectedTaskId;
                             const versionId = task?.versionId || node?.metadata?.versionId;
                             const assetId = task?.resultAssetId || node?.metadata?.assetId;
                             const errorDetails = task?.error ? `${task.error.code}: ${task.error.message}` : node?.metadata?.errorDetails;
                             const canQueryVideoTask = Boolean(node && hasVideoTaskReference(node) && node.metadata?.status !== "loading");
                             return (
-                                <div key={row.key} className="rounded-lg px-2.5 py-2 transition hover:bg-black/5 dark:hover:bg-white/5">
+                                <div key={row.key} className="rounded-lg px-2.5 py-2 transition hover:bg-black/5 dark:hover:bg-white/5" style={selected && selectedTaskBg ? { background: selectedTaskBg } : undefined}>
                                     <div className="flex items-start gap-2">
                                         <StatusIcon state={state} />
                                         <div className="min-w-0 flex-1">
-                                            <div className="truncate text-sm font-medium">{title}</div>
+                                            {task && onTaskChange ? <button type="button" className="block max-w-full truncate text-left text-sm font-medium" aria-pressed={selected} onClick={() => onTaskChange(task.taskId)}>{title}</button> : <div className="truncate text-sm font-medium">{title}</div>}
                                             <div className="mt-0.5 text-xs opacity-55">{t(`canvas.sidePanel.taskStatus.${state}`)}</div>
                                             {taskId || versionId || assetId ? (
-                                                <div className="mt-1 space-y-0.5 text-[10px] opacity-45">
+                                                <details className="mt-1 text-[10px] opacity-45">
+                                                    <summary className="cursor-pointer">任务信息</summary>
+                                                    <div className="mt-1 space-y-0.5">
                                                     {taskId ? <div className="truncate">taskId: {taskId}</div> : null}
                                                     {versionId ? <div className="truncate">versionId: {versionId}</div> : null}
                                                     {assetId ? <div className="truncate">assetId: {assetId}</div> : null}
-                                                </div>
+                                                    </div>
+                                                </details>
                                             ) : null}
                                             {counts ? <div className="mt-1 text-xs opacity-45">{t("canvas.sidePanel.taskCounts", counts)}</div> : null}
                                             {errorDetails ? <div className="mt-1 line-clamp-2 text-xs text-red-500/80">{errorDetails}</div> : null}
@@ -135,6 +144,11 @@ export function CanvasTaskStatusPanel({ nodes, taskRecords = [], onFocusNode, on
                                         {node && onFocusNode ? (
                                             <button type="button" onClick={() => onFocusNode(node.id)} className="grid size-7 shrink-0 place-items-center rounded-md opacity-55 transition hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10" aria-label={t("canvas.sidePanel.focusNode")} title={t("canvas.sidePanel.focusNode")}>
                                                 <LocateFixed className="size-3.5" />
+                                            </button>
+                                        ) : null}
+                                        {task && onQueryTask && (task.status === "QUEUED" || task.status === "RUNNING") ? (
+                                            <button type="button" onClick={() => { onTaskChange?.(task.taskId); onQueryTask(task.taskId); }} disabled={busy} className="grid size-7 shrink-0 place-items-center rounded-md opacity-55 transition hover:bg-black/10 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-white/10" aria-label="查询任务状态" title="查询任务状态">
+                                                <RefreshCw className="size-3.5" />
                                             </button>
                                         ) : null}
                                         {node && onRetry && (state !== "processing" || canQueryVideoTask) && state !== "completed" && !node.metadata?.images?.some((image) => image.status === "error") ? (
@@ -157,7 +171,10 @@ export function CanvasTaskStatusPanel({ nodes, taskRecords = [], onFocusNode, on
                             );
                         })}
                     </div>
-                ) : null}
+                ) : <div className="flex min-h-28 flex-col items-center justify-center gap-1.5 px-4 text-center">
+                    <ClipboardList className="size-4 opacity-35" />
+                    <p className="text-xs opacity-60">暂无生成任务</p>
+                </div>}
             </div>
         </div>
     );

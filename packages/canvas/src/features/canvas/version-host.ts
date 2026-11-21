@@ -1,6 +1,7 @@
 import type { StoreApi } from "zustand";
 import { CanvasApiError, type CanvasApi, type CanvasVersionDocument } from "./contracts";
 import type { CanvasProjectVersion, CanvasStore } from "../../stores/canvas/canvas-state";
+import { selectCanvasVersionAfterDelete } from "./version-selection";
 
 export type CanvasVersionSnapshot = {
     versions: CanvasVersionDocument[];
@@ -25,7 +26,7 @@ function freezeSnapshot<T>(value: T): T {
     return value;
 }
 
-export function createApiCanvasVersionHost(api: Pick<CanvasApi, "listVersions" | "getProjectDocument" | "getProjectVersion" | "saveProjectVersion" | "deleteProjectVersion">): CanvasVersionHost {
+export function createApiCanvasVersionHost(api: Pick<CanvasApi, "listVersions" | "getProjectDocument" | "saveProjectDocument" | "getProjectVersion" | "saveProjectVersion" | "deleteProjectVersion">): CanvasVersionHost {
     const snapshots = new Map<string, CanvasVersionSnapshot>();
     const listeners = new Map<string, Set<() => void>>();
     const loadRevision = new Map<string, number>();
@@ -79,7 +80,13 @@ export function createApiCanvasVersionHost(api: Pick<CanvasApi, "listVersions" |
             invalidateLoad(projectId);
             await api.deleteProjectVersion(projectId, versionId);
             const previous = snapshots.get(projectId) || { versions: [], currentVersionId: null };
-            publish(projectId, { versions: previous.versions.filter((item) => item.versionId !== versionId), currentVersionId: previous.currentVersionId === versionId ? null : previous.currentVersionId });
+            const currentVersionId = selectCanvasVersionAfterDelete(previous.versions, versionId, previous.currentVersionId);
+            if (currentVersionId !== previous.currentVersionId) {
+                const document = await api.getProjectDocument(projectId);
+                if (document.projectId !== projectId) throw new CanvasApiError("PROJECT_ID_MISMATCH", "画布文档 projectId 不匹配");
+                await api.saveProjectDocument(projectId, { ...document, currentVersionId });
+            }
+            publish(projectId, { versions: previous.versions.filter((item) => item.versionId !== versionId), currentVersionId });
         },
     };
 }
