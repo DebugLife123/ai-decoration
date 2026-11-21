@@ -66,7 +66,7 @@ async function run(browser, flow) {
       let json;
       if (u.endsWith('/analyze-floorplan')) {
         recognitions++;
-        await sleep(200);
+        await sleep(650);
         json = {
           analysis: '空间识别验收',
           rooms: rooms.map(({ name, description, status }) => ({ name, description, status })),
@@ -94,7 +94,7 @@ async function run(browser, flow) {
           completedRooms: n,
           totalRooms: 2,
           rooms: rooms.slice(+(url.searchParams.get('afterRooms') || 0), n),
-          cover: final && url.searchParams.get('includeCover') === '1' ? cover : undefined,
+          cover: (final || flow === 'direct') && url.searchParams.get('includeCover') === '1' ? cover : undefined,
           failedRooms: partial && final ? ['主卧'] : [],
           error: partial && final ? '主卧未返回' : undefined,
           updatedAt: new Date().toISOString(),
@@ -152,16 +152,28 @@ async function run(browser, flow) {
       await page.getByRole('button', { name: '更换风格' }).click();
       await page.locator('dialog button').last().click();
       await page.locator('input[type=file]').setInputFiles(fixture);
-      await page.getByRole('button', { name: '开始生成' }).click();
+      await page.getByRole('button', { name: '开始生成' }).first().click();
     }
-    await page.locator('.desk-sheet.room').waitFor();
-    assert.equal(await page.locator('.desk-sheet.room').getAttribute('alt'), '客厅');
+    const slider = page.getByRole('slider');
+    if (flow === 'direct') {
+      await page.locator('.scanning').waitFor();
+      await slider.waitFor();
+      assert.equal(await slider.getAttribute('aria-valuenow'), '50');
+      await slider.press('ArrowRight');
+      assert.equal(await slider.getAttribute('aria-valuenow'), '52');
+      assert.equal(await page.locator('.scanning').count(), 0);
+      assert.equal(await page.locator('.timeline .current').count(), 1);
+    } else {
+      await page.locator('.desk-sheet.room').waitFor();
+      assert.equal(await page.locator('.desk-sheet.room').getAttribute('alt'), '客厅');
+    }
     assert(!(await page.getByRole('button', { name: '查看完整汇报' }).count()));
     if (flow === 'resume') {
       await page.reload();
       await page.locator('.desk-sheet.room').waitFor();
     }
     if (flow === 'direct') await shot(page, 'desktop-generating');
+    if (flow !== 'direct') await page.getByRole('button', { name: '客厅 · 已出图' }).click();
     if (flow === 'reconnect') {
       disconnect = true;
       const reconnect = page.getByRole('button', { name: '重新连接' });
@@ -171,15 +183,24 @@ async function run(browser, flow) {
       await reconnect.click();
     }
     allowFinish = true;
-    const view = page.getByRole('button', { name: '查看完整汇报' });
+    const view = page.getByRole('button', { name: '查看完整汇报' }).first();
     await view.waitFor();
     assert(await view.isEnabled());
-    assert.equal(await page.locator('.desk-sheet.room').getAttribute('alt'), '客厅');
+    if (flow === 'direct') assert.equal(await slider.getAttribute('aria-valuenow'), '52');
+    else assert.equal(await page.locator('.desk-sheet.room').getAttribute('alt'), '客厅');
+    assert.equal(await page.locator('.timeline .done').count(), flow === 'partial' ? 2 : 4);
     await page.getByRole('button', { name: '全屋总览 · 已出图' }).click();
+    await slider.waitFor();
+    await page.getByRole('button', { name: '效果', exact: true }).click();
     assert.equal(await page.locator('.desk-sheet.cover').getAttribute('alt'), '全屋总览');
-    await page.getByRole('button', { name: '对照原图' }).click();
+    await page.getByRole('button', { name: '对照', exact: true }).click();
     await page.getByRole('slider').waitFor();
-    await page.getByRole('button', { name: '结束对照' }).click();
+    await page.getByRole('button', { name: '视图复位' }).click();
+    assert.equal(await slider.getAttribute('aria-valuenow'), '50');
+    if (flow === 'direct') {
+      await page.getByRole('button', { name: '客厅 · 已出图' }).click();
+      await shot(page, 'desktop-complete');
+    }
     const timing = await page.evaluate((id) => {
       const t = (k) => performance.getEntriesByName(`report:${id}:${k}`).at(-1)?.detail.timestamp;
       return t('preview-interactive') - t('result-received');

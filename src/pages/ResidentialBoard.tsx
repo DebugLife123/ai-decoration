@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DesignStyle } from '../stores/appStore';
 import type { GenerationJob } from '../services/aiClient';
+import {
+  Upload,
+  FileText,
+  RotateCcw,
+  Maximize,
+  Minimize,
+  Map as PlanIcon,
+  Layers,
+  Columns2,
+  Check,
+  ScanLine,
+  CircleCheck,
+  Info,
+  Image as ImageIcon,
+} from 'lucide-react';
 import './ResidentialBoard.css';
 
 type Style = { key: DesignStyle; name: string; image: string; materials: string[]; note: string };
@@ -8,6 +23,7 @@ type Plate = { name: string; imageUrl: string };
 interface BoardProps {
   stage: 1 | 2 | 3;
   recognizing: boolean;
+  canImport: boolean;
   busy: boolean;
   submitting: boolean;
   recoverable: boolean;
@@ -37,19 +53,30 @@ interface BoardProps {
   compare: (cover: string) => ReactNode;
 }
 const coverName = '全屋总览';
-function SheetHeading({ title, code }: { title: string; code: string }) {
-  return (
-    <div className="desk-heading">
-      <strong>{title}</strong>
-      <small>{code}</small>
-    </div>
+function ProgressMark({ complete, label }: { complete: boolean; label: string }) {
+  // Results already present on mount are history, not new completions.
+  const [settled] = useState(complete);
+  return complete ? (
+    <span className={'stamp' + (settled ? '' : ' fresh')} aria-label="已完成">
+      <Check size={15} />
+    </span>
+  ) : (
+    <small>{label}</small>
   );
 }
 export default function ResidentialBoard(p: BoardProps) {
   const input = useRef<HTMLInputElement>(null),
     picker = useRef<HTMLDialogElement>(null);
   const [selection, select] = useState<string | null>(null),
-    [comparing, compare] = useState(false);
+    [preferred, setPreferred] = useState<'plan' | 'effect' | 'compare' | null>(null);
+  const board = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false),
+    [resetKey, setResetKey] = useState(0);
+  useEffect(() => {
+    const changed = () => setExpanded(document.fullscreenElement === board.current);
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, []);
   const setup = p.stage === 1,
     final = p.stage === 3;
   const images = new Map<string, string>();
@@ -68,13 +95,12 @@ export default function ResidentialBoard(p: BoardProps) {
   const additions = arrived.filter((n) => !known.includes(n));
   if (additions.length) {
     setKnown([...known, ...additions]);
-    const first = selection ?? arrived[0];
-    if (!selection) select(first);
+    const first = selection ?? (arrived.includes(coverName) ? coverName : arrived[0]);
     setUnseen([...unseen, ...additions.filter((n) => n !== first)]);
   }
   function viewPlate(n: string) {
     select(n);
-    compare(false);
+    setPreferred(n === coverName && p.floorPlan ? 'compare' : 'effect');
     setUnseen((prev) => prev.filter((item) => item !== n));
   }
   const latest = unseen.at(-1);
@@ -113,222 +139,367 @@ export default function ResidentialBoard(p: BoardProps) {
     if (images.size) return `${latest || arrived.at(-1)}已出图 · 已完成 ${done}/${total} 个空间`;
     return total ? `已识别 ${total} 个空间，正在准备出图。` : '正在读取生成任务。';
   }
-  const name = selection && images.has(selection) ? selection : images.keys().next().value;
-  const image = name && images.get(name),
-    output = Boolean(image);
-  const stylePhoto = p.reference || p.style.image;
+  const cover = images.get(coverName);
+  const name = selection && images.has(selection) ? selection : cover ? coverName : arrived[0];
+  const mode = preferred ?? (!name ? 'plan' : name === coverName && p.floorPlan ? 'compare' : 'effect');
+  const photo = p.reference || p.style.image;
   const roomIndex = p.results.findIndex((r) => r.name === name) - 1;
-  const reference = (
-    <div className="desk-reference">
-      {stylePhoto && <img src={stylePhoto} alt={`${p.style.name}参考图`} />}
-      <div>
-        <small>{p.matched ? '同款参考' : '风格参考'}</small>
-        <b>{p.style.name}</b>
-      </div>
-    </div>
+  const paused = Boolean(p.reconnect || p.recovery || (!setup && !final && !p.busy));
+  const scan = p.recognizing && !paused;
+  const complete = final && !p.busy && !failed.length && !!cover && done >= total;
+  const identified = !setup && !scan && !p.submitting && (total > 0 || !!cover);
+  const stages = [
+    {
+      title: '识别原始户型',
+      done: identified,
+      note: identified ? `已识别 ${total} 个空间` : '读取墙体、门窗与房间分隔',
+    },
+    { title: '生成全屋总览', done: !!cover, note: cover ? '全屋效果图已返回' : '依据户型建立全屋视图' },
+    {
+      title: '生成空间效果图',
+      done: total > 0 && done >= total,
+      note: total ? `${done} / ${total} 个空间已出图` : '按识别到的空间逐一出图',
+    },
+    {
+      title: '完成全屋方案',
+      done: complete,
+      note: complete ? '完整汇报已就绪' : failed.length ? '已保留成功出图的空间' : '整理总览与空间图纸',
+    },
+  ];
+  const active =
+    paused || setup || !p.busy ? -1 : !identified ? 0 : !cover && !done ? 1 : done < total ? 2 : !cover ? 1 : 3;
+  const stateLabel = paused
+    ? '等待处理'
+    : complete
+      ? '方案完成'
+      : final && !p.busy
+        ? '部分完成'
+        : setup
+          ? '准备设计'
+          : p.submitting
+            ? '提交中'
+            : scan
+              ? '识别中'
+              : '生成中';
+  const report = (
+    <button className="btn primary" onClick={p.onReport}>
+      <FileText />
+      查看完整汇报
+    </button>
   );
-  const openFile = () => input.current?.click();
-  const countKnown = p.rooms.length > 0 || Boolean(p.progress?.totalRooms) || final;
+  const start = (
+    <button className="btn primary" disabled={!p.floorPlan || p.busy} onClick={p.onGenerate}>
+      开始生成
+    </button>
+  );
+  const note = setup
+    ? p.floorPlan
+      ? '图纸已就绪，确认风格后即可开始。'
+      : '请上传墙线、门窗与房间分隔清晰的户型图。'
+    : feedback();
+  const caption =
+    mode === 'compare' ? '全屋对照' : mode === 'plan' ? '原始户型' : name === coverName ? '全屋效果' : '空间效果图';
+  function resetView() {
+    select(null);
+    setPreferred(null);
+    setResetKey((v) => v + 1);
+  }
   return (
     <section className="residential-desk" aria-label="住宅设计工作台">
-      <header className="desk-mast">
+      <header className="hero">
         <div>
-          <small>RESIDENTIAL DESIGN STUDIO</small>
-          <h1>住宅设计工作台</h1>
+          <div className="greet">
+            <img className="pic" src="/reference-design/header/avatar.svg" alt="" />
+            <div>
+              <b>你好，设计者</b>
+              <small>{p.projectName} · 全屋设计项目</small>
+            </div>
+          </div>
+          <h1>设计工作台</h1>
+          <p>上传户型图，生成专属全屋设计方案</p>
         </div>
-        <div className="desk-project">
-          <small>当前项目</small>
-          <b>{p.projectName}</b>
+        <div className="btns">
+          <button className="btn" disabled={!p.canImport} onClick={() => input.current?.click()}>
+            <Upload />
+            导入户型图
+          </button>
+          {final ? (
+            report
+          ) : setup ? (
+            start
+          ) : (
+            <span className="btn">
+              <ScanLine />
+              {stateLabel}
+            </span>
+          )}
         </div>
+        <input
+          hidden
+          ref={input}
+          type="file"
+          aria-label="选择户型图"
+          accept="image/png,image/jpeg,image/webp"
+          disabled={!p.canImport}
+          onChange={(e) => {
+            p.onFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
       </header>
-      <div className="desk-layout">
-        <section className="desk-left">
-          <SheetHeading
-            title={output ? '方案图板' : '户型图纸'}
-            code={output ? 'OUTPUT / ' + String(names.indexOf(name!)).padStart(2, '0') : 'INPUT / 01'}
-          />
-          <div
-            className={'desk-canvas' + (!output ? ' desk-grid' : '') + (p.recognizing ? ' desk-reading' : '')}
-            onDragOver={setup ? (e) => e.preventDefault() : undefined}
-            onDrop={
-              setup
-                ? (e) => {
-                    e.preventDefault();
-                    p.onFile(e.dataTransfer.files[0]);
-                  }
-                : undefined
-            }
-          >
-            {!output && !p.floorPlan ? (
-              setup ? (
-                <div className="desk-empty">
-                  <img src="/residential-drawing.svg" alt="" />
-                  <div>
-                    <small>DRAWING INPUT</small>
-                    <h2>放入你的户型图</h2>
-                    <p>
-                      拖入平面图，或从设备中选择。
-                      <br />
-                      支持 JPG、PNG、WEBP。
-                    </p>
-                    <button className="desk-primary" onClick={openFile}>
-                      ↑　选择户型图
-                    </button>
+      <div className="layout">
+        <div className="left">
+          <article className="card board" ref={board}>
+            <div className="bar">
+              <h2>户型设计图板</h2>
+              <div className="tools">
+                <small>适应画布</small>
+                <button className="iconbtn" aria-label="视图复位" title="视图复位" onClick={resetView}>
+                  <RotateCcw />
+                </button>
+                {document.fullscreenEnabled && (
+                  <button
+                    className="iconbtn"
+                    aria-label={expanded ? '退出全屏' : '放大图板'}
+                    title={expanded ? '退出全屏' : '放大图板'}
+                    onClick={() =>
+                      void (expanded ? document.exitFullscreen() : board.current?.requestFullscreen())?.catch(() => {})
+                    }
+                  >
+                    {expanded ? <Minimize /> : <Maximize />}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div
+              className="field"
+              onDragOver={setup ? (e) => e.preventDefault() : undefined}
+              onDrop={
+                setup
+                  ? (e) => {
+                      e.preventDefault();
+                      p.onFile(e.dataTransfer.files[0]);
+                    }
+                  : undefined
+              }
+            >
+              {cover && p.floorPlan && (
+                <div key={resetKey} hidden={mode !== 'compare'}>
+                  {p.compare(cover)}
+                </div>
+              )}
+              {mode !== 'compare' &&
+                (mode === 'effect' && name ? (
+                  <img
+                    className={'layer desk-sheet ' + (name === coverName ? 'cover' : 'room')}
+                    src={images.get(name)}
+                    alt={name}
+                  />
+                ) : p.floorPlan ? (
+                  <img className="layer" src={p.floorPlan} alt="原始户型平面图" />
+                ) : setup ? (
+                  <div className="empty">
+                    <img src="/residential-drawing.svg" alt="" />
+                    <div>
+                      <h2>放入你的户型图</h2>
+                      <p>JPG、PNG 或 WEBP</p>
+                      <button className="btn" onClick={() => input.current?.click()}>
+                        <Upload />
+                        选择图纸
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="empty">暂无原始户型图</p>
+                ))}
+              {scan && (
+                <div className="scanning" aria-hidden="true">
+                  <div className="scanbeam">
+                    <span className="scanlabel">正在识别图纸</span>
                   </div>
                 </div>
-              ) : (
-                <p className="desk-placeholder">暂无原始户型图</p>
-              )
-            ) : (
-              <>
-                {output && comparing && name === coverName && p.floorPlan ? (
-                  p.compare(image!)
-                ) : (
-                  <img
-                    className={'desk-sheet ' + (!output ? 'original' : name === coverName ? 'cover' : 'room')}
-                    key={name || 'plan'}
-                    onLoad={(e) => {
-                      if (output) e.currentTarget.classList.add('desk-image-ready');
-                    }}
-                    src={image || p.floorPlan}
-                    alt={name || '原始户型平面图'}
-                  />
-                )}
-                <span className="desk-tag">{name || '原始户型'}</span>
-                {setup ? (
-                  <button className="desk-image-action" onClick={openFile}>
-                    更换图纸
-                  </button>
-                ) : output && name === coverName && p.floorPlan ? (
-                  <button className="desk-image-action" aria-pressed={comparing} onClick={() => compare(!comparing)}>
-                    {comparing ? '结束对照' : '对照原图'}
-                  </button>
-                ) : (
-                  roomIndex >= 0 &&
-                  p.onEdit && (
-                    <button className="desk-image-action" onClick={() => p.onEdit?.(roomIndex)}>
-                      局部编辑
+              )}
+              {(p.floorPlan || name) && (
+                <>
+                  <div className="toolrack" role="group" aria-label="图板视图">
+                    <button aria-pressed={mode === 'plan'} disabled={!p.floorPlan} onClick={() => setPreferred('plan')}>
+                      <PlanIcon />
+                      户型
                     </button>
-                  )
-                )}
-              </>
-            )}
-            {setup && (
-              <input
-                ref={input}
-                type="file"
-                hidden
-                aria-label="选择户型图"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => {
-                  p.onFile(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-            )}
-          </div>
-          <div className="desk-caption">
-            <span>{output ? `${name} · ${p.style.name}` : p.fileLabel || '原始图纸'}</span>
-            <small>
-              {output ? 'PLATE' : 'PLAN'} — {output ? String(names.indexOf(name!)).padStart(2, '0') : '01'}
-            </small>
-          </div>
-          {!setup && (
-            <div className="desk-feedback">
-              <div>
-                <strong role="status" aria-atomic="true">
-                  {feedback()}
-                </strong>
+                    <button
+                      aria-pressed={mode === 'effect'}
+                      disabled={!name}
+                      onClick={() => {
+                        select(name);
+                        setPreferred('effect');
+                      }}
+                    >
+                      <Layers />
+                      效果
+                    </button>
+                    <button
+                      aria-pressed={mode === 'compare'}
+                      disabled={!cover || !p.floorPlan}
+                      onClick={() => viewPlate(coverName)}
+                    >
+                      <Columns2 />
+                      对照
+                    </button>
+                  </div>
+                  {mode !== 'compare' && <span className="tag">{mode === 'plan' ? '原始户型' : name}</span>}
+                </>
+              )}
+              {mode === 'effect' && roomIndex >= 0 && p.onEdit && (
+                <button className="btn edit" onClick={() => p.onEdit?.(roomIndex)}>
+                  局部编辑
+                </button>
+              )}
+            </div>
+            <div className="caption">
+              <b>{mode === 'effect' ? name : p.projectName}</b> ／ {caption}
+              <small className="spacer">{mode === 'compare' ? '拖动中线，对照原图与效果' : '图纸按原比例显示'}</small>
+            </div>
+            <div className={'statusband ' + (complete ? '' : 'scan')}>
+              {complete ? <CircleCheck /> : scan ? <ScanLine /> : <Info />}
+              <div role="status">
+                {note}
                 {quiet && p.recoverable && <p>可稍后从「我的项目」继续查看。</p>}
               </div>
               {p.reconnect ? (
-                <button className="desk-link" onClick={p.reconnect}>
-                  重新连接
-                </button>
+                <button onClick={p.reconnect}>重新连接</button>
               ) : (
-                latest && (
-                  <button className="desk-link" onClick={() => viewPlate(latest)}>
-                    查看{latest}
-                  </button>
-                )
+                latest && <button onClick={() => viewPlate(latest)}>查看{latest}</button>
               )}
             </div>
-          )}
-          {setup ? (
-            <div className="desk-note">
-              <b>{p.floorPlan ? '图纸已就绪' : '什么样的图纸适合上传？'}</b>
-              <p>
-                {p.floorPlan
-                  ? '确认右侧风格后，即可开始全屋设计。'
-                  : '墙线、门窗和房间分隔清晰即可；CAD 或 PDF 请先导出为图片。'}
-              </p>
+          </article>
+          <section className="card strip">
+            <div className="striphead">
+              <h2>方案预览</h2>
+              <small>{identified ? `${done} / ${total} 个空间已出图` : scan ? '识别中' : '等待识别'}</small>
             </div>
-          ) : (
-            (images.size > 0 || p.rooms.length > 0) && (
-              <section className="desk-index">
-                <div className="desk-heading">
-                  <b>空间索引</b>
-                  <small>SPACE INDEX</small>
+            <div className="thumbs">
+              {!identified && !images.size ? (
+                <div className="thumb">
+                  <div>{p.floorPlan ? <img src={p.floorPlan} alt="原始图纸缩略图" /> : <PlanIcon />}</div>
+                  <span>{p.fileLabel || '原始户型'}</span>
                 </div>
-                <div className="desk-strip">
-                  {names.map((n, i) => (
-                    <button
-                      key={n}
-                      disabled={!images.has(n)}
-                      aria-pressed={name === n}
-                      aria-label={`${n} · ${images.has(n) ? '已出图' : failed.includes(n) ? '未生成' : '待返回'}`}
-                      onClick={() => {
-                        viewPlate(n);
-                      }}
-                    >
-                      <span className={unseen.includes(n) ? 'desk-new-plate' : undefined}>
-                        {unseen.includes(n) && <i>新</i>}
-                        {images.has(n) ? <img src={images.get(n)} alt="" /> : failed.includes(n) ? '未生成' : '待返回'}
-                      </span>
-                      <label>
-                        {n}
-                        <small>{String(i).padStart(2, '0')}</small>
-                      </label>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )
-          )}
-        </section>
-        <aside className="desk-aside">
-          <SheetHeading
-            title={setup ? '设计设定' : final ? '方案档案' : '任务记录'}
-            code={(setup ? 'BRIEF' : final ? 'DOSSIER' : 'LOG') + ' / 01'}
-          />
-          {setup ? (
-            <>
-              {stylePhoto && <img className="desk-style-hero" src={stylePhoto} alt="当前风格参考" />}
-              <div className="desk-row">
-                <h2>{p.style.name}</h2>
-                <button className="desk-link" onClick={() => picker.current?.showModal()}>
-                  更换风格
-                </button>
-              </div>
+              ) : (
+                names.map((n) => (
+                  <button
+                    key={n}
+                    className="thumb"
+                    aria-pressed={name === n && mode !== 'plan'}
+                    disabled={!images.has(n)}
+                    aria-label={`${n} · ${images.has(n) ? '已出图' : failed.includes(n) ? '未生成' : '待返回'}`}
+                    onClick={() => viewPlate(n)}
+                  >
+                    <div>
+                      {images.has(n) ? <img src={images.get(n)} alt="" /> : <ImageIcon />}
+                      {unseen.includes(n) && n !== name && <i>新</i>}
+                    </div>
+                    <span>
+                      {n}
+                      {!images.has(n) && (failed.includes(n) ? ' · 未生成' : ' · 待返回')}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+        <aside className="card right">
+          <div className="paneltitle">
+            <h2>设计方案信息</h2>
+            <small>当前项目</small>
+          </div>
+          <div className="stylecard">
+            {photo && <img src={photo} alt={p.matched ? '同款风格参考' : '风格参考'} />}
+            <div>
+              <b>{p.style.name}</b>
               <p>{p.style.materials.join(' · ') || p.style.note}</p>
-              <hr />
-              <b>本次生成</b>
-              <dl>
-                <dt>户型识别</dt>
-                <dd>1 积分</dd>
-                <dt>封面与空间效果图</dt>
-                <dd>1 积分 / 张</dd>
-              </dl>
-              <button className="desk-primary wide" disabled={!p.floorPlan || p.busy} onClick={p.onGenerate}>
-                开始生成 <span>→</span>
+            </div>
+            {setup && (
+              <button className="desk-link" onClick={() => picker.current?.showModal()}>
+                更换风格
               </button>
-              <p>{p.floorPlan ? '按实际出图数量结算。' : '请先上传户型图。'}</p>
-              <dialog ref={picker} className="desk-picker" aria-label="选择空间风格">
-                <div className="desk-row">
-                  <h2>选择空间风格</h2>
-                  <button onClick={() => picker.current?.close()}>关闭</button>
-                </div>
+            )}
+          </div>
+          <dl className="facts">
+            <dt>项目名称</dt>
+            <dd>{p.projectName}</dd>
+            <dt>设计范围</dt>
+            <dd>全屋设计</dd>
+            <dt>户型依据</dt>
+            <dd>{p.floorPlan ? '已上传平面图' : '待上传'}</dd>
+          </dl>
+          <hr />
+          <div className="paneltitle">
+            <h2>生成进度</h2>
+            <span className="pill">{stateLabel}</span>
+          </div>
+          <p className="reportl">
+            {identified ? `总览${cover ? '已返回' : '待返回'} · ${done} / ${total} 个空间已出图` : note}
+          </p>
+          <ol className="timeline">
+            {stages.map((s, i) => (
+              <li className={'step ' + (s.done ? 'done' : active === i ? 'current' : '')} key={s.title}>
+                <i className="node" />
                 <div>
+                  <b>{s.title}</b>
+                  <p>{s.note}</p>
+                </div>
+                <span className="steptag">
+                  <ProgressMark
+                    complete={s.done}
+                    label={active === i ? '进行中' : paused ? '已暂停' : failed.length && final ? '未完成' : '待处理'}
+                  />
+                </span>
+              </li>
+            ))}
+          </ol>
+          {identified && (
+            <section className="roomlog">
+              <div className="row">
+                <b>空间记录</b>
+                <small>
+                  {done} / {total}
+                </small>
+              </div>
+              {names.slice(1).map((n) => (
+                <div className="roomrow" key={n}>
+                  <Layers size={14} />
+                  {n}
+                  <span>
+                    <ProgressMark
+                      complete={images.has(n)}
+                      label={
+                        failed.includes(n)
+                          ? '未生成'
+                          : currentRoom === n
+                            ? phase === 'room-review'
+                              ? '复核中'
+                              : '生成中'
+                            : paused
+                              ? '已暂停'
+                              : '待返回'
+                      }
+                    />
+                  </span>
+                </div>
+              ))}
+            </section>
+          )}
+          {setup && (
+            <>
+              <small>户型识别 1 积分，效果图按实际出图 1 积分 / 张。</small>
+              <dialog ref={picker} className="desk-picker" aria-label="选择空间风格">
+                <div className="row">
+                  <h2>选择空间风格</h2>
+                  <button className="desk-link" onClick={() => picker.current?.close()}>
+                    关闭
+                  </button>
+                </div>
+                <div className="styles">
                   {p.options
                     .filter((s) => s.image)
                     .map((s) => (
@@ -340,90 +511,16 @@ export default function ResidentialBoard(p: BoardProps) {
                           picker.current?.close();
                         }}
                       >
-                        <img src={s.image} alt="" loading="lazy" />
+                        <img src={s.image} alt="" />
                         {s.name}
                       </button>
                     ))}
                 </div>
               </dialog>
             </>
-          ) : (
-            <>
-              <small>{final ? 'DESIGN SET / 01' : p.matched ? 'MATCHED REFERENCE' : 'RENDER IN PROGRESS'}</small>
-              <h2>
-                {final
-                  ? failed.length
-                    ? `${failed.length} 个空间需要重试`
-                    : `${p.style.name} · 全屋方案`
-                  : p.recovery
-                    ? '任务待处理'
-                    : p.submitting
-                      ? '正在提交…'
-                      : p.recognizing
-                        ? '正在识别户型'
-                        : '空间逐一成图'}
-              </h2>
-              {p.submitting ? (
-                <p>正在建立项目任务。</p>
-              ) : p.recognizing ? (
-                <p>
-                  {p.matched
-                    ? '已带入同款风格及参考，识别后会自动生成。'
-                    : '正在读取图纸中的墙体与空间，识别后会自动生成。'}
-                </p>
-              ) : final ? (
-                <p>
-                  {failed.length
-                    ? '已完成的图纸保留在左侧，可以先查看。'
-                    : `全屋总览与 ${Math.max(0, images.size - 1)} 个空间效果均已就绪。`}
-                </p>
-              ) : (
-                <>
-                  <div className="desk-count">
-                    {done}
-                    {countKnown && <em> / {total}</em>}
-                  </div>
-                  <p>{`个空间已出图 · 总览${images.has(coverName) ? '已就绪' : '待返回'}`}</p>
-                </>
-              )}
-              {!final && !p.recognizing && !p.submitting && countKnown && (
-                <ul>
-                  {names.map((n) => (
-                    <li key={n} className={n === currentRoom ? 'desk-active-room' : undefined}>
-                      {n}
-                      <span>
-                        {images.has(n)
-                          ? '✓ 已出图'
-                          : failed.includes(n)
-                            ? '未生成'
-                            : n === currentRoom
-                              ? phase === 'room-review'
-                                ? '复核中'
-                                : '生成中'
-                              : '待返回'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <hr />
-              {reference}
-              {final && (
-                <dl>
-                  <dt>成果图纸</dt>
-                  <dd>{images.size} 张</dd>
-                  <dt>空间范围</dt>
-                  <dd>{names.slice(1).join(' · ') || '全屋'}</dd>
-                </dl>
-              )}
-              {final && (
-                <button className="desk-primary wide desk-report" onClick={p.onReport}>
-                  查看完整汇报 <span>→</span>
-                </button>
-              )}
-              {p.archive}
-            </>
           )}
+          <div className="aside-action">{final ? report : setup ? start : null}</div>
+          {p.archive}
           {p.issue && (
             <div role="alert" className="desk-issue">
               {p.issue}
@@ -450,7 +547,6 @@ export default function ResidentialBoard(p: BoardProps) {
         </aside>
       </div>
       {p.extras}
-      <footer>JYZ　/　RESIDENTIAL WORKS</footer>
     </section>
   );
 }

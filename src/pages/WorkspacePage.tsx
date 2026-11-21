@@ -514,7 +514,7 @@ export default function WorkspacePage() {
 
   const selectFile = async (nextFile?: File) => {
     if (!nextFile) return;
-    try { const { data, meta } = await readImage(nextFile); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); }
+    try { const { data, meta } = await readImage(nextFile); if (stage === 3) reset(); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); }
     catch (error) { setMessage(error instanceof Error ? error.message : '图片读取失败。'); }
   };
   const runRecognition = async (planImage = imageData, meta = imageMeta, styleReferenceImage?: string) => {
@@ -805,6 +805,7 @@ export default function WorkspacePage() {
   const reportReady = () => { setStage(4); window.scrollTo(0, 0); };
   return <div className="workspace-page"><div className="workspace-main">
     {stage < 4 && <ResidentialBoard key={stage === 1 ? 'upload' : projectId || 'current'}
+      canImport={!isWorking && (stage === 1 || (stage === 3 && (!archivingThis || archiveStatus === 'saved')))}
       stage={stage as 1|2|3} busy={isWorking} submitting={workKind === 'submitting'} reconnect={reconnect} recoverable={Boolean(project?.tasks.some(t => t.status === 'generating') && hasPersistentWorkspaceSession())} recognizing={workKind === 'recognizing'}
       projectName={project?.name || file?.name.replace(/\.[^.]+$/, '') || (stage === 1 ? '未命名住宅' : activeStyle.name + '全屋方案')}
       floorPlan={imageData} fileLabel={file && `${file.name} · ${file.size}` || undefined}
