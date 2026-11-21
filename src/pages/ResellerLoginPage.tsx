@@ -1,3 +1,4 @@
+import BrandMark from '../components/BrandMark';
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { authRequest, type AuthSession } from '../services/authSession';
@@ -34,7 +35,7 @@ export default function ResellerLoginPage() {
     <main className="admin-login-page">
       <div className="admin-login-grid" aria-hidden="true"><span /><span /><span /><span /><span /><span /></div>
       <section className="admin-login-shell">
-        <div className="admin-login-brand"><span className="admin-login-mark">简</span><span><strong>简艺装</strong><small>PARTNER PORTAL</small></span></div>
+        <div className="admin-login-brand"><span className="admin-login-mark"><BrandMark /></span><span><strong>简易装</strong><small>PARTNER PORTAL</small></span></div>
         <div className="admin-login-kicker"><i /> PARTNER ACCESS / 01</div>
         <h1>代理服务平台</h1>
         <p className="admin-login-lead">代理账号由平台创建，用于查看已分配企业的订阅与使用情况。</p>

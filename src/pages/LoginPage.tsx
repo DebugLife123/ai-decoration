@@ -1,3 +1,4 @@
+import BrandMark from '../components/BrandMark';
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { authRequest, type AccountType, type AuthSession } from '../services/authSession';
@@ -91,9 +92,6 @@ export default function LoginPage() {
 }
 
 const tracks = [['openai', 'claude', 'gemini', 'doubao', 'kimi'], ['deepseek', 'qwen', 'grok', 'hunyuan']];
-function BrandMark() {
-  return <svg viewBox="0 0 42 42" fill="none" aria-hidden="true"><path d="M5 19 21 5l16 14v18H25V25h-8v12H5Z" fill="#168be8" /><path d="m12 19 9-8 9 8M21 11v10" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-}
 function ModelOrbit() {
   return <section className="rl-visual" aria-labelledby="rl-title"><div className="model-orbit">
     {tracks.map((track, index) => <div key={track[0]} className={`rl-track ${index ? 'rl-inner' : 'rl-outer'}`} aria-hidden="true">

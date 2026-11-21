@@ -9,6 +9,7 @@ import AdminAccountsPage from './pages/AdminAccountsPage';
 import { useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
+import BrandTransition from './components/BrandTransition';
 import LandingPage from './pages/LandingPage';
 import InspirationPage from './pages/InspirationPage';
 import WorkspacePage from './pages/WorkspacePage';
@@ -92,6 +93,7 @@ function App() {
 
   return (
     <div className={`app ${!isAuthenticated && !isPublicDisplay ? 'auth-app' : ''} ${role === 'admin' ? 'admin-app' : ''} ${(isAuthenticated && role === 'consumer') || isPublicDisplay ? 'consumer-app' : ''}`}>
+      <BrandTransition authenticated={isAuthenticated} role={role} />
       {((isAuthenticated && role !== 'admin' && role !== 'reseller') || isPublicDisplay) && <Navbar />}
       <main className="app-main">
         <Routes>

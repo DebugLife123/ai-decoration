@@ -1,3 +1,4 @@
+import BrandMark from './BrandMark';
 import { Link, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 
@@ -47,7 +48,7 @@ function isCurrent(pathname: string, item: AdminNavItem) {
 export default function AdminSidebar() {
   const { pathname } = useLocation();
   return <aside className="admin-rail">
-    <div className="admin-brand"><span className="admin-brand-mark"><Icon name="shield" /></span><span><strong>简艺装</strong><small>CONTROL ROOM</small></span></div>
+    <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL ROOM</small></span></div>
     <div className="admin-rail-label">平台治理</div>
     {navItems.map((item) => {
       const current = isCurrent(pathname, item);

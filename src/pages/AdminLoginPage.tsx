@@ -1,3 +1,4 @@
+import BrandMark from '../components/BrandMark';
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { authRequest, type AuthSession } from '../services/authSession';
@@ -38,7 +39,7 @@ export default function AdminLoginPage() {
     <main className="admin-login-page">
       <div className="admin-login-grid" aria-hidden="true"><span /><span /><span /><span /><span /><span /></div>
       <section className="admin-login-shell">
-        <div className="admin-login-brand"><span className="admin-login-mark"><ShieldMark /></span><span><strong>简艺装</strong><small>CONTROL ROOM</small></span></div>
+        <div className="admin-login-brand"><span className="admin-login-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL ROOM</small></span></div>
         <div className="admin-login-kicker"><i /> INTERNAL ACCESS / 01</div>
         <h1>平台管理入口</h1>
         <p className="admin-login-lead">仅限平台管理员使用。企业和个人账号请返回用户端登录。</p>

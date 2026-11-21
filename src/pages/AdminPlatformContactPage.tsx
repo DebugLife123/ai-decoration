@@ -56,7 +56,7 @@ export default function AdminPlatformContactPage() {
     <section className="admin-contact-panel"><header><div><span className="admin-kicker">ACCOUNT SUPPORT</span><h2>账号问题联系信息</h2></div><span className="admin-contact-state">{loading ? '读取中' : '公开展示'}</span></header>
       {loading ? <div className="admin-contact-loading">正在读取平台设置…</div> : !loaded ? <div className="admin-contact-loading">读取失败，请刷新页面重试。</div> : <form onSubmit={(event) => void save(event)}>
         <fieldset className="admin-contact-form" disabled={saving}>
-          <label>管理员 / 平台名称<input maxLength={120} value={draft.contactName} onChange={(event) => setDraft({ ...draft, contactName: event.target.value })} placeholder="例如：简艺装平台服务中心" /></label>
+          <label>管理员 / 平台名称<input maxLength={120} value={draft.contactName} onChange={(event) => setDraft({ ...draft, contactName: event.target.value })} placeholder="例如：简易装平台服务中心" /></label>
           <label>联系电话<input maxLength={80} value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} placeholder="用户可拨打的联系电话" /></label>
           <label>联系邮箱<input type="email" maxLength={320} value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} placeholder="support@example.com" /></label>
           <label>微信号<input maxLength={120} value={draft.wechat} onChange={(event) => setDraft({ ...draft, wechat: event.target.value })} placeholder="平台服务微信" /></label>
