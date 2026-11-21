@@ -135,6 +135,14 @@ export default function MaterialsPage() {
     setDetailMaterial(material);
   };
 
+  const linkedMaterial = new URLSearchParams(location.search).get('materialId');
+  useEffect(() => {
+    if (linkedMaterial && materialsStatus === 'ready') {
+      setDetailImageIndex(0);
+      setDetailMaterial(materials.find(item => item.id === linkedMaterial) ?? null);
+    }
+  }, [linkedMaterial, materials, materialsStatus]);
+
   const openInquiryForm = () => {
     if (!requireLogin()) return;
     setInquiryForm({
@@ -213,6 +221,7 @@ export default function MaterialsPage() {
         <div className="material-item-foot"><button type="button" className="material-details-button" onClick={() => openDetails(material)}>查看详情</button><button disabled={isAuthenticated && !selectedProject} className={attached ? 'attached' : ''} onClick={() => requireLogin() && selectedProject && toggleProjectMaterial(selectedProject.id, material.id)}>{attached ? '已加入项目' : '加入项目'}</button></div>
       </article>;
     })}</section>}
+    {linkedMaterial && materialsStatus === 'ready' && !materials.some(m => m.id === linkedMaterial) && <p role="status">这款材料已不在架，可浏览其他材料。</p>}
     {detailMaterial && <div className="material-detail-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetailMaterial(null); }}>
       <section className="material-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="material-detail-title">
         <button type="button" className="material-detail-close" aria-label="关闭材料详情" onClick={() => setDetailMaterial(null)}>×</button>

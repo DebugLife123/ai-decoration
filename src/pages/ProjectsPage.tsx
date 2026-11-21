@@ -10,7 +10,7 @@ import './ProjectsPage.css';
 
 const styleNames: Record<Project['style'], string> = {
   ...Object.fromEntries(wholeHomeStyles.map(style => [style.key, style.name])) as Record<WholeHomeStyle['key'], string>,
-  modern: '现代简约', minimal: '北欧原木', chinese: '新中式', cream: '奶油法式', european: '轻奢欧式', wabi: '自然侘寂', song: '宋式美学', smallAmerican: '小美风格',
+  'mid-century': '中古风', 'italian-minimal': '意式极简', modern: '现代简约', minimal: '北欧原木', chinese: '新中式', cream: '奶油法式', european: '轻奢欧式', wabi: '自然侘寂', song: '宋式美学', smallAmerican: '小美风格',
 };
 
 const statusNames: Record<ProjectStatus, string> = {

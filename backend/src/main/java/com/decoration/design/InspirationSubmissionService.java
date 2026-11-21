@@ -25,7 +25,7 @@ import java.util.UUID;
 public class InspirationSubmissionService {
     private static final java.util.Set<String> ALLOWED_TYPES = java.util.Set.of("image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp");
     private static final long MAX_FILE_SIZE = 15L * 1024 * 1024;
-    private static final String PUBLIC_VISIBILITY = "s.status = 'APPROVED' and u.account_status = 'ACTIVE' and (s.submitter_type = 'PERSONAL' or (c.is_demo = false and exists(select 1 from company_certifications cert where cert.company_id = s.company_id and cert.status = 'APPROVED') and not exists(select 1 from auth_users a where a.company_id = s.company_id and a.role = 'COMPANY_ADMIN' and a.account_status <> 'ACTIVE')))";
+    private static final String PUBLIC_VISIBILITY = "s.status = 'APPROVED' and u.account_status = 'ACTIVE' and (s.submitter_type = 'PERSONAL' or ((c.is_demo = false or c.directory_sample) and exists(select 1 from company_certifications cert where cert.company_id = s.company_id and cert.status = 'APPROVED') and not exists(select 1 from auth_users a where a.company_id = s.company_id and a.role = 'COMPANY_ADMIN' and a.account_status <> 'ACTIVE')))";
 
     private final JdbcTemplate jdbc;
     private final Path storageRoot;
@@ -136,10 +136,9 @@ public class InspirationSubmissionService {
     }
 
     public List<Submission> listPublic() {
-        return list("where " + PUBLIC_VISIBILITY, new Object[0]).stream()
-                .map(item -> new Submission(item.id(), null, null, item.submitterType(), item.companyId(),
-                        item.companyName(), item.title(), item.style(), item.description(), item.area(), item.status(),
-                        null, item.createdAt(), item.updatedAt(), item.images(), List.of())).toList();
+        // Only return approved, on-sale materials of the same certified publisher.
+        return jdbc.query(baseSelect() + " where " + PUBLIC_VISIBILITY + " order by s.updated_at desc, s.id",
+                (rs, row) -> mapSubmission(rs, true));
     }
 
     public List<Submission> listForAdmin(String status, String query) {
@@ -205,11 +204,17 @@ public class InspirationSubmissionService {
     private Submission mapOne(java.sql.ResultSet rs) throws java.sql.SQLException { return rs.next() ? map(rs, 0) : null; }
 
     private Submission map(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+        return mapSubmission(rs, false);
+    }
+
+    private Submission mapSubmission(java.sql.ResultSet rs, boolean publicView) throws java.sql.SQLException {
         var id = rs.getObject("id", UUID.class);
         var images = jdbc.query("select id, file_name, media_type, position from inspiration_submission_images where submission_id = ? order by position", (imageRs, imageRow) -> new Image(imageRs.getObject("id", UUID.class), imageRs.getString("file_name"), imageRs.getString("media_type"), imageRs.getInt("position")), id);
-        var materials = jdbc.query("select m.id, m.name, m.brand, m.specification, m.unit, m.price from inspiration_submission_materials sm join material_quotes m on m.id = sm.quote_id where sm.submission_id = ? order by sm.position", (materialRs, materialRow) -> new SubmissionMaterial(materialRs.getObject("id", UUID.class), materialRs.getString("name"), materialRs.getString("brand"), materialRs.getString("specification"), materialRs.getString("unit"), materialRs.getBigDecimal("price")), id);
+        var materials = jdbc.query("select m.id, m.name, m.brand, m.specification, m.unit, m.price from inspiration_submission_materials sm join material_quotes m on m.id = sm.quote_id where sm.submission_id = ?"
+                + (publicView ? " and m.company_id = (select company_id from inspiration_submissions where id = sm.submission_id) and m.review_status = 'APPROVED' and not m.admin_hidden and m.valid_until >= current_date" : "")
+                + " order by sm.position", (materialRs, materialRow) -> new SubmissionMaterial(materialRs.getObject("id", UUID.class), materialRs.getString("name"), materialRs.getString("brand"), materialRs.getString("specification"), materialRs.getString("unit"), materialRs.getBigDecimal("price")), id);
         var area = rs.getBigDecimal("area");
-        return new Submission(id, rs.getObject("owner_id", UUID.class), rs.getString("owner_email"), rs.getString("submitter_type"), rs.getObject("company_id", UUID.class), rs.getString("company_name"), rs.getString("title"), rs.getString("style"), rs.getString("description"), area, rs.getString("status"), rs.getString("review_note"), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), images, materials);
+        return new Submission(id, publicView ? null : rs.getObject("owner_id", UUID.class), publicView ? null : rs.getString("owner_email"), rs.getString("submitter_type"), rs.getObject("company_id", UUID.class), rs.getString("company_name"), rs.getString("title"), rs.getString("style"), rs.getString("description"), area, rs.getString("status"), publicView ? null : rs.getString("review_note"), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), images, materials);
     }
 
     private void requireCertified(UUID companyId) {

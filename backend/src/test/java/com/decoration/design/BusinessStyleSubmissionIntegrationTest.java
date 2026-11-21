@@ -75,7 +75,11 @@ class BusinessStyleSubmissionIntegrationTest {
         mvc.perform(get("/api/v1/inspiration/submissions/"+id+"/images/"+imageId)).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/business/style-submissions/"+id+"/images/"+imageId).with(business(company))).andExpect(status().isOk());
         approve(id);
-        mvc.perform(get("/api/v1/inspiration/submissions/public")).andExpect(jsonPath("$.data[0].images.length()").value(2)).andExpect(jsonPath("$.data[0].companyName").value("最新企业名称")).andExpect(jsonPath("$.data[0].ownerEmail").isEmpty()).andExpect(jsonPath("$.data[0].materials").isEmpty());
+        mvc.perform(get("/api/v1/inspiration/submissions/public")).andExpect(jsonPath("$.data[0].images.length()").value(2)).andExpect(jsonPath("$.data[0].companyName").value("最新企业名称")).andExpect(jsonPath("$.data[0].ownerEmail").isEmpty()).andExpect(jsonPath("$.data[0].materials[0].id").value(quote.toString()));
+        jdbc.update("update material_quotes set admin_hidden = true where id=?", quote);
+        mvc.perform(get("/api/v1/inspiration/submissions/public")).andExpect(jsonPath("$.data[0].materials").isEmpty());
+        jdbc.update("update material_quotes set admin_hidden = false, review_status='PENDING' where id=?", quote);
+        mvc.perform(get("/api/v1/inspiration/submissions/public")).andExpect(jsonPath("$.data[0].materials").isEmpty());
         mvc.perform(get("/api/v1/inspiration/submissions/"+id+"/images/"+imageId)).andExpect(status().isOk());
         mvc.perform(get("/api/v1/admin/inspiration-submissions").with(reviewer())).andExpect(jsonPath("$.data[0].materials[0].name").value("橡木地板"));
     }

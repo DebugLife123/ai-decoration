@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { catalogDirection } from '../src/features/styleLibrary/catalogDirections.ts';
 import { getWholeHomeStyle, wholeHomePrompt } from '../src/features/styleLibrary/wholeHomeStyles.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
@@ -429,7 +430,7 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
     smallAmerican: 'Compact small American classic interior: creamy raised-panel cabinetry, warm ivory walls, olive green upholstery, dark walnut floor, discreet aged brass hardware, built-in storage, balanced classic trim and restrained vintage accessories, warm natural light. Keep furniture practical and scaled to a small home; no excessive ornament.',
   };
   const libraryStyle = validateStyleReference(request);
-  const stylePrompt = libraryStyle ? wholeHomePrompt(libraryStyle) : stylePrompts[request.style] || stylePrompts.modern;
+  const stylePrompt = libraryStyle ? wholeHomePrompt(libraryStyle) : catalogDirection(request.style)?.[1] || stylePrompts[request.style] || stylePrompts.modern;
   const styleReference = request.styleReferenceImage ? imageBlob(request.styleReferenceImage) : libraryStyle ? new Blob([await readFile(resolve(process.cwd(), 'public', `.${libraryStyle.reference.image}`))], { type: 'image/jpeg' }) : undefined;
   const common = `第一张输入图是完整户型结构依据，只用于确认全屋外轮廓、房间位置、方向、邻接关系、墙体、门窗和固定设施。若存在第二张输入图，它是目标空间的原始裁剪图，只用于确认该空间的局部墙体、门窗、固定设施和比例。${styleReference ? '最后一张输入图是风格参考图，只提取材质、配色、家具轮廓与光线，绝不能使用其户型结构。' : ''}所有结构输入图都必须服从原始户型图；若文字摘要与图片冲突，以图片中可见结构为准。识别结构摘要：${analysis}\n基于同一套住宅户型，保持${request.style}风格并统一材质色彩。${stylePrompt}\n用户补充偏好：${request.prompt || '无'}。${libraryStyle ? libraryStyle.negativePrompt : ''}不得移动、增删或合并墙体、门窗和房间，不得改变空间比例及房间连接；家具只放在对应房间可用区域内，不遮挡门窗和主要动线；不确定结构不要擅自补造。这是室内设计效果图，不是施工图；画面真实、完整、适合方案沟通。不要文字、水印或人物。`;
   if (!job?.cover) updateGenerationJobIfPresent(job, { analysis, totalRooms: selectedRooms.length, stage: 'cover-generation', message: '正在生成全屋总览。' });
