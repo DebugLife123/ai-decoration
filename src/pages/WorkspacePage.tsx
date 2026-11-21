@@ -1,6 +1,6 @@
 import { catalogDirections } from '../features/styleLibrary/catalogDirections';
 import { readImage, takeInspirationPlan, type PlanImageMeta } from '../services/inspirationPlan';
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAppStore, type DesignStyle } from '../stores/appStore';
 import { analyzeFloorPlan, editRoomImage, generateDesign, resumeGenerationJob, retryGenerationRooms, toSupportedImageDataUrl, type GenerationJob, type IdentifiedRoom, type PlanSource } from '../services/aiClient';
@@ -15,6 +15,7 @@ import { clearActiveGeneration, isActiveGenerationFresh, patchActiveGeneration, 
 import type { Project, DesignVersion, GenerationTask } from '../services/dataContracts';
 import { createId } from '../utils/id';
 import './WorkspacePage.css';
+import ResidentialBoard from './ResidentialBoard';
 
 type Stage = 1 | 2 | 3 | 4;
 type UploadedFile = { name: string; size: string; preview: string };
@@ -130,7 +131,7 @@ function PlanComparison({ original, render, title }: { original: string; render:
 export default function WorkspacePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { selectedStyle, setSelectedStyle, loadProjects } = useAppStore();
-  const routeSourceType: PlanSource = searchParams.get('source') === 'floorplan' ? 'floorplan' : 'cad';
+  const routeSourceType: PlanSource = searchParams.get('source') === 'cad' ? 'cad' : 'floorplan';
   const [sourceOverride, setSourceOverride] = useState<{ route: PlanSource; value: PlanSource } | null>(null);
   const sourceType = sourceOverride?.route === routeSourceType ? sourceOverride.value : routeSourceType;
   const [stage, setStage] = useState<Stage>(1);
@@ -145,7 +146,9 @@ export default function WorkspacePage() {
   const [editingRoomIndex, setEditingRoomIndex] = useState<number | null>(null);
   const [historyMessage, setHistoryMessage] = useState('');
   const [workKind, setWorkKind] = useState<WorkKind>(null);
-  const [workElapsed, setWorkElapsed] = useState(0);
+  const [matchedReference, setMatchedReference] = useState<string | undefined>();
+  const [matched, setMatched] = useState(false);
+  const openedVersion = useRef<string | null>(null);
   const [generationProgress, setGenerationProgress] = useState<GenerationJob | null>(null);
   const [generationJobId, setGenerationJobId] = useState<string | null>(null);
   const [taskRecoveryError, setTaskRecoveryError] = useState('');
@@ -163,7 +166,7 @@ export default function WorkspacePage() {
    * which used to abort the first recovery and let a dedupe guard swallow the retry.
    */
   const mountedRef = useRef(false);
-  const [archiveStatus, setArchiveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [archiveState, setArchiveState] = useState<{ id: string; status: 'saving' | 'saved' | 'error' } | null>(null);
   const retryArchive = useRef<(() => void) | null>(null);
   const visibleArchive = useRef('');
   const saveReport = useCallback((id: string, save: () => Promise<void>) => {
@@ -172,16 +175,16 @@ export default function WorkspacePage() {
     const run = async () => {
       if (busy) return;
       busy = true;
-      setArchiveStatus('saving');
+      setArchiveState({ id, status: 'saving' });
       try {
         await save();
         clearActiveGeneration(id);
         void clearRunningSnapshot(id).catch(() => undefined);
-        if (mountedRef.current && visibleArchive.current === id) setArchiveStatus('saved');
+        if (mountedRef.current && visibleArchive.current === id) setArchiveState({ id, status: 'saved' });
         void loadProjects().catch(console.warn);
       } catch (error) {
         console.warn('方案归档失败', error);
-        if (mountedRef.current && visibleArchive.current === id) setArchiveStatus('error');
+        if (mountedRef.current && visibleArchive.current === id) setArchiveState({ id, status: 'error' });
       } finally { busy = false; }
     };
     retryArchive.current = run;
@@ -201,16 +204,7 @@ export default function WorkspacePage() {
   const generatePlanRef = useRef<GeneratePlanRunner | null>(null);
   const savedProjects = useAppStore((state) => state.projects);
   const isWorking = workKind !== null;
-  const totalRoomsForProgress = generationProgress?.totalRooms ?? (selectedRooms.length || 1);
-  // Recognition and generation are separate phases, so the bar is a staged estimate
-  // (0-20 recognition, 25-95 room generation) rather than a raw model percentage.
-  const livePercent = workKind === 'recognizing'
-    ? Math.min(20, 6 + Math.floor(workElapsed / 3))
-    : workKind === 'generating'
-      ? Math.min(96, 25 + Math.round(70 * Math.min(1, (generationProgress?.completedRooms ?? 0) / Math.max(totalRoomsForProgress, 1))))
-      : 0;
   const [message, setMessage] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
   const requestedStyle = searchParams.get('style');
   const routeStyle = styleOptions.some((style) => style.key === requestedStyle) ? requestedStyle as DesignStyle : null;
   const [styleOverride, setStyleOverride] = useState<{ route: string | null; value: DesignStyle } | null>(null);
@@ -236,7 +230,8 @@ export default function WorkspacePage() {
     const project = savedProjects.find((item) => item.id === requestedProject);
     if (requestedTask && visibleArchive.current === requestedTask) return;
     const version = requestedTask ? project?.versions.find(v => v.taskId === requestedTask) : project?.versions.find((item) => item.id === requestedVersion) || project?.versions.at(-1);
-    if (!project || !version) return;
+    if (!project || !version || openedVersion.current === `${project.id}:${version.id}`) return;
+    openedVersion.current = `${project.id}:${version.id}`;
     const record: DesignHistoryRecord = {
       id: version.id, name: `${project.name} · ${new Date(version.createdAt).toLocaleDateString('zh-CN')}`, createdAt: version.createdAt,
       style: version.style, source: version.source || 'floorplan', floorPlan: project.floorPlanUrl || '', analysis: version.floorPlanAnalysis || version.analysis,
@@ -251,12 +246,16 @@ export default function WorkspacePage() {
     setSelectedRooms(record.selectedRooms);
     setResults(record.results);
     setGenerationJobId(version.taskId || null);
+    setGenerationProgress(null);
+    setTaskRecoveryError('');
+    setSourceOverride({ route: routeSourceType, value: record.source });
     setStyleOverride({ route: requestedStyle, value: version.style });
     setSelectedStyle(version.style);
     setActiveHistoryId(record.id);
     setHistory((current) => [record, ...current.filter((item) => item.id !== record.id)]);
-    setStage(4);
-  }, [searchParams, savedProjects, requestedStyle, setSelectedStyle]);
+    setStage(3);
+    setMessage(record.warning || '');
+  }, [searchParams, savedProjects, requestedStyle, routeSourceType, setSelectedStyle]);
 
   const recoverPersistentTask = useCallback(async (project: Project, task: GenerationTask, isActive: () => boolean) => {
     if (recoveryTaskRef.current === task.id) return;
@@ -298,7 +297,7 @@ export default function WorkspacePage() {
           message: String(remote.progressMessage || errorMessage),
           completedRooms: Number(remote.completedRooms || partialRooms.length),
           totalRooms: Number(remote.totalRooms || partialRooms.length),
-          coverReady: Boolean(partial.cover), rooms: partialRooms, cover: typeof partial.cover === 'string' ? partial.cover : undefined,
+          coverReady: Boolean(partial.cover), rooms: partialRooms, cover: partialCover || undefined,
           failedRooms: Array.isArray(partial.failedRooms) ? partial.failedRooms as string[] : undefined,
           error: errorMessage,
         });
@@ -444,7 +443,6 @@ export default function WorkspacePage() {
     setMessage('');
     activeTaskRef.current = pending.task.id;
     recoveryTaskRef.current = pending.task.id;
-    setWorkElapsed(0);
     setWorkKind('recognizing');
     try {
       const analysis = await analyzeFloorPlan(pending.floorPlan, pending.source);
@@ -482,7 +480,7 @@ export default function WorkspacePage() {
     if (recoveredTaskRef.current.has(requestedTask)) return;
     const project = savedProjects.find((item) => item.id === requestedProject);
     const task = project?.tasks.find((item) => item.id === requestedTask);
-    if (!project || !task || task.status === 'completed') return;
+    if (!project || !task || task.status === 'completed' || project.versions.some(v => v.taskId === requestedTask)) return;
     recoveredTaskRef.current.add(requestedTask);
     void recoverPersistentTask(project, task, () => mountedRef.current);
   }, [recoverPersistentTask, searchParams, savedProjects]);
@@ -504,23 +502,14 @@ export default function WorkspacePage() {
     void recoverPersistentTask(project, task, () => mountedRef.current);
   }, [recoverPersistentTask, searchParams, savedProjects]);
 
-  useEffect(() => {
-    if (!workKind) return;
-    const startedAt = Date.now();
-    const timer = window.setInterval(() => setWorkElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
-    return () => window.clearInterval(timer);
-  }, [workKind]);
-
   const selectFile = async (nextFile?: File) => {
     if (!nextFile) return;
-    try { const { data, meta } = await readImage(nextFile); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); }
+    try { const { data, meta } = await readImage(nextFile); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); }
     catch (error) { setMessage(error instanceof Error ? error.message : '图片读取失败。'); }
   };
-  const handleChange = (event: ChangeEvent<HTMLInputElement>) => { void selectFile(event.target.files?.[0]); event.target.value = ''; };
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); void selectFile(event.dataTransfer.files[0]); };
   const runRecognition = async (planImage = imageData, meta = imageMeta, styleReferenceImage?: string) => {
     if (!planImage) { setMessage('请先上传户型图片。'); return; }
-    setStage(2); setWorkElapsed(0); setWorkKind('recognizing'); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setMessage('');
+    setStage(2); setWorkKind('recognizing'); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setMessage('');
     const now = new Date().toISOString();
     const persistentProjectId = newId();
     let taskId = newId();
@@ -596,13 +585,15 @@ export default function WorkspacePage() {
     const planTemplate = styleOptions.find(style => style.id === searchParams.get('template') && style.key === planStyle) ?? styleOptions.find((style) => style.key === planStyle);
     if (!planImage) { setMessage('请先上传户型图片。'); setStage(1); return; }
     activeTaskRef.current = taskId;
-    setWorkElapsed(0); setWorkKind('generating'); setGenerationProgress(null); setMessage(''); setResults([]); setStage(2);
+    setWorkKind('generating'); setGenerationProgress(null); setMessage(''); setResults([]); setStage(2);
     const sourcePrompt = planSource === 'cad' ? '输入来源为 CAD 导出的住宅平面图，严格参考图中墙体、门窗和尺寸标注。' : '输入来源为住宅户型图，严格参考图中可见的房间边界与空间连接。';
     const prompt = [sourcePrompt, planTemplate?.prompt, planStyle === routeStyle && searchParams.get('brief')?.slice(0, 420), ...(planStyle === routeStyle ? preferences : []).map(([label, value]) => `${label}:${value}`), `户型识别结果：${input.analysis}`, `识别空间：${input.rooms.map((room) => `${room.name}${room.suggestedName ? `（候选：${room.suggestedName}）` : ''}（${room.description}；${room.evidence?.map((item) => item.detail).join('、') || '无额外可见证据'}）`).join('；')}`].filter(Boolean).join('。');
+    let latestProgress: GenerationJob | undefined;
     try {
       const roomReferenceImages = await Promise.all(input.rooms.filter((room) => input.selectedRooms.includes(room.name) && room.bounds).map(async (room) => ({ name: room.name, image: await makeRoomReferenceCrop(planImage, room.bounds!) })));
       const archive = reportArchive(baseProject, taskId);
       const reportProgress = (job: GenerationJob) => {
+        latestProgress = job;
         setGenerationProgress(job);
         const progress = 25 + Math.floor(70 * Math.min(1, job.completedRooms / Math.max(job.totalRooms, 1)));
         const now = Date.now();
@@ -634,7 +625,7 @@ export default function WorkspacePage() {
         result = await resumeGenerationJob(taskId, { type: 'floorplan', cover: '', analysis: input.analysis, rooms: [] }, reportProgress);
       }
       if (result.type !== 'floorplan') throw new Error('返回结果类型不正确。');
-      setGenerationJobId(result.jobId || null);
+      setGenerationJobId(result.jobId || taskId);
       const generatedResults: ReportResult[] = [{ name: '全屋总览', imageUrl: result.cover }, ...result.rooms.map((room) => {
         const originalVersion: RoomImageVersion = { id: newId(), parentVersionId: null, imageUrl: room.imageUrl, instruction: '', createdAt: new Date().toISOString(), model: 'original-generation' };
         return { name: room.name, imageUrl: room.imageUrl, review: room.review, versions: [originalVersion], currentVersionId: originalVersion.id };
@@ -662,12 +653,14 @@ export default function WorkspacePage() {
       }
     } catch (error) {
       console.error('Whole-home generation failed:', error);
-      setStage(1); setMessage(error instanceof Error ? '方案生成失败：' + error.message : '方案生成失败，请稍后重试。');
+      const issue = error instanceof Error ? '方案生成失败：' + error.message : '方案生成失败，请稍后重试。';
+      if (latestProgress?.cover || latestProgress?.rooms?.length) { setStage(2); setTaskRecoveryError(issue); }
+      else { setStage(1); setMessage(issue); }
       clearActiveGeneration(taskId);
       void clearRunningSnapshot(taskId).catch(() => undefined);
       const completedAt = new Date().toISOString();
       const task: GenerationTask = { ...baseProject.tasks[0], status: 'failed', stage: 'failed', completedAt, error: error instanceof Error ? error.message : '方案生成失败' };
-      await failPersistentGenerationTask(task.id, task.error || '方案生成失败', generationProgress ? { cover: generationProgress.cover, rooms: generationProgress.rooms, failedRooms: generationProgress.failedRooms } : undefined).catch(() => undefined);
+      await failPersistentGenerationTask(task.id, task.error || '方案生成失败', latestProgress ? { cover: latestProgress.cover, rooms: latestProgress.rooms, failedRooms: latestProgress.failedRooms } : undefined).catch(() => undefined);
       await persistWorkspaceProject({ ...baseProject, updatedAt: completedAt, status: 'failed', tasks: [task] }).then(loadProjects).catch(() => undefined);
     }
     finally { setWorkKind(null); }
@@ -677,6 +670,8 @@ export default function WorkspacePage() {
   const startPreparedPlan = useEffectEvent((token: string | null) => {
     const prepared = takeInspirationPlan(token);
     if (!prepared) return;
+    setMatched(true);
+    setMatchedReference(prepared.styleReferenceImage);
     setFile({ name: prepared.name, size: formatSize(prepared.bytes), preview: prepared.data });
     setImageData(prepared.data);
     setImageMeta(prepared.meta);
@@ -685,10 +680,11 @@ export default function WorkspacePage() {
   useEffect(() => { startPreparedPlan(uploadToken); }, [uploadToken]);
 
   const retryFailedRooms = async () => {
-    if (!generationJobId || !results[0]) return;
+    if (isWorking || !generationJobId || !results[0]) return;
+    setStage(3);
     const record = history.find((item) => item.id === activeHistoryId);
     const previous = { type: 'floorplan' as const, cover: results[0].imageUrl, analysis: record?.analysis || generationProgress?.analysis || '', rooms: results.slice(1).map(({ name, imageUrl, review }) => ({ name, imageUrl, description: rooms.find((room) => room.name === name)?.description || '', review })) };
-    setWorkElapsed(0); setWorkKind('generating'); setMessage('');
+    setWorkKind('generating'); setMessage('');
     try {
       const updated = await retryGenerationRooms(generationJobId, previous, setGenerationProgress);
       const existing = new Set(results.slice(1).map((item) => item.name));
@@ -725,6 +721,9 @@ export default function WorkspacePage() {
     finally { setWorkKind(null); }
   };
   const openHistoryRecord = (record: DesignHistoryRecord) => {
+    setGenerationProgress(null);
+    setMatched(false); setMatchedReference(undefined);
+    setFile(null); setProjectId(savedProjects.find(p => p.versions.some(v => v.id === record.id))?.id || null);
     setActiveHistoryId(record.id);
     setStyleOverride({ route: requestedStyle, value: record.style });
     setSelectedStyle(record.style);
@@ -735,7 +734,7 @@ export default function WorkspacePage() {
     setSelectedRooms(record.selectedRooms);
     setResults(record.results);
     setGenerationJobId(record.generationJobId || null);
-    setStage(4);
+    setStage(3);
     setMessage(record.warning || '');
   };
   const roomVersions = (item: ReportResult, index: number): RoomImageVersion[] => item.versions?.length ? item.versions : [{ id: `${activeHistoryId || 'legacy'}-${index}-original`, parentVersionId: null, imageUrl: item.imageUrl, instruction: '', createdAt: history.find((record) => record.id === activeHistoryId)?.createdAt || '1970-01-01T00:00:00.000Z', model: 'original-generation' }];
@@ -767,6 +766,9 @@ export default function WorkspacePage() {
     }
   };
   const reset = () => {
+    openedVersion.current = null;
+    visibleArchive.current = ''; retryArchive.current = null; setArchiveState(null);
+    setMatched(false); setMatchedReference(undefined); setProjectId(null);
     clearActiveGeneration();
     setPendingResume(null);
     // Drop the ids too: otherwise a later reload re-enters the old task from the URL.
@@ -774,68 +776,44 @@ export default function WorkspacePage() {
       const next = new URLSearchParams(current);
       next.delete('projectId');
       next.delete('taskId');
+      next.delete('versionId');
+      next.delete('upload');
       return next;
     }, { replace: true });
     setFile(null); setImageData(''); setImageMeta(null); setRooms([]); setSelectedRooms([]); setResults([]); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setActiveHistoryId(null); setEditingRoomIndex(null); setStage(1); setMessage('');
   };
 
-  return <div className="workspace-page"><main className="workspace-main">
-    <header className={`workspace-header ${stage === 4 ? 'report-workspace-header' : ''}`}><div><span className="workspace-eyebrow">{stage === 4 ? 'JIAN YI ZHUANG / WHOLE-HOME STUDY' : 'JIAN YI ZHUANG / DESIGN FLOW'}</span><h2>{stage === 1 ? sourceType === 'cad' ? 'CAD 图纸全屋渲染' : '户型图全屋设计' : stage === 2 ? taskRecoveryError ? '生成任务记录' : '正在识别并生成方案' : stage === 3 ? '方案已生成，等待查看' : `${activeStyle.name} · 整屋设计方案`}</h2>{stage < 4 && <p>{taskRecoveryError ? '任务状态与已完成结果已恢复。' : stage === 3 ? '可立即查看完整汇报。' : sourceType === 'cad' ? '上传图纸、选择风格后，系统会自动识别空间并生成方案。' : '上传户型图、选择风格后，系统会自动识别空间并生成方案。'}</p>}</div><button className="reset-button" onClick={stage === 4 ? () => setStage(3) : reset}><Icon name="refresh" />{stage === 4 ? '返回预览' : '重新开始'}</button></header>
-    {stage < 4 && searchParams.has('template') && <aside className="design-preferences"><span><strong>灵感参考已带入</strong><small>{styleOptions.find((style) => style.key === searchParams.get('style'))?.name}</small></span></aside>}
-    {stage < 4 && !hasRouteTemplate && (budgetSnapshot
-      ? <aside className="budget-banner" aria-label="预算快照">
-          <span className="budget-banner-icon" aria-hidden>¥</span>
-          <div className="budget-banner-copy">
-            <strong>预算快照已带入</strong>
-            <div className="budget-banner-facts">
-              <span><i>装修面积</i><b>{budgetSnapshot.area}㎡</b></span>
-              <span><i>装修档位</i><b>{budgetSnapshot.finishLabel}档</b></span>
-              <span><i>参考区间</i><b>¥{budgetSnapshot.lowWan.toFixed(1)}–{budgetSnapshot.highWan.toFixed(1)} 万</b></span>
-              {budgetSnapshot.budgetWan ? <span><i>计划预算</i><b>{budgetSnapshot.budgetWan} 万</b></span> : null}
-              {budgetSnapshot.region ? <span><i>所在地区</i><b>{budgetSnapshot.region}</b></span> : null}
-            </div>
-          </div>
-          <Link className="budget-banner-action" to="/budget">重新试算 →</Link>
-        </aside>
-      : <aside className="budget-banner budget-banner-empty" aria-label="预算提示">
-          <span className="budget-banner-icon" aria-hidden>¥</span>
-          <div className="budget-banner-copy">
-            <strong>还没有预算参考</strong>
-            <p>完成预算试算后，生成方案会自动带入面积与档位，并对照计划预算给出风格建议。</p>
-          </div>
-          <Link className="budget-banner-action" to="/budget">去试算预算 →</Link>
-        </aside>)}
-    {stage < 4 && <div className="workspace-stepper"><span className="workspace-stepper-label">全屋方案流程</span>{[['上传资料与风格', '图片 · 风格'], ['识别空间并生成', '户型 · 效果图'], ['查看生成结果', '预览 · 汇报']].map(([label, note], index) => <div className={`workspace-step ${stage === index + 1 ? 'active' : ''} ${stage > index + 1 ? 'done' : ''}`} key={label}><span className="step-index">{stage > index + 1 ? <Icon name="check" /> : `0${index + 1}`}</span><span><strong>{label}</strong><small>{note}</small></span></div>)}</div>}
-    {stage >= 3 && visibleArchive.current === generationJobId && archiveStatus !== 'idle' && <div className="report-save-status" role="status">{archiveStatus === 'saving' ? '正在保存到我的项目…' : archiveStatus === 'saved' ? '已保存到我的项目' : <>方案尚未保存，仍可查看汇报。 <button className="quiet-button" onClick={() => retryArchive.current?.()}>重试保存</button></>}</div>}
-    {stage < 4 && !isWorking && <div className="flow-content">
-      {stage === 2 && taskRecoveryError && <section className="working-state recovery-state" role="status"><div className="working-state-topline"><span className="live-indicator" />任务状态</div><h3>本次生成未能继续</h3><p>{taskRecoveryError}</p>{results.length > 0 && <div className="working-results">{results.map((result) => <figure key={result.name}><img src={result.imageUrl} alt={result.name} /><figcaption>{result.name}</figcaption></figure>)}</div>}<div className="flow-actions">{pendingResume && <button className="continue-button" type="button" onClick={() => void resumeWithRecognition()}>继续识别并生成</button>}<button className="quiet-button" type="button" onClick={reset}>返回上传</button><button className="quiet-button" type="button" onClick={reset}>重新上传并生成</button></div></section>}
-      {stage === 1 && message && <div className="flow-message flow-message-error" role="alert">{message}{/积分不足|INSUFFICIENT/.test(message) && <Link className="flow-message-action" to="/subscription">去补充积分 →</Link>}</div>}
-      {stage === 1 && <section className="flow-panel"><div className="panel-title"><span><b>01</b>上传资料并选择风格</span><small>{sourceType === 'cad' ? 'CAD 图纸导出图片' : '户型平面图图片'}</small></div><div className="source-tabs" role="tablist" aria-label="识别方案"><button type="button" role="tab" aria-selected={sourceType === 'cad'} className={sourceType === 'cad' ? 'active' : ''} onClick={() => { setSourceOverride({ route: routeSourceType, value: 'cad' }); setFile(null); setImageData(''); setMessage(''); }}><Icon name="file" /><span><strong>CAD 图纸全屋渲染</strong><small>DWG / DXF 导出为图片后上传</small></span></button><button type="button" role="tab" aria-selected={sourceType === 'floorplan'} className={sourceType === 'floorplan' ? 'active' : ''} onClick={() => { setSourceOverride({ route: routeSourceType, value: 'floorplan' }); setFile(null); setImageData(''); setMessage(''); }}><Icon name="upload" /><span><strong>户型图设计</strong><small>上传户型平面图图片</small></span></button></div><div className={`upload-zone ${file ? 'has-file' : ''}`} role="button" tabIndex={0} onClick={() => inputRef.current?.click()} onKeyDown={(event) => { if (event.key === 'Enter') inputRef.current?.click(); }} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>{file ? <><span className="file-preview"><img src={file.preview} alt={sourceType === 'cad' ? 'CAD 平面图预览' : '户型图预览'} /></span><span className="file-info"><strong>{file.name}</strong><small>{file.size} · {sourceType === 'cad' ? 'CAD 平面图' : '户型图'}</small></span><button className="remove-file" onClick={(event) => { event.stopPropagation(); setFile(null); setImageData(''); }} aria-label="移除文件"><Icon name="close" /></button></> : <><span className="upload-zone-icon"><Icon name="upload" /></span><strong>{sourceType === 'cad' ? '拖入 CAD 导出图，或点击选择图片' : '拖入户型图，或点击选择图片'}</strong><small>{sourceType === 'cad' ? 'DWG / DXF / PDF 请先导出为 PNG、JPG 或 WEBP' : '支持 PNG、JPG、WEBP 格式的户型平面图'}</small></>}<input ref={inputRef} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={handleChange} /></div><div className="panel-tip"><span>i</span>{sourceType === 'cad' ? '按 CAD 图纸的墙体、门窗和尺寸标注识别；目前请先导出为图片，暂不直接读取 DWG / DXF / PDF 文件。' : '识别户型图中的房间、门窗和空间动线；请上传清晰、完整的平面图。'}</div><div className="style-picker-heading"><div><strong>选择空间风格</strong><small>先定下全屋的色彩与材质方向，识别后可直接生成</small></div></div><div className="workspace-style-grid">{styleOptions.filter(style => style.image).map((style) => <button type="button" key={style.key} aria-pressed={workflowStyle === style.key} className={`workspace-style-card ${workflowStyle === style.key ? 'selected' : ''}`} onClick={() => { setStyleOverride({ route: requestedStyle, value: style.key }); setSelectedStyle(style.key); }}><span className="workspace-style-image"><img src={style.image} alt={`${style.name}风格参考`} /></span><span className="workspace-style-meta"><strong>{style.name}</strong><small>{style.note}</small></span>{workflowStyle === style.key && <span className="style-check"><Icon name="check" /></span>}</button>)}</div><div className="upload-actions"><span className="style-current">当前风格：<strong>{activeStyle.name}</strong></span><button className="continue-button" onClick={() => void runRecognition()} disabled={isWorking || !imageData}>{isWorking ? <><span className="spinner" />正在识别…</> : <>识别户型空间 <Icon name="arrow" /></>}</button></div>{message && <p className="flow-message">{message}</p>}</section>}
-      {stage === 3 && results.length > 0 && <section className="result-board generation-preview"><div className="result-board-head"><div><span className="panel-kicker">生成完成</span><h3>方案已经准备好</h3><p>全屋总览和空间效果图已就绪。</p></div><button className="continue-button" onClick={() => setStage(4)}>查看汇报方案 <Icon name="arrow" /></button></div><div className="result-cover"><img src={results[0].imageUrl} alt="全屋方案总览预览" /><div><span>全屋效果总览</span><strong>{activeStyle.name} · {selectedRooms.length} 个空间</strong></div></div><div className="result-room-grid">{results.slice(1).map((result) => <article key={result.name}><img src={result.imageUrl} alt={`${result.name}效果图预览`} /><div><strong>{result.name}</strong><small>空间效果已生成</small></div></article>)}</div><div className="flow-actions"><button className="quiet-button" onClick={() => setStage(1)}>重新上传资料</button><button className="continue-button" onClick={() => setStage(4)}>进入完整汇报 <Icon name="arrow" /></button></div>{message && <p className="flow-message">{message}</p>}</section>}
-      {stage === 3 && generationJobId && message && <div className="retry-failed-rooms"><button className="quiet-button" type="button" onClick={() => void retryFailedRooms()}>重试未完成空间</button></div>}
-    </div>}
-    {stage === 1 && <section className="design-history" aria-label="历史生成方案"><div className="design-history-heading"><div><span>方案记录</span><h3>最近生成</h3></div><small>仅保存在当前浏览器</small></div>{historyMessage && <p className="history-message">{historyMessage}</p>}{history.length > 0 ? <div className="design-history-list">{history.map((record) => <article className="design-history-item" key={record.id}><button className="history-open" onClick={() => openHistoryRecord(record)}><img src={record.results[0]?.imageUrl} alt="" /><span><strong>{record.name}</strong><small>{new Date(record.createdAt).toLocaleString('zh-CN')} · {record.rooms.length} 个空间</small></span></button><button className="history-delete" aria-label={`删除${record.name}`} title="删除记录" onClick={() => void removeHistoryRecord(record.id)}>×</button></article>)}</div> : !historyMessage && <p className="history-empty">完成一份全屋方案后，会保存在这里，之后可继续查看。</p>}</section>}
-    {isWorking && <section className={`working-state ${workKind === 'generating' ? 'generation-state' : ''}`} aria-live="polite">
-      <div className="working-state-topline"><span className="live-indicator" />{workKind === 'recognizing' ? '户型识别' : '全屋方案生成'}<span className="working-elapsed">已等待 {workElapsed} 秒</span></div>
-      <div className="loading-orbit"><span /><span /><span /></div>
-      <h3>{workKind === 'recognizing' ? '正在读取户型空间' : '正在创作你的全屋方案'}</h3>
-      <p>{workKind === 'recognizing' ? '正在分析图面中的空间、墙体与开口信息。' : generationProgress?.message || `已提交 ${activeStyle.name} 风格与 ${selectedRooms.length} 个空间。`}</p>
-      <div className="working-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={livePercent}><span style={{ width: `${Math.max(4, livePercent)}%` }} /></div>
-      <div className="working-timeline">
-        <div className="working-timeline-item done"><span><Icon name="check" /></span><div><strong>{workKind === 'recognizing' ? '图片已接收' : '风格与空间要求已提交'}</strong><small>{workKind === 'recognizing' ? '已开始分析你上传的图纸' : `已选择 ${activeStyle.name} · ${selectedRooms.length} 个空间`}</small></div></div>
-        <div className={`working-timeline-item ${workKind === 'generating' && generationProgress?.coverReady ? 'done' : 'active'}`}><span className={workKind === 'generating' && generationProgress?.coverReady ? '' : 'timeline-pulse'}>{workKind === 'generating' && generationProgress?.coverReady && <Icon name="check" />}</span><div><strong>{workKind === 'recognizing' ? '识别空间结构' : '生成全屋总览'}</strong><small>{workKind === 'recognizing' ? '整理可辨认房间与空间关系' : generationProgress?.coverReady ? '总览已完成' : '正在依据原图生成总览效果'}</small></div></div>
-        {workKind === 'generating' && <div className={`working-timeline-item ${generationProgress?.coverReady ? 'active' : ''}`}><span className={generationProgress?.coverReady ? 'timeline-pulse' : ''} /><div><strong>生成与复核空间效果图</strong><small>已完成 {generationProgress?.completedRooms || 0}/{generationProgress?.totalRooms || selectedRooms.length} 个空间{generationProgress?.completedRoomNames?.length ? `：${generationProgress.completedRoomNames.join('、')}` : ''}</small></div></div>}
-      </div>
-      {workKind === 'generating' && (generationProgress?.cover || generationProgress?.rooms?.length) ? <div className="working-results" aria-label="已完成的效果图">
-        {generationProgress.cover && <div className="working-result-item"><img src={generationProgress.cover} alt="已完成的全屋总览" /><small>全屋总览</small></div>}
-        {generationProgress.rooms?.map((room) => <div className="working-result-item" key={room.name}><img src={room.imageUrl} alt={`${room.name}已完成`} /><small>{room.name}</small></div>)}
-      </div> : null}
-      {workKind === 'generating' && workElapsed >= 45 && <p className="working-long-wait">生成仍在进行。你可以先去「我的项目」，进度会保存在账号里，随时回来继续。</p>}
-      <span className="working-disclaimer">进度按已完成空间估算，与模型实际耗时会有差异。</span>
-    </section>}
-    {stage === 4 && !isWorking && results.length > 0 && <div className="whole-home-report">
-      {message && <div className="report-generation-warning" role="status">{message}{generationJobId && <button className="quiet-button" type="button" disabled={isWorking} onClick={() => void retryFailedRooms()}>重试未完成空间</button>}</div>}
-      <nav className="report-nav" aria-label="汇报目录"><a href="#report-overview">方案概览</a><a href="#report-style">风格说明</a><a href="#report-board">全屋设计</a><a href="#report-rooms">空间方案</a><a href="#report-notes">设计考量</a><button className="report-history-return" onClick={() => setStage(1)}>返回方案记录</button><span><i />已生成方案</span></nav>
+  const archiveStatus = archiveState?.status;
+  const archivingThis = archiveState !== null && archiveState.id === generationJobId;
+  const archiveNotice = archivingThis ? <div className="desk-save" role="status">
+    {archiveStatus === 'saving' ? '正在保存到我的项目…' : archiveStatus === 'saved' ? '已保存到我的项目' : <>方案尚未保存，仍可查看汇报。<button className="desk-link" onClick={() => retryArchive.current?.()}>重试保存</button></>}
+  </div> : null;
+  const project = savedProjects.find(item => item.id === projectId);
+  const retryAvailable = Boolean(generationJobId && (history.find(r => r.id === activeHistoryId)?.warning || generationProgress?.status === 'partial')
+    && (!archivingThis || (archiveStatus === 'saved' && project?.versions.some(v => v.id === activeHistoryId))));
+  const reportReady = () => { setStage(4); window.scrollTo(0, 0); };
+  return <div className="workspace-page"><div className="workspace-main">
+    {stage < 4 && <ResidentialBoard key={`${stage}-${stage === 3 ? activeHistoryId : ''}`}
+      stage={stage as 1|2|3} busy={isWorking} recognizing={workKind === 'recognizing'}
+      projectName={project?.name || file?.name.replace(/\.[^.]+$/, '') || (stage === 1 ? '未命名住宅' : activeStyle.name + '全屋方案')}
+      floorPlan={imageData} fileLabel={file && `${file.name} · ${file.size}` || undefined}
+      style={activeStyle} options={styleOptions} matched={matched} reference={matchedReference}
+      results={results} progress={generationProgress} rooms={selectedRooms} issue={taskRecoveryError || message} recovery={Boolean(taskRecoveryError)}
+      onFile={selectFile} onStyle={key => { setStyleOverride({ route: requestedStyle, value: key }); setSelectedStyle(key); setMatchedReference(undefined); setMatched(false); }}
+      onGenerate={() => void runRecognition(imageData, imageMeta, matchedReference)} onReport={reportReady} onReset={reset}
+      onEdit={stage === 3 && !isWorking && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
+      compare={cover => <PlanComparison original={imageData} render={cover} title="全屋"/>}
+      resume={pendingResume && !isWorking ? resumeWithRecognition : undefined}
+      retryRooms={stage === 3 && retryAvailable ? retryFailedRooms : undefined}
+      archive={archiveNotice || (stage === 3 && project?.versions.some(v=>v.id === activeHistoryId) ? <div className="desk-save">已保存到我的项目</div> : null)}
+      extras={<>{stage === 1 && !hasRouteTemplate && budgetSnapshot && <details><summary>已带入预算参考 · {budgetSnapshot.area}㎡</summary><p>{budgetSnapshot.finishLabel}档 · ¥{budgetSnapshot.lowWan.toFixed(1)}–{budgetSnapshot.highWan.toFixed(1)} 万　<Link to="/budget">重新试算</Link></p></details>}
+        {historyMessage && <p role="status">{historyMessage}</p>}
+        {stage === 1 && history.length > 0 && <details><summary>最近生成 · {history.length} 份本地方案</summary><div className="design-history-list">{history.map(record => <article key={record.id} className="design-history-item"><button className="history-open" onClick={()=>openHistoryRecord(record)}><img src={record.results[0]?.imageUrl} alt=""/><span>{record.name}</span></button><button className="history-delete" aria-label={`删除${record.name}`} onClick={()=>void removeHistoryRecord(record.id)}>×</button></article>)}</div></details>}</>}
+    />}
+    {stage === 4 && archiveNotice}
+    {stage === 4 && results.length > 0 && <div className="whole-home-report">
+      {message && <div className="report-generation-warning" role="status">{message}{retryAvailable && <button className="quiet-button" type="button" disabled={isWorking} onClick={() => void retryFailedRooms()}>重试未完成空间</button>}</div>}
+      <nav className="report-nav" aria-label="汇报目录"><a href="#report-overview">方案概览</a><a href="#report-style">风格说明</a><a href="#report-board">全屋设计</a><a href="#report-rooms">空间方案</a><a href="#report-notes">设计考量</a><button className="report-history-return" onClick={() => setStage(3)}>返回工作台</button><span><i />已生成方案</span></nav>
       <section className="report-hero" id="report-overview"><div className="report-hero-copy"><span className="report-kicker">全屋设计 · 方案概览</span><p className="report-title-style">{activeStyle.name}</p><h1>整屋设计方案</h1><p className="report-hero-summary">{activeStyle.details.subtitle}</p><div className="report-tags">{activeStyle.note.split(' · ').map((tag) => <span key={tag}>{tag}</span>)}</div><a className="report-primary-link" href="#report-rooms">浏览空间方案 <Icon name="arrow" /></a></div><figure className="report-plan-figure"><img src={imageData} alt="本方案对应的原始户型图" /><figcaption><span>原始户型依据</span><strong>{rooms.length} 个识别空间</strong></figcaption></figure></section>
       <div className="report-metrics"><span><strong>{selectedRooms.length}</strong><small>进入设计的空间</small></span><span><strong>{rooms.length - selectedRooms.length}</strong><small>保留识别空间</small></span><span><strong>{activeStyle.palette.length}</strong><small>全屋主色</small></span><span><strong>{activeStyle.materials.length}</strong><small>建议材质</small></span></div>
       <section className="report-section report-style-section" id="report-style"><div className="report-section-heading"><span>02</span><div><h4>全屋设计风格说明</h4><p>先建立统一的材质与色彩秩序，再让每个房间保留自己的功能性格。</p></div></div><div className="report-principles">{activeStyle.details.principles.map((item, index) => <article key={item.title}><small>0{index + 1}</small><strong>{item.title}</strong><p>{item.body}</p></article>)}</div><div className="report-materials"><div><strong>色彩关系</strong><div className="report-swatches">{activeStyle.palette.map((color) => <span key={color}><i style={{ background: color }} />{color}</span>)}</div></div><div><strong>材质方向</strong><p>{activeStyle.materials.join(' · ')}</p></div></div></section>
@@ -844,5 +822,5 @@ export default function WorkspacePage() {
       <section className="report-section report-notes-section" id="report-notes"><div className="report-section-heading"><span>05</span><div><h4>落地前，需要确认的判断</h4><p>把识别与效果表达的边界说明清楚，便于继续深化。</p></div></div><div className="report-checks"><article><strong>01 / 图面核对</strong><p>房间边界、门窗及固定设施以原始户型图为依据；模糊信息需现场复核。</p></article><article><strong>02 / 尺寸复核</strong><p>效果图不代表精确尺寸，施工前需完成现场测量并核验通行与家具尺度。</p></article><article><strong>03 / 实施边界</strong><p>当前方案用于设计沟通，不替代施工图、材料封样、报价与工艺确认。</p></article></div><div className="report-room-register"><strong>本次户型识别</strong>{rooms.map((room) => <span key={room.name}>{room.name}</span>)}</div></section>
     </div>}
     {editingRoomIndex !== null && results[editingRoomIndex + 1] && (() => { const item = results[editingRoomIndex + 1]; const versions = roomVersions(item, editingRoomIndex); const currentVersionId = item.currentVersionId || versions[versions.length - 1].id; return <RoomImageEditor key={`${activeHistoryId}-${editingRoomIndex}`} roomName={item.name} imageUrl={item.imageUrl} versions={versions} currentVersionId={currentVersionId} onClose={() => setEditingRoomIndex(null)} onGenerate={(mask, instruction) => editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name })} onAdopt={(version) => saveRoomVersion(version, editingRoomIndex)} onRestore={(version) => saveRoomVersion(version, editingRoomIndex, true)} />; })()}
-  </main></div>;
+  </div></div>;
 }
