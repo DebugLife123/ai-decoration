@@ -84,27 +84,31 @@ export async function analyzeFloorPlan(floorPlan: string, source: PlanSource = '
   if (!response.ok) throw new Error([payload.error || '户型识别失败，请检查接口配置。', payload.requestId ? `请求编号：${payload.requestId}` : ''].filter(Boolean).join(' '));
   return payload;
 }
-export async function generateDesign(input: { mode: DesignMode; style: DesignStyle; prompt: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string; photo?: string; photos?: string[]; floorPlan?: string; imageMeta?: PlanImageMeta; source?: PlanSource; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string }, onProgress?: (job: GenerationJob) => void): Promise<GenerationResult & { warning?: string; jobId?: string }> {
+type ReconnectWait = () => Promise<void>;
+class JobUnavailable extends Error {}
+
+export async function generateDesign(input: { mode: DesignMode; style: DesignStyle; prompt: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string; photo?: string; photos?: string[]; floorPlan?: string; imageMeta?: PlanImageMeta; source?: PlanSource; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string }, onProgress?: (job: GenerationJob) => void, waitForReconnect?: ReconnectWait): Promise<GenerationResult & { warning?: string; jobId?: string }> {
   const response = await fetch('/api/ai/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify(input) });
   const payload = await response.json() as GenerationResult & { error?: string; jobId?: string };
   if (!response.ok) throw new Error(payload.error || 'AI 生成失败，请检查接口配置。');
   if (!payload.jobId) return payload;
-  return pollGenerationJob(payload.jobId, input.analysis || '', onProgress);
+  return pollGenerationJob(payload.jobId, input.analysis || '', onProgress, [], '', waitForReconnect);
 }
 
-export async function retryGenerationRooms(jobId: string, previous: FloorPlanGeneration, onProgress?: (job: GenerationJob) => void) {
+export async function retryGenerationRooms(jobId: string, previous: FloorPlanGeneration, onProgress?: (job: GenerationJob) => void, waitForReconnect?: ReconnectWait) {
   const response = await fetch(`/api/ai/generation-jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST', headers: gatewayIdentityHeaders() });
   const payload = await response.json() as { error?: string };
   if (!response.ok) throw new Error(payload.error || '空间重试暂不可用。');
-  return pollGenerationJob(jobId, previous.analysis, onProgress, previous.rooms, previous.cover);
+  return pollGenerationJob(jobId, previous.analysis, onProgress, previous.rooms, previous.cover, waitForReconnect);
 }
 
-export async function resumeGenerationJob(jobId: string, previous: Partial<FloorPlanGeneration> = {}, onProgress?: (job: GenerationJob) => void) {
-  return pollGenerationJob(jobId, previous.analysis || '', onProgress, previous.rooms || [], previous.cover || '');
+export async function resumeGenerationJob(jobId: string, previous: Partial<FloorPlanGeneration> = {}, onProgress?: (job: GenerationJob) => void, waitForReconnect?: ReconnectWait) {
+  return pollGenerationJob(jobId, previous.analysis || '', onProgress, previous.rooms || [], previous.cover || '', waitForReconnect);
 }
 
-async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgress?: (job: GenerationJob) => void, previousRooms: RoomGeneration[] = [], previousCover = ''): Promise<FloorPlanGeneration & { warning?: string; jobId: string }> {
+async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgress?: (job: GenerationJob) => void, previousRooms: RoomGeneration[] = [], previousCover = '', waitForReconnect?: ReconnectWait): Promise<FloorPlanGeneration & { warning?: string; jobId: string }> {
   const startedAt = Date.now();
+  let reconnectNow = false;
   let consecutiveErrors = 0;
   let notFoundSince: number | null = null;
   let receivedRooms = previousRooms.length;
@@ -113,7 +117,8 @@ async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgr
   let analysis = initialAnalysis;
   const rooms: RoomGeneration[] = [...previousRooms];
   while (Date.now() - startedAt < 30 * 60 * 1000) {
-    await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    if (!reconnectNow) await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    reconnectNow = false;
     let job: GenerationJob;
     try {
       const query = new URLSearchParams({ summary: '1', afterRooms: String(receivedRooms), includeCover: includeCover ? '1' : '0' });
@@ -123,15 +128,21 @@ async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgr
         // Twenty seconds is enough for a fresh job to register; longer waits only make a
         // dead job (expired, or gateway restarted) look like a frozen page.
         if (Date.now() - notFoundSince < 20_000) continue;
-        throw new Error('生成任务已过期或服务已重启，本次进度无法继续，请重新发起生成。');
+        throw new JobUnavailable('生成任务已过期或服务已重启，本次进度无法继续，请重新发起生成。');
       }
+      if (statusResponse.status === 401 || statusResponse.status === 403) throw new JobUnavailable('当前登录状态无法读取任务，请重新登录后从我的项目打开。');
       if (!statusResponse.ok) throw new Error('暂时无法获取生成进度。');
       notFoundSince = null;
       job = await statusResponse.json() as GenerationJob;
       consecutiveErrors = 0;
     } catch (error) {
+      if (error instanceof JobUnavailable) throw error;
       if (++consecutiveErrors < 4) continue;
-      throw error;
+      if (!waitForReconnect) throw error;
+      // Keep the cursor, partial images and original job id while the network recovers.
+      await waitForReconnect();
+      reconnectNow = true;
+      continue;
     }
     if (job.cover) { cover = job.cover; includeCover = false; }
     if (job.analysis) analysis = job.analysis;

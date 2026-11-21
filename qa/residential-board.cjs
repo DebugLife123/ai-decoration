@@ -47,6 +47,7 @@ async function run(browser, flow) {
     retries = 0,
     job = '',
     allowFinish = false,
+    disconnect = false,
     failSave = flow === 'direct',
     body,
     writeCount = 0,
@@ -81,6 +82,7 @@ async function run(browser, flow) {
         json = {};
       } else if (u.includes('/generation-jobs/')) {
         polls++;
+        if (disconnect) return r.fulfill({ status: 503, json: { message: 'fixture outage' } });
         const final = allowFinish;
         const n = final && !partial ? 2 : 1;
         json = {
@@ -160,10 +162,20 @@ async function run(browser, flow) {
       await page.locator('.desk-sheet.room').waitFor();
     }
     if (flow === 'direct') await shot(page, 'desktop-generating');
+    if (flow === 'reconnect') {
+      disconnect = true;
+      const reconnect = page.getByRole('button', { name: '重新连接' });
+      await reconnect.waitFor();
+      assert.equal(await page.locator('.desk-sheet.room').getAttribute('alt'), '客厅');
+      disconnect = false;
+      await reconnect.click();
+    }
     allowFinish = true;
     const view = page.getByRole('button', { name: '查看完整汇报' });
     await view.waitFor();
     assert(await view.isEnabled());
+    assert.equal(await page.locator('.desk-sheet.room').getAttribute('alt'), '客厅');
+    await page.getByRole('button', { name: '全屋总览 · 已出图' }).click();
     assert.equal(await page.locator('.desk-sheet.cover').getAttribute('alt'), '全屋总览');
     await page.getByRole('button', { name: '对照原图' }).click();
     await page.getByRole('slider').waitFor();
@@ -212,7 +224,9 @@ async function run(browser, flow) {
 (async () => {
   const b = await chromium.launch({ channel: 'chrome' });
   try {
-    for (const f of process.argv.slice(2).length ? process.argv.slice(2) : ['direct', 'match', 'resume', 'partial'])
+    for (const f of process.argv.slice(2).length
+      ? process.argv.slice(2)
+      : ['direct', 'match', 'resume', 'partial', 'reconnect'])
       await run(b, f);
   } finally {
     await b.close();

@@ -525,3 +525,91 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+.desk-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--pine);
+  background: var(--mat);
+  margin-top: 8px;
+  font-size: 13px;
+}
+.desk-feedback p {
+  font-size: 12px;
+  margin: 3px 0 0;
+}
+.desk-feedback .desk-link {
+  flex: none;
+}
+.desk-strip .desk-new-plate {
+  position: relative;
+}
+.desk-new-plate i {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  background: var(--pine);
+  color: white;
+  font: 11px/1.6 sans-serif;
+  padding: 0 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .desk-sheet.desk-image-ready {
+    animation: desk-reveal 0.2s ease-out both;
+  }
+  .desk-strip .desk-new-plate {
+    animation: desk-registration 0.65s ease-out;
+  }
+  .desk-reading:after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset: 8px;
+    background:
+      linear-gradient(var(--pine), var(--pine)) left top/18px 2px,
+      linear-gradient(var(--pine), var(--pine)) left top/2px 18px,
+      linear-gradient(var(--pine), var(--pine)) right bottom/18px 2px,
+      linear-gradient(var(--pine), var(--pine)) right bottom/2px 18px,
+      linear-gradient(var(--pine), var(--pine)) right top/18px 2px,
+      linear-gradient(var(--pine), var(--pine)) right top/2px 18px,
+      linear-gradient(var(--pine), var(--pine)) left bottom/18px 2px,
+      linear-gradient(var(--pine), var(--pine)) left bottom/2px 18px;
+    background-repeat: no-repeat;
+    animation: desk-register 0.8s ease-out both;
+  }
+}
+@keyframes desk-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes desk-register {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+@keyframes desk-registration {
+  from {
+    outline: 2px solid var(--pine);
+    outline-offset: -2px;
+  }
+  to {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+  }
+}
+
+.desk-active-room span {
+  border-left: 2px solid var(--pine);
+  padding-left: 7px;
+}

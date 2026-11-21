@@ -19,7 +19,7 @@ import ResidentialBoard from './ResidentialBoard';
 
 type Stage = 1 | 2 | 3 | 4;
 type UploadedFile = { name: string; size: string; preview: string };
-type WorkKind = 'recognizing' | 'generating' | null;
+type WorkKind = 'submitting' | 'recognizing' | 'generating' | null;
 type GenerationInput = { analysis: string; rooms: IdentifiedRoom[]; selectedRooms: string[] };
 type GenerationContext = { floorPlan: string; source: PlanSource; style: DesignStyle; imageMeta?: PlanImageMeta; styleReferenceImage?: string };
 type GeneratePlanRunner = (input: GenerationInput, taskId: string, baseProject: Project, context?: GenerationContext) => Promise<void>;
@@ -166,6 +166,16 @@ export default function WorkspacePage() {
    * which used to abort the first recovery and let a dedupe guard swallow the retry.
    */
   const mountedRef = useRef(false);
+  const [reconnect, setReconnect] = useState<(() => void) | null>(null);
+  const waitForReconnect = useCallback(() => new Promise<void>(resolve => {
+    const retry = () => {
+      window.clearTimeout(timer);
+      if (mountedRef.current) setReconnect(null);
+      resolve();
+    };
+    const timer = window.setTimeout(retry, 15_000);
+    if (mountedRef.current) setReconnect(() => retry);
+  }), []);
   const [archiveState, setArchiveState] = useState<{ id: string; status: 'saving' | 'saved' | 'error' } | null>(null);
   const retryArchive = useRef<(() => void) | null>(null);
   const visibleArchive = useRef('');
@@ -365,7 +375,7 @@ export default function WorkspacePage() {
       };
       let result: Awaited<ReturnType<typeof resumeGenerationJob>>;
       try {
-        result = archived ? { ...previous, jobId: task.id, warning: typeof partial.warning === 'string' ? partial.warning : undefined } : await resumeGenerationJob(task.id, previous, reportProgress);
+        result = archived ? { ...previous, jobId: task.id, warning: typeof partial.warning === 'string' ? partial.warning : undefined } : await resumeGenerationJob(task.id, previous, reportProgress, waitForReconnect);
       } catch (error) {
         const remoteStatus = String(remote.status || '').toUpperCase();
         if (remoteStatus !== 'SUCCEEDED' || !previous.cover) throw error;
@@ -429,7 +439,7 @@ export default function WorkspacePage() {
     } finally {
       if (recoveryTaskRef.current === task.id) recoveryTaskRef.current = null;
     }
-  }, [saveReport, requestedStyle, routeSourceType, setSelectedStyle]);
+  }, [saveReport, requestedStyle, routeSourceType, setSelectedStyle, waitForReconnect]);
 
   /**
    * Continues a task whose recognition never finished. Kept behind an explicit click so a
@@ -509,7 +519,7 @@ export default function WorkspacePage() {
   };
   const runRecognition = async (planImage = imageData, meta = imageMeta, styleReferenceImage?: string) => {
     if (!planImage) { setMessage('请先上传户型图片。'); return; }
-    setStage(2); setWorkKind('recognizing'); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setMessage('');
+    setStage(2); setWorkKind('submitting'); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setMessage('');
     const now = new Date().toISOString();
     const persistentProjectId = newId();
     let taskId = newId();
@@ -546,6 +556,7 @@ export default function WorkspacePage() {
       return;
     }
     try {
+      setWorkKind('recognizing');
       const result = await analyzeFloorPlan(planImage, sourceType, meta || undefined);
       await updatePersistentGenerationTask(taskId, { stage: 'generating', progress: 20, message: '户型空间识别完成，正在准备全屋效果图', completedRooms: 0, totalRooms: result.rooms.length, partialResult: { analysis: result.analysis, rooms: result.rooms } });
       const selected = result.rooms.map((room) => room.name);
@@ -617,12 +628,12 @@ export default function WorkspacePage() {
       await updatePersistentGenerationTask(taskId, { stage: 'generating', progress: 25, message: '正在生成全屋总览和分空间效果图', completedRooms: 0, totalRooms: input.selectedRooms.length });
       let result: Awaited<ReturnType<typeof generateDesign>>;
       try {
-        result = await generateDesign({ mode: 'floorplan', style: planStyle, styleReferenceImage: context?.styleReferenceImage, templateId: planTemplate?.id, referenceAssetId: planTemplate?.referenceAssetId, prompt, floorPlan: planImage, imageMeta: context?.imageMeta || imageMeta || undefined, source: planSource, analysis: input.analysis, rooms: input.rooms, selectedRooms: input.selectedRooms, roomReferenceImages, taskId }, reportProgress);
+        result = await generateDesign({ mode: 'floorplan', style: planStyle, styleReferenceImage: context?.styleReferenceImage, templateId: planTemplate?.id, referenceAssetId: planTemplate?.referenceAssetId, prompt, floorPlan: planImage, imageMeta: context?.imageMeta || imageMeta || undefined, source: planSource, analysis: input.analysis, rooms: input.rooms, selectedRooms: input.selectedRooms, roomReferenceImages, taskId }, reportProgress, waitForReconnect);
       } catch (error) {
         // The gateway keeps one job per task id. When this task already has a job (a second
         // resume submitting it again), attach to that job instead of failing the run.
         if (!(error instanceof Error) || !/已处理|already|duplicate|conflict/i.test(error.message)) throw error;
-        result = await resumeGenerationJob(taskId, { type: 'floorplan', cover: '', analysis: input.analysis, rooms: [] }, reportProgress);
+        result = await resumeGenerationJob(taskId, { type: 'floorplan', cover: '', analysis: input.analysis, rooms: [] }, reportProgress, waitForReconnect);
       }
       if (result.type !== 'floorplan') throw new Error('返回结果类型不正确。');
       setGenerationJobId(result.jobId || taskId);
@@ -686,7 +697,7 @@ export default function WorkspacePage() {
     const previous = { type: 'floorplan' as const, cover: results[0].imageUrl, analysis: record?.analysis || generationProgress?.analysis || '', rooms: results.slice(1).map(({ name, imageUrl, review }) => ({ name, imageUrl, description: rooms.find((room) => room.name === name)?.description || '', review })) };
     setWorkKind('generating'); setMessage('');
     try {
-      const updated = await retryGenerationRooms(generationJobId, previous, setGenerationProgress);
+      const updated = await retryGenerationRooms(generationJobId, previous, setGenerationProgress, waitForReconnect);
       const existing = new Set(results.slice(1).map((item) => item.name));
       const additions: ReportResult[] = updated.rooms.filter((room) => !existing.has(room.name)).map((room) => {
         const version: RoomImageVersion = { id: createId(), parentVersionId: null, imageUrl: room.imageUrl, instruction: '', createdAt: new Date().toISOString(), model: 'original-generation' };
@@ -793,8 +804,8 @@ export default function WorkspacePage() {
     && (!archivingThis || (archiveStatus === 'saved' && project?.versions.some(v => v.id === activeHistoryId))));
   const reportReady = () => { setStage(4); window.scrollTo(0, 0); };
   return <div className="workspace-page"><div className="workspace-main">
-    {stage < 4 && <ResidentialBoard key={`${stage}-${stage === 3 ? activeHistoryId : ''}`}
-      stage={stage as 1|2|3} busy={isWorking} recognizing={workKind === 'recognizing'}
+    {stage < 4 && <ResidentialBoard key={stage === 1 ? 'upload' : projectId || 'current'}
+      stage={stage as 1|2|3} busy={isWorking} submitting={workKind === 'submitting'} reconnect={reconnect} recoverable={Boolean(project?.tasks.some(t => t.status === 'generating') && hasPersistentWorkspaceSession())} recognizing={workKind === 'recognizing'}
       projectName={project?.name || file?.name.replace(/\.[^.]+$/, '') || (stage === 1 ? '未命名住宅' : activeStyle.name + '全屋方案')}
       floorPlan={imageData} fileLabel={file && `${file.name} · ${file.size}` || undefined}
       style={activeStyle} options={styleOptions} matched={matched} reference={matchedReference}

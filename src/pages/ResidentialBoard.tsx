@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DesignStyle } from '../stores/appStore';
 import type { GenerationJob } from '../services/aiClient';
 import './ResidentialBoard.css';
@@ -9,6 +9,9 @@ interface BoardProps {
   stage: 1 | 2 | 3;
   recognizing: boolean;
   busy: boolean;
+  submitting: boolean;
+  recoverable: boolean;
+  reconnect: (() => void) | null;
   projectName: string;
   floorPlan: string;
   fileLabel?: string;
@@ -57,7 +60,59 @@ export default function ResidentialBoard(p: BoardProps) {
   if (!setup) for (const r of p.results) if (r.imageUrl) images.set(r.name, r.imageUrl);
   const names = [...new Set([coverName, ...p.rooms, ...images.keys(), ...(p.progress?.failedRooms || [])])];
   const failed = names.filter((n) => !images.has(n) && (p.progress?.failedRooms?.includes(n) || (final && !p.busy)));
-  const total = Math.max(names.length, 1 + (p.progress?.totalRooms || 0));
+  const total = Math.max(names.length - 1, p.progress?.totalRooms || 0);
+  const done = images.size - Number(images.has(coverName));
+  const arrived = [...images.keys()];
+  const [unseen, setUnseen] = useState<string[]>([]);
+  const [known, setKnown] = useState<string[]>(() => arrived);
+  const additions = arrived.filter((n) => !known.includes(n));
+  if (additions.length) {
+    setKnown([...known, ...additions]);
+    const first = selection ?? arrived[0];
+    if (!selection) select(first);
+    setUnseen([...unseen, ...additions.filter((n) => n !== first)]);
+  }
+  function viewPlate(n: string) {
+    select(n);
+    compare(false);
+    setUnseen((prev) => prev.filter((item) => item !== n));
+  }
+  const latest = unseen.at(-1);
+  const [quiet, setQuiet] = useState(false);
+  const phase = p.progress?.stage;
+  const currentRoom =
+    !p.reconnect && p.busy
+      ? names.find(
+          (n) =>
+            !images.has(n) &&
+            (p.progress?.message.startsWith(`正在生成${n}效果图`) ||
+              p.progress?.message.startsWith(`正在复核${n}效果图`)),
+        )
+      : undefined;
+  const watching = p.busy && !p.recognizing && !p.submitting && !p.reconnect;
+  useEffect(() => {
+    setQuiet(false);
+    if (!watching) return;
+    const timer = window.setTimeout(() => setQuiet(true), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [watching, done, phase, images.size]);
+  function feedback() {
+    if (p.reconnect) return `暂时无法更新进度，已返回 ${images.size} 张图。`;
+    if (p.submitting) return '正在提交图纸…';
+    if (p.recovery) return '任务需要处理，请查看任务记录。';
+    if (p.recognizing) return '正在识别户型，读取房间与门窗。';
+    if (final && !p.busy)
+      return failed.length
+        ? `${done} 个空间已完成，${failed.join('、')}未生成。`
+        : '全屋方案已就绪，可以打开完整汇报。';
+    if (final && p.busy) return '正在重试未完成的空间，已有图纸可以继续查看。';
+    if (phase === 'queued') return '任务已进入生成队列。';
+    if (phase === 'plan-analysis') return '正在核对户型结构。';
+    if (phase === 'room-review' && currentRoom) return `正在复核${currentRoom}效果图 · 已完成 ${done}/${total} 个空间`;
+    if (phase === 'cover-generation') return `已识别 ${total} 个空间，正在生成全屋总览。`;
+    if (images.size) return `${latest || arrived.at(-1)}已出图 · 已完成 ${done}/${total} 个空间`;
+    return total ? `已识别 ${total} 个空间，正在准备出图。` : '正在读取生成任务。';
+  }
   const name = selection && images.has(selection) ? selection : images.keys().next().value;
   const image = name && images.get(name),
     output = Boolean(image);
@@ -93,7 +148,7 @@ export default function ResidentialBoard(p: BoardProps) {
             code={output ? 'OUTPUT / ' + String(names.indexOf(name!)).padStart(2, '0') : 'INPUT / 01'}
           />
           <div
-            className={'desk-canvas' + (!output ? ' desk-grid' : '')}
+            className={'desk-canvas' + (!output ? ' desk-grid' : '') + (p.recognizing ? ' desk-reading' : '')}
             onDragOver={setup ? (e) => e.preventDefault() : undefined}
             onDrop={
               setup
@@ -131,6 +186,10 @@ export default function ResidentialBoard(p: BoardProps) {
                 ) : (
                   <img
                     className={'desk-sheet ' + (!output ? 'original' : name === coverName ? 'cover' : 'room')}
+                    key={name || 'plan'}
+                    onLoad={(e) => {
+                      if (output) e.currentTarget.classList.add('desk-image-ready');
+                    }}
                     src={image || p.floorPlan}
                     alt={name || '原始户型平面图'}
                   />
@@ -174,6 +233,27 @@ export default function ResidentialBoard(p: BoardProps) {
               {output ? 'PLATE' : 'PLAN'} — {output ? String(names.indexOf(name!)).padStart(2, '0') : '01'}
             </small>
           </div>
+          {!setup && (
+            <div className="desk-feedback">
+              <div>
+                <strong role="status" aria-atomic="true">
+                  {feedback()}
+                </strong>
+                {quiet && p.recoverable && <p>可稍后从「我的项目」继续查看。</p>}
+              </div>
+              {p.reconnect ? (
+                <button className="desk-link" onClick={p.reconnect}>
+                  重新连接
+                </button>
+              ) : (
+                latest && (
+                  <button className="desk-link" onClick={() => viewPlate(latest)}>
+                    查看{latest}
+                  </button>
+                )
+              )}
+            </div>
+          )}
           {setup ? (
             <div className="desk-note">
               <b>{p.floorPlan ? '图纸已就绪' : '什么样的图纸适合上传？'}</b>
@@ -198,11 +278,11 @@ export default function ResidentialBoard(p: BoardProps) {
                       aria-pressed={name === n}
                       aria-label={`${n} · ${images.has(n) ? '已出图' : failed.includes(n) ? '未生成' : '待返回'}`}
                       onClick={() => {
-                        select(n);
-                        compare(false);
+                        viewPlate(n);
                       }}
                     >
-                      <span>
+                      <span className={unseen.includes(n) ? 'desk-new-plate' : undefined}>
+                        {unseen.includes(n) && <i>新</i>}
                         {images.has(n) ? <img src={images.get(n)} alt="" /> : failed.includes(n) ? '未生成' : '待返回'}
                       </span>
                       <label>
@@ -277,11 +357,15 @@ export default function ResidentialBoard(p: BoardProps) {
                     : `${p.style.name} · 全屋方案`
                   : p.recovery
                     ? '任务待处理'
-                    : p.recognizing
-                      ? '正在识别户型'
-                      : '空间逐一成图'}
+                    : p.submitting
+                      ? '正在提交…'
+                      : p.recognizing
+                        ? '正在识别户型'
+                        : '空间逐一成图'}
               </h2>
-              {p.recognizing ? (
+              {p.submitting ? (
+                <p>正在建立项目任务。</p>
+              ) : p.recognizing ? (
                 <p>
                   {p.matched
                     ? '已带入同款风格及参考，识别后会自动生成。'
@@ -295,19 +379,29 @@ export default function ResidentialBoard(p: BoardProps) {
                 </p>
               ) : (
                 <>
-                  <div className="desk-count" role="status">
-                    {images.size}
+                  <div className="desk-count">
+                    {done}
                     {countKnown && <em> / {total}</em>}
                   </div>
-                  <p>{images.size ? '张图已返回，可在空间索引中切换。' : '尚无成图，原始户型保留在图板上。'}</p>
+                  <p>{`个空间已出图 · 总览${images.has(coverName) ? '已就绪' : '待返回'}`}</p>
                 </>
               )}
-              {!final && !p.recognizing && countKnown && (
+              {!final && !p.recognizing && !p.submitting && countKnown && (
                 <ul>
                   {names.map((n) => (
-                    <li key={n}>
+                    <li key={n} className={n === currentRoom ? 'desk-active-room' : undefined}>
                       {n}
-                      <span>{images.has(n) ? '✓ 已出图' : failed.includes(n) ? '未生成' : '待返回'}</span>
+                      <span>
+                        {images.has(n)
+                          ? '✓ 已出图'
+                          : failed.includes(n)
+                            ? '未生成'
+                            : n === currentRoom
+                              ? phase === 'room-review'
+                                ? '复核中'
+                                : '生成中'
+                              : '待返回'}
+                      </span>
                     </li>
                   ))}
                 </ul>
