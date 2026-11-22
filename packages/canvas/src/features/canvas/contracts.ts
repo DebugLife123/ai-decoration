@@ -241,4 +241,9 @@ export type CanvasEditorAssetCommand = {
     versionId?: string;
     targetNodeId?: string;
     position?: { x: number; y: number };
+    /** Insert after the current content without moving existing nodes. */
+    placement?: "after-content";
+    focus?: boolean;
+    sourceAssetId?: string;
+    prompt?: string;
 };

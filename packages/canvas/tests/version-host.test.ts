@@ -59,4 +59,23 @@ describe("CanvasVersionHost", () => {
             backgroundMode: "lines", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 },
         })).rejects.toThrow("项目不存在");
     });
+
+    test("selects the parent version after deleting the current local version", async () => {
+        const store = createStore<CanvasStore>()(createCanvasState);
+        const host = createCanvasVersionHost(store);
+        const projectId = store.getState().createProject("Room plan");
+        const parentVersionId = await host.saveVersion(projectId, {
+            title: "Parent", createdAt: new Date().toISOString(), nodes: [], connections: [],
+            backgroundMode: "lines", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 },
+        });
+        const childVersionId = await host.saveVersion(projectId, {
+            title: "Child", parentVersionId, createdAt: new Date().toISOString(), nodes: [], connections: [],
+            backgroundMode: "lines", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 },
+        });
+
+        await host.deleteVersion(projectId, childVersionId);
+
+        expect(store.getState().openProject(projectId)?.currentVersionId).toBe(parentVersionId);
+        expect(host.getSnapshot(projectId).currentVersionId).toBe(parentVersionId);
+    });
 });

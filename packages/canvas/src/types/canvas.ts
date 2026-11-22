@@ -1,3 +1,5 @@
+import type { ReferenceImage } from "./image";
+
 export type Position = {
     x: number;
     y: number;
@@ -78,6 +80,7 @@ export type CanvasNodeMetadata = {
     audioSpeed?: string;
     audioInstructions?: string;
     references?: string[];
+    imageEditInputs?: { source: ReferenceImage; mask: ReferenceImage };
     naturalWidth?: number;
     naturalHeight?: number;
     freeResize?: boolean;

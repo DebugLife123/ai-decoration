@@ -177,6 +177,7 @@ function validateVersionDocument(value: unknown, projectId: string, versionId?: 
     stringField(item, "versionId", "versionDocument");
     if (item.projectId !== projectId) return invalidResponse("versionDocument.projectId 与请求不匹配");
     if (versionId && item.versionId !== versionId) return invalidResponse("versionDocument.versionId 与请求不匹配");
+    if ("parentVersionId" in item) nullableStringField(item, "parentVersionId", "versionDocument");
     for (const field of ["sourceAssetId", "resultAssetId"]) if (field in item) nullableStringField(item, field, "versionDocument");
     stringField(item, "title", "versionDocument");
     stringField(item, "createdAt", "versionDocument");

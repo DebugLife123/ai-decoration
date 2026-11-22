@@ -21,6 +21,7 @@ export type MockCanvasOptions = {
     sampleAsset: Omit<UploadCanvasAsset, "projectId">;
     taskProgression?: MockTaskProgression;
     persistence?: CanvasMockPersistence;
+    beforeDeleteAsset?: (projectId: string, assetId: string) => Promise<void>;
 };
 
 export type CanvasMockPersistenceSnapshot = {
@@ -53,6 +54,13 @@ export type MockCanvasAdapter = {
     failNextDocumentSave(): void;
     ready: Promise<void>;
 };
+
+async function blobToDataUrl(blob: Blob, mimeType = "image/png") {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    return `data:${blob.type || mimeType};base64,${btoa(binary)}`;
+}
 
 function taskInfo({ pollCount: _pollCount, simulateFailure: _simulateFailure, ...task }: MockTask): CanvasTask {
     const violation = getCanvasTaskStateViolation(task);
@@ -215,8 +223,10 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
             }
         }
         const project = requireProject(task.projectId);
+        const parentVersionId = project.currentVersionId;
         const resultNode = assetNode(result, project.nodes.length, { taskId: task.taskId, versionId: null });
         const versionId = projects.getState().saveProjectVersion(task.projectId, {
+            parentVersionId,
             sourceAssetId: task.sourceAssetId,
             resultAssetId: result.assetId,
             title: task.type === "EDIT" ? "Mock 编辑版本" : "Mock 生成版本",
@@ -230,6 +240,7 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
         const version: CanvasVersion = {
             versionId,
             projectId: task.projectId,
+            parentVersionId,
             sourceAssetId: task.sourceAssetId,
             resultAssetId: result.assetId,
             createdAt: new Date().toISOString(),
@@ -328,6 +339,7 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
         },
         async deleteAsset(projectId, assetId) {
             const asset = await api.getAsset(projectId, assetId);
+            await options.beforeDeleteAsset?.(projectId, assetId);
             const project = requireProject(projectId);
             const referencedInDocument = isCanvasAssetReferencedByNodes(project.nodes, asset.assetId)
                 || isCanvasAssetReferencedByAssistantSessions(project.chatSessions, asset.assetId);
@@ -482,6 +494,7 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
         async readImage(projectId, image, signal) {
             signal.throwIfAborted();
             requireProject(projectId);
+            if (image.assetId) return blobToDataUrl(await api.readAssetContent(projectId, image.assetId, signal), image.type);
             if (image.storageKey || !image.dataUrl.startsWith("data:image/")) fail("MOCK_IMAGE_REFERENCE_UNSUPPORTED", "Mock 仅支持内存图片引用");
             return image.dataUrl;
         },

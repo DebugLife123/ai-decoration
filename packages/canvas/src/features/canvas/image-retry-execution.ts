@@ -39,6 +39,7 @@ export async function executeCanvasImageRetry({
         prompt,
         settings,
         references,
+        ...(useReferenceImages && savedMetadata?.imageEditInputs ? { mask: savedMetadata.imageEditInputs.mask } : {}),
     }, signal);
     const uploadedImage = await saveResultImage(image.dataUrl, `canvas-${imageId || node.id}.png`, signal);
     const retryImage: CanvasNodeImage = {

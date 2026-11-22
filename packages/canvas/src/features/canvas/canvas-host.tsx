@@ -5,6 +5,7 @@ import type { CanvasAssetLibrary } from "./asset-library";
 import type { CanvasAssetManager } from "./asset-manager";
 import type { CanvasMediaAdapter } from "./media";
 import type { CanvasImageGeneration, CanvasPluginImageGeneration } from "./image-generation";
+import type { CanvasMaskRefinement } from "./mask-refinement";
 import type { CanvasAudioGeneration } from "./audio-generation";
 import type { CanvasVideoGeneration } from "./video-generation";
 import type { CanvasGenerationPreferences } from "./generation-preferences";
@@ -47,6 +48,13 @@ export type CanvasHostTaskRecord = {
     targetNodeId?: string;
 };
 
+export type CanvasSelection = {
+    projectId: string;
+    nodeIds: string[];
+    imageAssetIds: string[];
+    source: "canvas" | "command";
+};
+
 export type CanvasHost = {
     colorTheme: CanvasColorTheme;
     setColorTheme: (theme: CanvasColorTheme) => void;
@@ -58,6 +66,9 @@ export type CanvasHost = {
     mode: "local" | "mock";
     /** Set false when the host renders CanvasWorkbenchLayout around the editor. */
     editorChrome?: boolean;
+    /** Undefined keeps the built-in inspector; null waits for a host container. */
+    inspectorContainer?: HTMLElement | null;
+    onSelectionChange?: (selection: CanvasSelection) => void;
     /** Optional project/asset/task boundary for hosts migrating from local persistence to HTTP. */
     api?: CanvasApi;
     tasks?: CanvasTaskApi;
@@ -71,6 +82,9 @@ export type CanvasHost = {
     assetLibrary: CanvasAssetLibrary;
     media: CanvasMediaAdapter;
     imageGeneration?: CanvasImageGeneration;
+    maskRefinement?: CanvasMaskRefinement;
+    /** Select direct image results or the host-owned queued task workflow. */
+    imageExecution?: "direct" | "task";
     pluginImageGeneration?: CanvasPluginImageGeneration;
     audioGeneration?: CanvasAudioGeneration;
     videoGeneration?: CanvasVideoGeneration;
