@@ -1,12 +1,13 @@
-import BrandMark from '../components/BrandMark';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { apiRequest } from '../services/authSession';
 import { useAppStore } from '../stores/appStore';
+import AdminSidebar from '../components/AdminSidebar';
+import AdminTopbar from '../components/AdminTopbar';
 import './AdminPage.css';
 import './AdminAuditPage.css';
 
-type AuditAction = 'ALL' | 'CERTIFICATION_REVIEW' | 'IMAGE_CLEANUP' | 'MATERIAL_MODERATION';
+type AuditAction = 'ALL' | 'CERTIFICATION_REVIEW' | 'CERTIFICATION_PAYMENT_CONFIRM' | 'CERTIFICATION_FEE_UPDATE' | 'IMAGE_CLEANUP' | 'MATERIAL_MODERATION' | 'ACCOUNT_CREATE' | 'ACCOUNT_UPDATE' | 'ACCOUNT_STATUS' | 'ACCOUNT_DELETE';
 
 interface AuditEntry {
   id: string;
@@ -29,8 +30,22 @@ interface AuditPage {
 
 const actionLabels: Record<Exclude<AuditAction, 'ALL'>, string> = {
   CERTIFICATION_REVIEW: '企业认证审核',
+  CERTIFICATION_PAYMENT_CONFIRM: '认证收款确认',
+  CERTIFICATION_FEE_UPDATE: '认证费用调整',
   IMAGE_CLEANUP: '图片清理',
   MATERIAL_MODERATION: '材料报价管理',
+  ACCOUNT_CREATE: '创建账号',
+  ACCOUNT_UPDATE: '修改账号',
+  ACCOUNT_STATUS: '账号启用 / 停用',
+  ACCOUNT_DELETE: '删除账号',
+};
+
+const targetLabels: Record<string, string> = {
+  COMPANY: '企业',
+  MATERIAL_QUOTE: '材料报价',
+  CERTIFICATION_FEE: '认证费用配置',
+  BUSINESS_ASSET: '企业图片',
+  USER_ACCOUNT: '用户账号',
 };
 
 function Icon({ name }: { name: 'shield' | 'refresh' | 'logout' | 'building' | 'file' }) {
@@ -80,24 +95,16 @@ export default function AdminAuditPage() {
 
   return (
     <div className="admin-page">
-      <aside className="admin-rail">
-        <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL ROOM</small></span></div>
-        <div className="admin-rail-label">平台治理</div>
-        <Link className="admin-rail-link" to="/admin"><span className="admin-rail-icon"><Icon name="building" /></span><span><strong>企业认证</strong><small>准入审核队列</small></span></Link>
-        <Link className="admin-rail-link" to="/admin/marketplace"><span className="admin-rail-icon"><Icon name="building" /></span><span><strong>企业与材料</strong><small>企业状态与公开报价</small></span></Link>
-        <Link className="admin-rail-link" to="/admin/assets"><span className="admin-rail-icon"><Icon name="file" /></span><span><strong>图片清理</strong><small>未关联图片管理</small></span></Link>
-        <Link className="admin-rail-current" aria-current="page" to="/admin/audit"><span className="admin-rail-icon"><Icon name="shield" /></span><span><strong>操作日志</strong><small>管理员操作记录</small></span></Link>
-        <div className="admin-rail-footer"><i />运行正常<span>INTERNAL CONSOLE</span></div>
-      </aside>
+      <AdminSidebar />
 
       <div className="admin-stage">
-        <header className="admin-topbar"><div className="admin-breadcrumb"><span>平台治理</span><b>/</b><strong>操作日志</strong></div><div className="admin-topbar-actions"><span className="admin-role">平台管理员</span><button className="admin-icon-button" type="button" onClick={logout} title="退出登录" aria-label="退出登录"><Icon name="logout" /></button></div></header>
+        <AdminTopbar title="操作日志" onLogout={logout} />
         <main className="admin-content">
-          <div className="admin-heading"><div><span className="admin-kicker">OPERATIONS / AUDIT</span><h1>管理员操作日志</h1><p>按时间查看认证审核、报价管理和图片清理记录。</p></div><button className="admin-refresh" type="button" onClick={() => void loadLogs()} disabled={loading}><Icon name="refresh" />{loading ? '读取中' : '刷新日志'}</button></div>
+          <div className="admin-heading"><div><span className="admin-kicker">OPERATIONS / AUDIT</span><h1>管理员操作日志</h1></div><button className="admin-refresh" type="button" onClick={() => void loadLogs()} disabled={loading}><Icon name="refresh" />{loading ? '读取中' : '刷新日志'}</button></div>
           {error && <div className="admin-error" role="alert">{error}</div>}
           <section className="admin-audit-panel">
-            <div className="admin-audit-toolbar"><div><span className="admin-kicker">ADMIN ACTIVITY</span><h2>操作记录 <small>{result?.total ?? 0}</small></h2></div><select value={filter} onChange={(event) => { setFilter(event.target.value as AuditAction); setPage(1); }} aria-label="筛选操作类型"><option value="ALL">全部操作</option><option value="CERTIFICATION_REVIEW">企业认证审核</option><option value="MATERIAL_MODERATION">材料报价管理</option><option value="IMAGE_CLEANUP">图片清理</option></select></div>
-            {loading ? <div className="admin-empty">正在读取操作记录…</div> : !result?.items.length ? <div className="admin-empty"><Icon name="shield" /><strong>暂无操作记录</strong><span>认证审核、报价管理或图片清理后，记录会显示在这里。</span></div> : <><div className="admin-audit-table-wrap"><table className="admin-audit-table"><thead><tr><th>时间</th><th>操作人</th><th>操作类型</th><th>对象</th><th>结果</th></tr></thead><tbody>{result.items.map((entry) => <tr key={entry.id}><td>{dateLabel(entry.createdAt)}</td><td>{entry.actorEmail || entry.actorId}</td><td><span className={`admin-audit-action ${entry.action.toLowerCase()}`}>{actionLabels[entry.action]}</span></td><td><span>{entry.targetType === 'COMPANY' ? '企业' : entry.targetType === 'MATERIAL_QUOTE' ? '材料报价' : '企业图片'}</span><small>{entry.targetId || '批量操作'}</small></td><td>{entry.description}</td></tr>)}</tbody></table></div><div className="admin-assets-pagination"><span>第 {result.page} / {Math.max(1, result.totalPages)} 页 · 共 {result.total} 条记录</span><div><button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1}>上一页</button><button type="button" onClick={() => setPage((current) => current + 1)} disabled={page >= result.totalPages}>下一页</button></div></div></>}
+            <div className="admin-audit-toolbar"><div><span className="admin-kicker">ADMIN ACTIVITY</span><h2>操作记录 <small>{result?.total ?? 0}</small></h2></div><select value={filter} onChange={(event) => { setFilter(event.target.value as AuditAction); setPage(1); }} aria-label="筛选操作类型"><option value="ALL">全部操作</option>{Object.entries(actionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+            {loading ? <div className="admin-empty">正在读取操作记录…</div> : !result?.items.length ? <div className="admin-empty"><Icon name="shield" /><strong>暂无操作记录</strong><span>账号管理、认证审核、收费确认、报价管理或图片清理后，记录会显示在这里。</span></div> : <><div className="admin-audit-table-wrap"><table className="admin-audit-table"><thead><tr><th>时间</th><th>操作人</th><th>操作类型</th><th>对象</th><th>结果</th></tr></thead><tbody>{result.items.map((entry) => <tr key={entry.id}><td>{dateLabel(entry.createdAt)}</td><td>{entry.actorEmail || entry.actorId}</td><td><span className={`admin-audit-action ${entry.action.toLowerCase()}`}>{actionLabels[entry.action] || entry.action}</span></td><td><span>{targetLabels[entry.targetType] || entry.targetType}</span><small>{entry.targetId || '全局配置'}</small></td><td>{entry.description}</td></tr>)}</tbody></table></div><div className="admin-assets-pagination"><span>第 {result.page} / {Math.max(1, result.totalPages)} 页 · 共 {result.total} 条记录</span><div><button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1}>上一页</button><button type="button" onClick={() => setPage((current) => current + 1)} disabled={page >= result.totalPages}>下一页</button></div></div></>}
           </section>
         </main>
       </div>

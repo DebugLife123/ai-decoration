@@ -1,3 +1,4 @@
+import type { AccountDetail } from './adminAccounts';
 import { apiRequest, readAuthSession } from './authSession';
 
 export interface AdminCreditUser { userId: string; email: string; displayName: string; balance: number; updatedAt: string }
@@ -6,10 +7,10 @@ export async function loadAdminCreditUsers(query = '') {
   return users.map(row => ({ ...row, balance: row.balance / 100 }));
 }
 export async function grantTestCredits(userId: string, points: number, note: string) {
-  const data = await apiRequest<{ account: {balance: number; updatedAt: string} }>(`/api/v1/admin/credits/users/${encodeURIComponent(userId)}/grant`, {
+  const data = await apiRequest<{ account: {balance: number; updatedAt: string}; entries: AccountDetail['creditEntries'] }>(`/api/v1/admin/credits/users/${encodeURIComponent(userId)}/grant`, {
     method: 'POST', body: JSON.stringify({ units: Math.round(points * 100), note }),
   });
-  return { account: { ...data.account, balance: data.account.balance / 100 } };
+  return { account: { ...data.account, balance: data.account.balance / 100 }, entries: data.entries.map(row => ({ ...row, delta: row.delta / 100, balanceAfter: row.balanceAfter / 100 })) };
 }
 
 export function gatewayIdentityHeaders(): Record<string, string> {

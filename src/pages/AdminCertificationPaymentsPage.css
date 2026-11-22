@@ -114,3 +114,31 @@
 .certification-proof-dialog form > div:last-child button.certification-proof-reject { color: #eda9a2; background: transparent; border-color: #754247; }
 .certification-proof-dialog form > div:last-child button.certification-proof-reject:hover:not(:disabled) { background: #382427; }
 @media (max-width: 620px) { .certification-billing-toolbar { align-items: stretch; flex-direction: column; gap: 16px; } .certification-billing-toolbar .admin-refresh { align-self: stretch; justify-content: center; } }
+
+.certification-payment-notice { color: #187044; background: #effaf3; border-color: #ccebd6; border-radius: var(--admin-radius-control); }
+.certification-payment-summary > div { background: #f5f8ff; border-color: #d9e6fb; border-radius: var(--admin-radius-card); }
+.certification-payment-summary > div .admin-kicker, .certification-payment-summary > div > strong { color: var(--admin-primary); }
+.certification-payment-summary > div p { color: var(--admin-text-2); }
+.certification-payment-summary form label div { background: #fff; border-color: var(--admin-line-strong); border-radius: var(--admin-radius-control); }
+.certification-payment-summary input { color: var(--admin-text); }
+.certification-payment-summary form button, .certification-payment-rows button { color: #fff; background: var(--admin-primary); border-color: var(--admin-primary); border-radius: var(--admin-radius-control); }
+.certification-payment-summary form button:hover:not(:disabled), .certification-payment-rows button:hover:not(:disabled) { background: #1d4ed8; }
+.certification-payment-panel { background: var(--admin-surface); border-color: var(--admin-line); border-radius: var(--admin-radius-card); box-shadow: var(--admin-shadow-card); }
+.certification-payment-panel > header { border-bottom-color: var(--admin-line); }
+.certification-payment-panel > header h2, .certification-payment-summary h2 { color: var(--admin-text); }
+.certification-payment-panel > header > span, .certification-payment-summary p, .certification-payment-summary form small { color: var(--admin-text-2); }
+.certification-payment-rows article, .certification-payment-history > div { border-bottom-color: var(--admin-line); }
+.certification-payment-rows strong, .certification-payment-history strong { color: var(--admin-text); }
+.certification-payment-rows small, .certification-payment-history small, .certification-payment-rows time, .certification-payment-history em { color: var(--admin-text-2); }
+.certification-payment-rows b, .certification-payment-history b { color: var(--admin-primary); }
+.certification-proof-dialog { color: var(--admin-text); background: #fff; border-color: var(--admin-line); border-radius: 14px; box-shadow: var(--admin-shadow-pop); }
+.certification-proof-dialog > header { background: #f7f9fc; border-bottom-color: var(--admin-line); }
+.certification-proof-dialog > header > button { color: var(--admin-text-2); background: transparent; border-color: var(--admin-line); }
+.certification-proof-dialog > header > button:hover { color: var(--admin-primary); background: #f5f8ff; }
+.certification-proof-dialog dl { border-bottom-color: var(--admin-line); }
+.certification-proof-dialog dt, .certification-proof-dialog form label { color: var(--admin-text-2); }
+.certification-proof-dialog dd { color: var(--admin-text); }
+.certification-proof-dialog input, .certification-proof-dialog textarea { color: var(--admin-text); background: #fff; border-color: var(--admin-line-strong); border-radius: var(--admin-radius-control); }
+.certification-proof-dialog input:focus, .certification-proof-dialog textarea:focus { border-color: var(--admin-primary); box-shadow: 0 0 0 3px rgb(37 99 235 / 10%); }
+.certification-proof-dialog form > div:last-child button { color: var(--admin-text-2); background: #fff; border-color: var(--admin-line-strong); border-radius: var(--admin-radius-control); }
+.certification-proof-dialog form > div:last-child button:last-child { color: #fff; background: var(--admin-primary); border-color: var(--admin-primary); }

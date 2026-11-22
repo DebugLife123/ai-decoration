@@ -48,3 +48,117 @@
 .admin-inspiration-materials h3 { margin: 0; padding: 13px 18px; color: #eabf78; font-size: 15px; border-bottom: 1px solid #34373e; }
 .admin-inspiration-dialog { max-height: calc(100vh - 40px); overflow-y: auto; }
 .admin-inspiration-preview { position: relative; }
+.admin-inspiration-refresh, .admin-inspiration-toolbar > button, .admin-inspiration-image-button, .admin-inspiration-review-button, .admin-inspiration-actions button, .admin-inspiration-thumbs button { min-height: 40px; border-radius: 7px; transition: color .18s ease, background .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.admin-inspiration-refresh:hover:not(:disabled), .admin-inspiration-toolbar > button:hover:not(:disabled), .admin-inspiration-image-button:hover:not(:disabled), .admin-inspiration-review-button:hover:not(:disabled), .admin-inspiration-actions button:hover:not(:disabled), .admin-inspiration-thumbs button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 16px rgb(0 0 0 / 18%); }
+
+/* Review queue aligned with the light admin console. */
+.admin-inspiration-refresh { color: var(--admin-primary); background: #fff; border-color: #d9e4f3; }
+.admin-inspiration-refresh:hover { color: #1d4ed8; background: #f5f8ff; border-color: #bfd3ed; }
+.admin-inspiration-toolbar, .admin-inspiration-panel { color: var(--admin-text); background: var(--admin-surface); border-color: var(--admin-line); border-radius: var(--admin-radius-card); box-shadow: var(--admin-shadow-card); }
+.admin-inspiration-toolbar { margin-top: 22px; padding: 16px 20px; }
+.admin-inspiration-toolbar label { color: var(--admin-text-2); }
+.admin-inspiration-toolbar select, .admin-inspiration-toolbar input { color: var(--admin-text); background: #fff; border-color: var(--admin-line-strong); border-radius: var(--admin-radius-control); }
+.admin-inspiration-toolbar select:focus, .admin-inspiration-toolbar input:focus { border-color: var(--admin-primary); outline: 0; box-shadow: 0 0 0 3px rgb(37 99 235 / 10%); }
+.admin-inspiration-toolbar > button { color: #fff; background: var(--admin-primary); border: 1px solid var(--admin-primary); border-radius: var(--admin-radius-control); }
+.admin-inspiration-toolbar > button:hover { background: #1d4ed8; }
+.admin-inspiration-panel > header { border-bottom-color: var(--admin-line); }
+.admin-inspiration-panel h2 { color: var(--admin-text); }
+.admin-inspiration-panel h2 small { color: var(--admin-primary); }
+.admin-inspiration-panel header p { color: var(--admin-text-2); }
+.admin-inspiration-table th { color: var(--admin-text-2); background: #f7f9fc; }
+.admin-inspiration-table td { color: #43536a; border-bottom-color: var(--admin-line); }
+.admin-inspiration-table td strong { color: var(--admin-text); }
+.admin-inspiration-table td small { color: var(--admin-text-3); }
+.admin-inspiration-image-button, .admin-inspiration-review-button { color: var(--admin-primary); background: #fff; border-color: #d9e4f3; border-radius: 8px; }
+.admin-inspiration-image-button:hover, .admin-inspiration-review-button:hover { color: #1d4ed8; background: #f5f8ff; border-color: #bfd3ed; }
+.admin-inspiration-review-button { border-color: #bfd3ed; }
+.admin-inspiration-detail { color: #53647b; }
+.admin-inspiration-detail strong { color: var(--admin-text); }
+.admin-inspiration-thumbs button { color: var(--admin-primary); background: var(--admin-primary-soft); border-color: #d9e6fb; border-radius: 8px; }
+.admin-inspiration-thumbs button:hover { background: #dfeaff; }
+.admin-inspiration-note { color: var(--admin-text-2); }
+.admin-inspiration-note textarea { color: var(--admin-text); background: #fff; border-color: var(--admin-line-strong); border-radius: var(--admin-radius-control); }
+.admin-inspiration-note textarea:focus { border-color: var(--admin-primary); outline: 0; box-shadow: 0 0 0 3px rgb(37 99 235 / 10%); }
+.admin-inspiration-actions button { color: var(--admin-text-2); background: #fff; border-color: var(--admin-line-strong); border-radius: 8px; }
+.admin-inspiration-actions button.primary { color: #fff; background: var(--admin-primary); border-color: var(--admin-primary); }
+.admin-inspiration-preview, .admin-inspiration-dialog { color: var(--admin-text); background: #fff; border-color: var(--admin-line); border-radius: 14px; box-shadow: var(--admin-shadow-pop); }
+.admin-inspiration-dialog > header { border-bottom-color: var(--admin-line); }
+.admin-inspiration-dialog > header h2 { color: var(--admin-text); }
+.admin-inspiration-dialog > header button { color: var(--admin-text-2); border-color: var(--admin-line); }
+.admin-inspiration-dialog > header button:hover { color: var(--admin-primary); border-color: #bfd3ed; }
+.admin-inspiration-dialog > .admin-inspiration-detail p:nth-child(3) { color: #53647b; background: #f7f9fc; border-color: var(--admin-line); }
+.admin-inspiration-materials { border-color: var(--admin-line); }
+.admin-inspiration-materials h3 { color: var(--admin-text); border-bottom-color: var(--admin-line); }
+
+/* Final light-console alignment: one clear filter strip and a denser review table. */
+.admin-inspiration-toolbar {
+  align-items: flex-end;
+  gap: 14px;
+  margin: 22px 0 16px;
+  padding: 18px 20px;
+  border-radius: var(--admin-radius-card);
+}
+.admin-inspiration-toolbar label {
+  min-width: 156px;
+  line-height: 1.35;
+}
+.admin-inspiration-toolbar .admin-inspiration-search {
+  flex: 1 1 280px;
+  min-width: 230px;
+}
+.admin-inspiration-toolbar select,
+.admin-inspiration-toolbar input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 40px;
+  margin-top: 5px;
+}
+.admin-inspiration-toolbar > button {
+  min-width: 76px;
+  min-height: 40px;
+}
+.admin-inspiration-panel {
+  overflow: hidden;
+  border-radius: var(--admin-radius-card);
+}
+.admin-inspiration-panel > header {
+  align-items: center;
+  min-height: 76px;
+  box-sizing: border-box;
+  padding: 18px 22px;
+}
+.admin-inspiration-panel h2 { font-size: 19px; }
+.admin-inspiration-table {
+  min-width: 900px;
+}
+.admin-inspiration-table th {
+  height: 44px;
+  padding: 0 18px;
+  vertical-align: middle;
+}
+.admin-inspiration-table td {
+  height: 66px;
+  padding: 12px 18px;
+  vertical-align: middle;
+}
+.admin-inspiration-table th:last-child,
+.admin-inspiration-table td:last-child {
+  width: 150px;
+  text-align: right;
+}
+.admin-inspiration-table tbody tr:hover { background: #f8fbff; }
+.admin-inspiration-table td strong { font-size: 13px; }
+.admin-inspiration-table td small { line-height: 1.4; }
+.admin-inspiration-review-button,
+.admin-inspiration-image-button {
+  min-height: 34px;
+  padding: 0 11px;
+}
+@media (max-width: 700px) {
+  .admin-inspiration-toolbar { gap: 10px; padding: 16px; }
+  .admin-inspiration-toolbar label,
+  .admin-inspiration-toolbar .admin-inspiration-search { min-width: 0; width: 100%; }
+  .admin-inspiration-toolbar > button { width: 100%; }
+  .admin-inspiration-panel > header { min-height: 0; padding: 16px; }
+  .admin-inspiration-table { min-width: 840px; }
+}

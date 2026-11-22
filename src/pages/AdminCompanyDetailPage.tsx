@@ -1,8 +1,9 @@
-import BrandMark from '../components/BrandMark';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiDownload, apiRequest } from '../services/authSession';
 import { useAppStore } from '../stores/appStore';
+import AdminSidebar from '../components/AdminSidebar';
+import AdminTopbar from '../components/AdminTopbar';
 import './AdminPage.css';
 import './AdminCompanyDetailPage.css';
 
@@ -79,17 +80,9 @@ export default function AdminCompanyDetailPage() {
   const linkedAssets = detail?.assets.filter((asset) => linkedAssetIds.has(asset.id)) || [];
 
   return <div className="admin-page">
-    <aside className="admin-rail">
-      <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL ROOM</small></span></div>
-      <div className="admin-rail-label">平台治理</div>
-      <Link className="admin-rail-link" to="/admin"><span className="admin-rail-icon"><Icon name="building" /></span><span><strong>企业认证</strong><small>准入审核队列</small></span></Link>
-      <Link className="admin-rail-current" aria-current="page" to="/admin/marketplace"><span className="admin-rail-icon"><Icon name="building" /></span><span><strong>企业与材料</strong><small>企业状态与公开报价</small></span></Link>
-      <Link className="admin-rail-link" to="/admin/assets"><span className="admin-rail-icon"><Icon name="file" /></span><span><strong>图片清理</strong><small>未关联图片管理</small></span></Link>
-      <Link className="admin-rail-link" to="/admin/audit"><span className="admin-rail-icon"><Icon name="shield" /></span><span><strong>操作日志</strong><small>管理员操作记录</small></span></Link>
-      <div className="admin-rail-footer"><i />运行正常<span>INTERNAL CONSOLE</span></div>
-    </aside>
+    <AdminSidebar />
     <div className="admin-stage">
-      <header className="admin-topbar"><div className="admin-breadcrumb"><Link to="/admin/marketplace">企业与材料</Link><b>/</b><strong>企业详情</strong></div><div className="admin-topbar-actions"><span className="admin-role">平台管理员</span><button className="admin-icon-button" type="button" onClick={logout} title="退出登录" aria-label="退出登录"><Icon name="logout" /></button></div></header>
+      <AdminTopbar title="企业详情" parent={<Link to="/admin/marketplace">企业与材料</Link>} onLogout={logout} />
       <main className="admin-content admin-company-detail">
         <button className="admin-detail-back" type="button" onClick={() => navigate('/admin/marketplace')}>← 返回企业列表</button>
         {loading ? <div className="admin-empty">正在读取企业资料…</div> : error && !detail ? <div className="admin-error" role="alert">{error}</div> : detail ? <>

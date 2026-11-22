@@ -1,6 +1,6 @@
 import BrandMark from './BrandMark';
 import { Link, useLocation } from 'react-router-dom';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 type IconName = 'building' | 'file' | 'shield' | 'partner' | 'orders' | 'budget' | 'assets' | 'audit' | 'spark' | 'settings';
 
@@ -10,18 +10,19 @@ interface AdminNavItem {
   label: string;
   description: string;
   icon: IconName;
+  section: string;
 }
 
 const navItems: AdminNavItem[] = [
-  { path: '/admin/accounts', label: '账号管理', description: '个人用户与企业账号', icon: 'partner' },
-  { path: '/admin', label: '企业认证', description: '准入审核队列', icon: 'building' },
-  { path: '/admin/marketplace', paths: ['/admin/marketplace', '/admin/assets', '/admin/style-materials'], label: '企业内容', description: '企业资料、报价与图片', icon: 'building' },
-  { path: '/admin/inspiration', label: '灵感投稿', description: '用户方案与企业模板审核', icon: 'spark' },
-  { path: '/admin/resellers', paths: ['/admin/resellers', '/admin/subscription-orders'], label: 'SaaS运营', description: '代理账号与订阅订单', icon: 'partner' },
-  { path: '/admin/budget-settings', label: '风格与预算', description: '生图提示词与预算规则', icon: 'budget' },
-  { path: '/admin/credits', label: '积分管理', description: '测试积分与用户余额', icon: 'budget' },
-  { path: '/admin/audit', label: '操作日志', description: '管理员操作记录', icon: 'audit' },
-  { path: '/admin/platform-contact', label: '平台设置', description: '管理员联系方式', icon: 'settings' },
+  { section: '首页概览', path: '/admin', label: '平台总览', description: '运营数据与趋势', icon: 'budget' },
+  { section: '业务管理', path: '/admin/accounts', paths: ['/admin/accounts', '/admin/credits'], label: '账号管理', description: '个人用户与企业账号', icon: 'partner' },
+  { section: '业务管理', path: '/admin/certifications', label: '企业认证', description: '准入审核队列', icon: 'building' },
+  { section: '业务管理', path: '/admin/marketplace', paths: ['/admin/marketplace', '/admin/assets', '/admin/style-materials'], label: '企业内容', description: '企业资料、报价与图片', icon: 'building' },
+  { section: '内容运营', path: '/admin/inspiration', label: '灵感投稿', description: '用户方案与企业模板审核', icon: 'spark' },
+  { section: '内容运营', path: '/admin/budget-settings', label: '风格与预算', description: '生图提示词与预算规则', icon: 'budget' },
+  { section: '商业化运营', path: '/admin/resellers', paths: ['/admin/resellers', '/admin/subscription-orders'], label: 'SaaS运营', description: '代理账号与订阅订单', icon: 'partner' },
+  { section: '系统管理', path: '/admin/audit', label: '操作日志', description: '管理员操作记录', icon: 'audit' },
+  { section: '系统管理', path: '/admin/platform-contact', label: '平台设置', description: '管理员联系方式', icon: 'settings' },
 ];
 
 function Icon({ name }: { name: IconName }) {
@@ -47,13 +48,40 @@ function isCurrent(pathname: string, item: AdminNavItem) {
 
 export default function AdminSidebar() {
   const { pathname } = useLocation();
-  return <aside className="admin-rail">
-    <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL ROOM</small></span></div>
-    <div className="admin-rail-label">平台治理</div>
-    {navItems.map((item) => {
-      const current = isCurrent(pathname, item);
-      return <Link key={item.path} className={current ? 'admin-rail-current' : 'admin-rail-link'} aria-current={current ? 'page' : undefined} to={item.path}><span className="admin-rail-icon"><Icon name={item.icon} /></span><span><strong>{item.label}</strong><small>{item.description}</small></span></Link>;
-    })}
-    <div className="admin-rail-footer"><i />运行正常<span>INTERNAL CONSOLE</span></div>
-  </aside>;
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('admin-sidebar-collapsed') === 'true');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  useEffect(() => {
+    document.documentElement.classList.toggle('admin-sidebar-is-collapsed', collapsed);
+    localStorage.setItem('admin-sidebar-collapsed', String(collapsed));
+    return () => document.documentElement.classList.remove('admin-sidebar-is-collapsed');
+  }, [collapsed]);
+  useEffect(() => {
+    const toggle = () => {
+      if (window.matchMedia('(max-width: 1023px)').matches) setMobileOpen((current) => !current);
+      else setCollapsed((current) => !current);
+    };
+    window.addEventListener('admin-sidebar-toggle', toggle);
+    return () => window.removeEventListener('admin-sidebar-toggle', toggle);
+  }, []);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileOpen(false); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [mobileOpen]);
+  return <>
+    {mobileOpen && <button type="button" className="admin-rail-backdrop" aria-label="关闭导航菜单" onClick={() => setMobileOpen(false)} />}
+    <aside className={`admin-rail${collapsed ? ' is-collapsed' : ''}${mobileOpen ? ' is-mobile-open' : ''}`}>
+    <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL PANEL</small></span></div>
+    {Array.from(new Set(navItems.map((item) => item.section))).map((section) => <section className="admin-rail-section" key={section}>
+      <div className="admin-rail-label">{section}</div>
+      {navItems.filter((item) => item.section === section).map((item) => {
+        const current = isCurrent(pathname, item);
+        return <Link key={item.path} className={current ? 'admin-rail-current' : 'admin-rail-link'} aria-current={current ? 'page' : undefined} title={collapsed ? item.label : undefined} to={item.path} onClick={() => setMobileOpen(false)}><span className="admin-rail-icon"><Icon name={item.icon} /></span><span><strong>{item.label}</strong><small>{item.description}</small></span></Link>;
+      })}
+    </section>)}
+
+    <div className="admin-rail-footer">简易装 · 管理控制台</div>
+    </aside>
+  </>;
 }

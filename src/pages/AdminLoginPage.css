@@ -35,3 +35,137 @@
 .admin-login-grid span { border-right: 1px solid #292b31; border-bottom: 1px solid #292b31; }
 @media (max-width: 800px) { .admin-login-page { display: block; } .admin-login-aside { display: none; } .admin-login-shell { width: min(100%, 500px); padding: 48px 28px; } .admin-login-brand { top: 32px; left: 28px; } }
 @media (prefers-reduced-motion: reduce) { .admin-login-form input, .admin-login-form button { transition: none; } }
+
+/* Administrator login uses the same light operating-console language as the dashboard. */
+.admin-login-page--admin {
+  color: #26364b;
+  background: #f5f7fb;
+}
+.admin-login-page--admin .admin-login-grid {
+  opacity: .75;
+}
+.admin-login-page--admin .admin-login-grid span {
+  border-color: #e8eef6;
+}
+.admin-login-page--admin .admin-login-shell {
+  background: #fff;
+  box-shadow: 18px 0 42px rgb(36 58 87 / 6%);
+}
+.admin-login-page--admin .admin-login-brand {
+  color: #1f2e45;
+}
+.admin-login-page--admin .admin-login-mark {
+  color: #fff;
+  background: #2563eb;
+  border-radius: 10px 10px 10px 3px;
+  box-shadow: 0 6px 14px rgb(40 120 232 / 18%);
+}
+.admin-login-page--admin .admin-login-brand small {
+  color: #8a98aa;
+}
+.admin-login-page--admin .admin-login-kicker {
+  color: #2563eb;
+}
+.admin-login-page--admin .admin-login-kicker i {
+  background: #2563eb;
+  box-shadow: 0 0 0 4px rgb(40 120 232 / 12%);
+}
+.admin-login-page--admin .admin-login-shell h1 {
+  color: #1c2a40;
+  font-weight: 700;
+}
+.admin-login-page--admin .admin-login-lead {
+  color: #77869a;
+}
+.admin-login-page--admin .admin-login-form label {
+  color: #596b82;
+}
+.admin-login-page--admin .admin-login-form input {
+  color: #34455c;
+  background: #fff;
+  border-color: #d8e1ec;
+  border-radius: 7px;
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.admin-login-page--admin .admin-login-form input::placeholder {
+  color: #a0acbb;
+}
+.admin-login-page--admin .admin-login-form input:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+}
+.admin-login-page--admin .admin-login-form button[type="submit"] {
+  color: #fff;
+  background: #2563eb;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  box-shadow: 0 7px 16px rgb(37 99 235 / 18%);
+  transition: background .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease;
+}
+.admin-login-page--admin .admin-login-form button[type="submit"]:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  box-shadow: 0 9px 20px rgb(37 99 235 / 24%);
+  transform: translateY(-1px);
+}
+.admin-login-page--admin .admin-login-error {
+  color: #a23e48;
+  background: #fff2f2;
+  border: 1px solid #f0d2d5;
+  border-left: 3px solid #d96b75;
+  border-radius: 6px;
+}
+.admin-login-page--admin .admin-login-error p {
+  margin: 0;
+}
+.admin-login-page--admin .admin-login-contact dt {
+  color: #7a899b;
+}
+.admin-login-page--admin .admin-login-contact dd,
+.admin-login-page--admin .admin-login-contact a {
+  color: #42546b;
+}
+.admin-login-page--admin .admin-login-foot {
+  color: #8d9aaa;
+}
+.admin-login-page--admin .admin-login-foot svg {
+  color: #2563eb;
+}
+.admin-login-page--admin .admin-login-foot button {
+  color: #5277a5;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.admin-login-page--admin .admin-login-foot button:hover {
+  color: #1d4ed8;
+}
+.admin-login-page--admin .admin-login-aside {
+  color: #26364b;
+  background: #edf4ff;
+  border-left: 1px solid #dce8f7;
+}
+.admin-login-page--admin .admin-login-aside-label {
+  color: #7a8ea8;
+}
+.admin-login-page--admin .admin-login-aside strong {
+  color: #20344f;
+  font-size: clamp(30px, 3.25vw, 46px);
+  font-weight: 650;
+  line-height: 1.25;
+}
+.admin-login-page--admin .admin-login-aside em {
+  color: #2563eb;
+}
+.admin-login-page--admin .admin-login-aside-line {
+  color: #7890ad;
+}
+.admin-login-page--admin .admin-login-aside-line span {
+  background: #2563eb;
+}
+@media (max-width: 800px) {
+  .admin-login-page--admin .admin-login-shell {
+    min-height: 100vh;
+    box-shadow: none;
+  }
+}

@@ -13,3 +13,15 @@
 .admin-order-confirm-actions button:disabled { opacity: .55; cursor: wait; }
 .admin-order-confirm-actions button:focus-visible { outline: 2px solid #edc477; outline-offset: 3px; }
 @media (max-width: 480px) { .admin-order-confirm-dialog { padding: 20px; } .admin-order-confirm-actions button { flex: 1; } }
+
+.admin-page .admin-order-confirm-backdrop { background: rgb(17 24 39 / 45%); backdrop-filter: blur(3px); }
+.admin-page .admin-order-confirm-dialog { color: var(--admin-text); background: #fff; border: 1px solid var(--admin-line); border-radius: 14px; box-shadow: var(--admin-shadow-pop); }
+.admin-page .admin-order-confirm-dialog h2 { color: var(--admin-text); font-size: 21px; font-weight: 700; }
+.admin-page .admin-order-confirm-dialog > p { color: var(--admin-text-2); font-size: 14px; }
+.admin-page .admin-order-confirm-dialog dl { border-color: var(--admin-line); }
+.admin-page .admin-order-confirm-dialog dt { color: var(--admin-text-2); }
+.admin-page .admin-order-confirm-dialog dd { color: #34445a; }
+.admin-page .admin-order-confirm-dialog dl > div:nth-child(3) dd { color: var(--admin-primary); font-variant-numeric: tabular-nums; }
+.admin-page .admin-order-confirm-actions button { min-height: 40px; padding: 0 15px; color: #52627a; background: #fff; border: 1px solid var(--admin-line-strong); border-radius: 8px; font-size: 13px; font-weight: 600; }
+.admin-page .admin-order-confirm-actions button.primary { color: #fff; background: var(--admin-primary); border-color: var(--admin-primary); }
+.admin-page .admin-order-confirm-actions button:focus-visible { outline-color: var(--admin-primary); }

@@ -5,6 +5,7 @@ import { useAppStore } from '../stores/appStore';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminTopbar from '../components/AdminTopbar';
 import AdminWorkspaceTabs from '../components/AdminWorkspaceTabs';
+import './AdminPage.css';
 import './AdminResellersPage.css';
 import './AdminSubscriptionOrdersPage.css';
 

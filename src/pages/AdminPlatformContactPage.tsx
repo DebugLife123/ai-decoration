@@ -51,7 +51,7 @@ export default function AdminPlatformContactPage() {
   }
 
   return <div className="admin-page"><AdminSidebar /><div className="admin-stage"><AdminTopbar title="平台设置" onLogout={() => { signOut(); navigate('/admin/login', { replace: true }); }} /><main className="admin-content admin-contact-content">
-    <div className="admin-heading"><div><span className="admin-kicker">PLATFORM / CONTACT</span><h1>管理员联系方式</h1><p>用户账号停用或删除后，登录页会显示这里填写的联系方式。</p></div></div>
+    <div className="admin-heading"><div><span className="admin-kicker">PLATFORM / CONTACT</span><h1>管理员联系方式</h1></div></div>
     {error && <div className="admin-error" role="alert">{error}</div>}{notice && <div className="admin-contact-success" role="status">{notice}</div>}
     <section className="admin-contact-panel"><header><div><span className="admin-kicker">ACCOUNT SUPPORT</span><h2>账号问题联系信息</h2></div><span className="admin-contact-state">{loading ? '读取中' : '公开展示'}</span></header>
       {loading ? <div className="admin-contact-loading">正在读取平台设置…</div> : !loaded ? <div className="admin-contact-loading">读取失败，请刷新页面重试。</div> : <form onSubmit={(event) => void save(event)}>

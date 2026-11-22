@@ -40,3 +40,58 @@
 .admin-company-asset-icon { display: grid; flex: 0 0 30px; place-items: center; width: 30px; height: 30px; background: #332d22; border-radius: 4px; }
 @media (max-width: 880px) { .admin-company-assets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .admin-detail-section-grid, .admin-company-file-list, .admin-company-card-grid, .admin-company-assets { grid-template-columns: minmax(0, 1fr); } .admin-company-section { padding: 15px; } .admin-company-section dl { grid-template-columns: minmax(0, 1fr); gap: 12px; } }
+
+.admin-detail-back { margin-top: 18px; color: var(--admin-primary); }
+.admin-detail-back:hover { color: #1d4ed8; }
+.admin-company-section { padding: 20px; background: var(--admin-surface); border-color: var(--admin-line); border-radius: var(--admin-radius-card); box-shadow: var(--admin-shadow-card); }
+.admin-company-section > header { border-bottom-color: var(--admin-line); }
+.admin-company-section > header h2 { color: var(--admin-text); }
+.admin-company-section > header h2 small { color: var(--admin-primary); }
+.admin-company-section dt, .admin-company-muted { color: var(--admin-text-2); }
+.admin-company-section dd { color: #53647b; }
+.admin-company-intro { color: #53647b; border-top-color: var(--admin-line); }
+.admin-company-file-list > button, .admin-company-assets > button { color: #43536a; background: #fbfcfe; border-color: var(--admin-line); border-radius: 9px; }
+.admin-company-file-list > button:hover, .admin-company-assets > button:hover { background: #f7faff; border-color: #cbdcf4; }
+.admin-company-file-list svg, .admin-company-asset-icon svg { color: var(--admin-primary); }
+.admin-company-file-list strong, .admin-company-assets strong { color: var(--admin-text); }
+.admin-company-file-list small, .admin-company-assets small { color: var(--admin-text-3); }
+.admin-company-file-list em, .admin-company-assets em { color: #16804a; }
+.admin-company-missing { color: #b5474f; background: #fff5f5; border: 1px solid #f0d7d9; border-radius: 7px; }
+.admin-company-record { background: #fbfcfe; border-color: var(--admin-line); border-radius: 9px; }
+.admin-company-record > strong, .admin-company-record-title > strong { color: var(--admin-text); }
+.admin-company-record p { color: #53647b; }
+.admin-company-file-chips > button { color: #355f9b; background: var(--admin-primary-soft); border-color: #d9e6fb; border-radius: 7px; }
+.admin-company-file-chips > span { color: var(--admin-text-3); }
+.admin-company-asset-icon { background: var(--admin-primary-soft); border-radius: 8px; }
+
+/* Give the detail page a clearer hierarchy while keeping each section independent. */
+.admin-company-detail > .admin-heading { align-items: flex-start; margin-bottom: 4px; }
+.admin-company-detail > .admin-heading h1 { margin-top: 4px; }
+.admin-company-detail > .admin-heading p { margin-top: 7px; color: var(--admin-text-2); font-size: 13px; }
+.admin-detail-section-grid { gap: 18px; margin-top: 18px; }
+.admin-company-section { padding: 22px; }
+.admin-company-section > header { align-items: flex-start; min-height: 34px; margin-bottom: 17px; }
+.admin-company-section > header h2 { margin: 4px 0 0; font-size: 17px; font-weight: 650; }
+.admin-company-section > header > div { min-width: 0; }
+.admin-company-section dl { gap: 16px 24px; }
+.admin-company-section dt { margin-bottom: 6px; font-size: 11px; }
+.admin-company-section dd { font-size: 13px; line-height: 1.6; }
+.admin-company-intro { margin-top: 18px; padding-top: 15px; font-size: 13px; }
+.admin-company-file-list, .admin-company-assets { gap: 10px; }
+.admin-company-file-list > button, .admin-company-assets > button { min-height: 62px; padding: 11px 13px; }
+.admin-company-file-list strong, .admin-company-assets strong { font-size: 12px; }
+.admin-company-file-list small, .admin-company-assets small { font-size: 11px; }
+.admin-company-card-grid { gap: 10px; }
+.admin-company-record { padding: 14px; }
+.admin-company-record > strong, .admin-company-record-title > strong { font-size: 13px; }
+.admin-company-record p { margin-top: 8px; font-size: 12px; }
+.admin-company-table-wrap .admin-market-table { min-width: 820px; }
+@media (max-width: 880px) {
+  .admin-detail-section-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 620px) {
+  .admin-company-detail { padding-bottom: 36px; }
+  .admin-company-section { padding: 17px; }
+  .admin-company-section > header { margin-bottom: 14px; }
+  .admin-company-section dl { gap: 13px; }
+}

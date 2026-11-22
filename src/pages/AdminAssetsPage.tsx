@@ -1,8 +1,10 @@
-import BrandMark from '../components/BrandMark';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { apiDownload, apiRequest } from '../services/authSession';
 import { useAppStore } from '../stores/appStore';
+import AdminSidebar from '../components/AdminSidebar';
+import AdminTopbar from '../components/AdminTopbar';
+import AdminWorkspaceTabs from '../components/AdminWorkspaceTabs';
 import './AdminPage.css';
 import './AdminAssetsPage.css';
 
@@ -163,24 +165,14 @@ export default function AdminAssetsPage() {
 
   return (
     <div className="admin-page">
-      <aside className="admin-rail">
-        <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL ROOM</small></span></div>
-        <div className="admin-rail-label">平台治理</div>
-        <Link className="admin-rail-link" to="/admin"><span className="admin-rail-icon"><Icon name="building" /></span><span><strong>企业认证</strong><small>准入审核队列</small></span></Link>
-        <Link className="admin-rail-link" to="/admin/marketplace"><span className="admin-rail-icon"><Icon name="building" /></span><span><strong>企业与材料</strong><small>企业状态与公开报价</small></span></Link>
-        <Link className="admin-rail-current" aria-current="page" to="/admin/assets"><span className="admin-rail-icon"><Icon name="file" /></span><span><strong>图片清理</strong><small>未关联图片管理</small></span></Link>
-        <Link className="admin-rail-link" to="/admin/audit"><span className="admin-rail-icon"><Icon name="shield" /></span><span><strong>操作日志</strong><small>管理员操作记录</small></span></Link>
-        <div className="admin-rail-footer"><i />运行正常<span>INTERNAL CONSOLE</span></div>
-      </aside>
+      <AdminSidebar />
 
       <div className="admin-stage">
-        <header className="admin-topbar">
-          <div className="admin-breadcrumb"><span>平台治理</span><b>/</b><strong>图片清理</strong></div>
-          <div className="admin-topbar-actions"><span className="admin-role">平台管理员</span><button className="admin-icon-button" type="button" onClick={logout} title="退出登录" aria-label="退出登录"><Icon name="logout" /></button></div>
-        </header>
+        <AdminTopbar title="图片清理" onLogout={logout} />
 
         <main className="admin-content">
-          <div className="admin-heading"><div><span className="admin-kicker">STORAGE / CLEANUP</span><h1>未关联图片清理</h1><p>检查超过 7 天且未关联业务资料的企业图片。</p></div><button className="admin-refresh" type="button" onClick={() => void loadPreview()} disabled={loading || cleaning}><Icon name="refresh" />{loading ? '读取中' : '重新检查'}</button></div>
+          <div className="admin-heading"><div><span className="admin-kicker">STORAGE / CLEANUP</span><h1>未关联图片清理</h1></div><button className="admin-refresh" type="button" onClick={() => void loadPreview()} disabled={loading || cleaning}><Icon name="refresh" />{loading ? '读取中' : '重新检查'}</button></div>
+          <AdminWorkspaceTabs group="content" />
 
           {preview && <section className="admin-cleanup-stats" aria-label="图片清理统计">
             <div><small>符合条件</small><strong>{preview.eligibleImageCount}</strong><span>张图片总数</span></div>

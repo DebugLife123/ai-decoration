@@ -194,7 +194,7 @@ public class NotificationService {
                 var companyId = rs.getObject("company_id", UUID.class);
                 target.add(notification(adminId, "ADMIN", "admin-review:" + companyId + ":" + rs.getInt("version"), NotificationType.ADMIN_REVIEW,
                         "有新的企业认证待审核", "“" + rs.getString("company_name") + "”提交了认证资料，请及时处理。",
-                        "/admin", rs.getTimestamp("submitted_at")));
+                        "/admin/certifications?company=" + companyId, rs.getTimestamp("submitted_at")));
             }
             return null;
         });

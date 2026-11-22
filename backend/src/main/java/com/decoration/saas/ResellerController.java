@@ -35,6 +35,11 @@ public class ResellerController {
         return ApiResponse.success(service.listAssignableCompanies());
     }
 
+    @GetMapping("/{resellerId}/companies")
+    public ApiResponse<List<AdminAssignableCompany>> listAssignedCompanies(@PathVariable UUID resellerId) {
+        return ApiResponse.success(service.listAssignedCompanies(resellerId));
+    }
+
     @PostMapping
     public ApiResponse<ResellerPartner> create(@Valid @RequestBody CreateResellerRequest request) {
         return ApiResponse.success(service.create(request));

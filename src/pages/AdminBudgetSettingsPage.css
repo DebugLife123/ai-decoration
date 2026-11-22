@@ -160,3 +160,37 @@
 @media (max-width: 680px) { .budget-settings-style-grid { grid-template-columns: 1fr; padding: 14px; } .budget-style-modal { padding: 18px; } .budget-style-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 420px) { .budget-style-form-grid { grid-template-columns: 1fr; } .budget-style-modal-backdrop { padding: 10px; } }
 @media (prefers-reduced-motion: reduce) { .budget-settings-style-card { transition: none; } }
+
+.budget-settings-notice, .budget-settings-error, .budget-settings-success { border-radius: var(--admin-radius-control); }
+.budget-settings-price-panel, .budget-settings-prompt-panel, .budget-settings-style-panel { background: var(--admin-surface); border-color: var(--admin-line); border-radius: var(--admin-radius-card); box-shadow: var(--admin-shadow-card); }
+.budget-settings-prompt-list details { border-bottom-color: var(--admin-line); }
+.budget-settings-prompt-list summary { color: var(--admin-text); }
+.budget-settings-prompt-list summary::after { color: var(--admin-primary); }
+.budget-settings-prompt-list summary span small, .budget-settings-prompt-list summary > small { color: var(--admin-text-3); }
+.budget-settings-prompt-editor > span, .budget-settings-prompt-editor small { color: var(--admin-text-2); }
+.budget-settings-prompt-editor textarea { color: var(--admin-text); background: #fff; border-color: var(--admin-line-strong); border-radius: var(--admin-radius-control); }
+.budget-settings-prompt-editor textarea:focus { outline: 0; border-color: var(--admin-primary); box-shadow: 0 0 0 3px rgb(37 99 235 / 10%); }
+.budget-settings-prompt-actions button, .budget-settings-heading-actions button, .budget-settings-create-actions button:first-child, .budget-settings-prompt-edit-button, .budget-settings-price-save, .budget-settings-card-edit { color: #fff; background: var(--admin-primary); border-color: var(--admin-primary); border-radius: var(--admin-radius-control); box-shadow: 0 1px 2px rgb(37 99 235 / 18%); }
+.budget-settings-style-table-head, .budget-settings-price-table-head { color: var(--admin-text-2); background: #f7f9fc; border-bottom-color: var(--admin-line); }
+.budget-settings-style-row { border-bottom-color: var(--admin-line); }
+.budget-settings-style-row:hover { background: #f8fbff; }
+.budget-settings-style-name strong, .budget-settings-style-card h3 { color: var(--admin-text); }
+.budget-settings-style-name small, .budget-settings-style-card-meta, .budget-settings-style-card-price > span, .budget-settings-style-card-price small { color: var(--admin-text-2); }
+.budget-settings-style-name small em, .budget-settings-style-card code { color: var(--admin-text-2); background: #f3f6fb; border-color: var(--admin-line); }
+.budget-settings-style-row .budget-settings-input input, .budget-settings-create-style input, .budget-settings-create-style textarea, .budget-style-form-grid input, .budget-style-form-prompt textarea { color: var(--admin-text); background: #fff; border-color: var(--admin-line-strong); border-radius: var(--admin-radius-control); }
+.budget-settings-style-row .budget-settings-input input:focus, .budget-settings-create-style input:focus, .budget-settings-create-style textarea:focus, .budget-style-form-grid input:focus, .budget-style-form-prompt textarea:focus { outline: 0; border-color: var(--admin-primary); box-shadow: 0 0 0 3px rgb(37 99 235 / 10%); }
+.budget-settings-style-card { background: #fbfcfe; border-color: var(--admin-line); border-radius: 10px; }
+.budget-settings-style-card:hover { background: #f8fbff; border-color: #cbdcf4; }
+.budget-settings-style-card-label, .budget-settings-style-card-price > strong { color: var(--admin-primary); }
+.budget-settings-style-card-price { border-color: var(--admin-line); }
+.budget-settings-style-card-actions .budget-settings-delete-style { color: #b5474f; background: #fff; border-color: #f0d7d9; border-radius: var(--admin-radius-control); }
+.budget-style-modal-backdrop { background: rgb(17 24 39 / 45%); backdrop-filter: blur(3px); }
+.budget-style-modal { color: var(--admin-text); background: #fff; border-color: var(--admin-line); border-radius: 14px; box-shadow: var(--admin-shadow-pop); }
+.budget-style-modal-heading { border-bottom-color: var(--admin-line); }
+.budget-style-modal-heading span { color: var(--admin-primary); }
+.budget-style-modal-heading h2 { color: var(--admin-text); }
+.budget-style-modal-heading > button { color: var(--admin-text-2); background: #f7f9fc; border-color: var(--admin-line); }
+.budget-style-modal-actions { border-top-color: var(--admin-line); }
+.budget-style-modal-actions button { color: #fff; background: var(--admin-primary); border-color: var(--admin-primary); border-radius: var(--admin-radius-control); }
+.budget-style-modal-actions button.secondary { color: var(--admin-text-2); background: #fff; border-color: var(--admin-line-strong); }
+.budget-style-no-prompt { color: var(--admin-text-2); background: #f7f9fc; border-color: var(--admin-line); }

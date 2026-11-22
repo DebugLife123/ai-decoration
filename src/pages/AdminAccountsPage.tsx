@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminTopbar from '../components/AdminTopbar';
 import { createAccount, deleteAccount, getAccount, listAccounts, setAccountStatus, updateAccount, type AccountDetail, type AccountPage, type ManagedAccount, type ManagedAccountType } from '../services/adminAccounts';
@@ -23,12 +23,15 @@ function AccountDialog({ title, busy, onClose, children, wide = false }: { title
   </dialog>;
 }
 
-export default function AdminAccountsPage() {
+export default function AdminAccountsPage({ embedded = false }: { embedded?: boolean }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get('query')?.trim() || '';
+  const initialType = searchParams.get('type') === 'BUSINESS' ? 'BUSINESS' : 'PERSONAL';
   const signOut = useAppStore((state) => state.signOut);
-  const [type, setType] = useState<ManagedAccountType>('PERSONAL');
-  const [filters, setFilters] = useState({ status: 'ALL', query: '', page: 1 });
-  const [query, setQuery] = useState('');
+  const [type, setType] = useState<ManagedAccountType>(initialType);
+  const [filters, setFilters] = useState({ status: 'ALL', query: initialQuery, page: 1 });
+  const [query, setQuery] = useState(initialQuery);
   const [result, setResult] = useState<AccountPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -95,10 +98,17 @@ export default function AdminAccountsPage() {
     finally { setBusy(false); }
   }
   const isBusiness = type === 'BUSINESS';
+  const overview = {
+    total: result?.total ?? 0,
+    visible: result?.items.length ?? 0,
+    active: result?.items.filter((account) => account.status === 'ACTIVE').length ?? 0,
+    disabled: result?.items.filter((account) => account.status === 'DISABLED').length ?? 0,
+  };
   const actionTitle = modal?.kind === 'delete' ? '确认删除账号？' : modal?.kind === 'status' ? modal.account.status === 'ACTIVE' ? '确认停用账号？' : '确认启用账号？' : '';
 
-  return <div className="admin-page"><AdminSidebar /><div className="admin-stage"><AdminTopbar title="账号管理" onLogout={() => { signOut(); navigate('/admin/login', { replace: true }); }} /><main className="admin-content admin-accounts">
-    <div className="admin-heading"><div><span className="admin-kicker">ACCOUNTS / DIRECTORY</span><h1>账号管理</h1><p>管理个人用户与企业账号，查看资料、积分记录和企业内容。</p></div><button type="button" className="accounts-primary" onClick={() => open({ kind: 'create' })}>＋ 新增{isBusiness ? '企业账号' : '个人用户'}</button></div>
+  return <div className={`admin-page${embedded ? ' admin-embedded' : ''}`}>{!embedded && <AdminSidebar />}<div className="admin-stage">{!embedded && <AdminTopbar title="账号管理" onLogout={() => { signOut(); navigate('/admin/login', { replace: true }); }} />}<main className="admin-content admin-accounts">
+    <div className="admin-heading"><div><span className="admin-kicker">ACCOUNTS / DIRECTORY</span><h1>账号管理</h1></div><button type="button" className="accounts-primary" onClick={() => open({ kind: 'create' })}>＋ 新增{isBusiness ? '企业账号' : '个人用户'}</button></div>
+    <section className="accounts-overview" aria-label="账号概览"><article><span>当前筛选账号</span><strong>{loading ? '—' : overview.total.toLocaleString('zh-CN')}</strong><small>{isBusiness ? '企业账号' : '个人用户'}{filters.query ? ` · ${filters.query}` : ''}</small></article><article><span>当前页账号</span><strong>{loading ? '—' : overview.visible}</strong><small>每页最多 {result?.size ?? 20} 个</small></article><article><span>本页正常</span><strong>{loading ? '—' : overview.active}</strong><small>当前加载页内统计</small></article><article><span>本页已停用</span><strong>{loading ? '—' : overview.disabled}</strong><small>当前加载页内统计</small></article></section>
     <nav className="accounts-tabs" aria-label="账号类型"><button type="button" className={!isBusiness ? 'active' : ''} aria-pressed={!isBusiness} onClick={() => changeType('PERSONAL')}>个人用户</button><button type="button" className={isBusiness ? 'active' : ''} aria-pressed={isBusiness} onClick={() => changeType('BUSINESS')}>企业账号</button></nav>
     <section className="accounts-panel" aria-label={isBusiness ? '企业账号列表' : '个人用户列表'}>
       <form className="accounts-toolbar" onSubmit={(event) => { event.preventDefault(); setFilters((current) => ({ ...current, query: query.trim(), page: 1 })); }}>

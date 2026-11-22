@@ -5,7 +5,8 @@ import AdminBudgetSettingsPage from './pages/AdminBudgetSettingsPage';
 import AdminPlatformContactPage from './pages/AdminPlatformContactPage';
 import AdminStyleMaterialsPage from './pages/AdminStyleMaterialsPage';
 import AdminInspirationPage from './pages/AdminInspirationPage';
-import AdminAccountsPage from './pages/AdminAccountsPage';
+import AdminUserOperationsPage from './pages/AdminUserOperationsPage';
+import AdminDashboardPage from './pages/AdminDashboardPage';
 import { useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
@@ -38,9 +39,7 @@ import { safeLoginDestination } from './utils/loginDestination';
 import { useAppStore } from './stores/appStore';
 import './App.css';
 import './ConsumerLayout.css';
-import AdminCreditsPage from './pages/AdminCreditsPage';
 import AdminSubscriptionOrdersPage from './pages/AdminSubscriptionOrdersPage';
-import { CertificationPaymentsPanel as AdminCertificationPaymentsPage } from './pages/AdminCertificationPaymentsPage';
 import AdminResellersPage from './pages/AdminResellersPage';
 import ResellerPage from './pages/ResellerPage';
 import ResellerLoginPage from './pages/ResellerLoginPage';
@@ -97,9 +96,9 @@ function App() {
       {((isAuthenticated && role !== 'admin' && role !== 'reseller') || isPublicDisplay) && <Navbar />}
       <main className="app-main">
         <Routes>
-          <Route path="/admin/credits" element={<AdminRoute><AdminCreditsPage /></AdminRoute>} />
+          <Route path="/admin/credits" element={<AdminRoute><Navigate to="/admin/accounts?view=credits" replace /></AdminRoute>} />
           <Route path="/admin/subscription-orders" element={<AdminRoute><AdminSubscriptionOrdersPage /></AdminRoute>} />
-          <Route path="/admin/certification-payments" element={<AdminRoute><AdminCertificationPaymentsPage /></AdminRoute>} />
+          <Route path="/admin/certification-payments" element={<AdminRoute><Navigate to="/admin/certifications?view=billing" replace /></AdminRoute>} />
           <Route path="/admin/resellers" element={<AdminRoute><AdminResellersPage /></AdminRoute>} />
           <Route path="/reseller/login" element={isAuthenticated ? <Navigate to={role === 'reseller' ? '/reseller' : '/'} replace /> : <ResellerLoginPage />} />
           <Route path="/reseller" element={<RoleRoute role="reseller"><ResellerPage /></RoleRoute>} />
@@ -124,13 +123,14 @@ function App() {
           <Route path="/profile" element={<RoleRoute role="consumer"><ProfilePage /></RoleRoute>} />
           <Route path="/business" element={<RoleRoute role="business"><BusinessPage /></RoleRoute>} />
           <Route path="/business/styles" element={<RoleRoute role="business"><BusinessStylesPage /></RoleRoute>} />
-          <Route path="/admin" element={<AdminRoute><AdminPage /></AdminRoute>} />
+          <Route path="/admin" element={<AdminRoute>{new URLSearchParams(location.search).has('company') || new URLSearchParams(location.search).get('view') === 'billing' ? <Navigate to={'/admin/certifications' + location.search} replace /> : <AdminDashboardPage />}</AdminRoute>} />
+          <Route path="/admin/certifications" element={<AdminRoute><AdminPage /></AdminRoute>} />
           <Route path="/admin/assets" element={<AdminRoute><AdminAssetsPage /></AdminRoute>} />
           <Route path="/admin/marketplace" element={<AdminRoute><AdminMarketplacePage /></AdminRoute>} />
           <Route path="/admin/marketplace/companies/:companyId" element={<AdminRoute><AdminCompanyDetailPage /></AdminRoute>} />
           <Route path="/admin/audit" element={<AdminRoute><AdminAuditPage /></AdminRoute>} />
           <Route path="/admin/notifications" element={<AdminRoute><NotificationsPage /></AdminRoute>} />
-          <Route path="/admin/accounts" element={<AdminRoute><AdminAccountsPage /></AdminRoute>} />
+          <Route path="/admin/accounts" element={<AdminRoute><AdminUserOperationsPage /></AdminRoute>} />
           <Route path="/admin/inspiration" element={<AdminRoute><AdminInspirationPage /></AdminRoute>} />
           <Route path="/admin/style-materials" element={<AdminRoute><AdminStyleMaterialsPage /></AdminRoute>} />
           <Route path="/admin/platform-contact" element={<AdminRoute><AdminPlatformContactPage /></AdminRoute>} />

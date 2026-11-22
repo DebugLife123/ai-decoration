@@ -43,6 +43,18 @@ public class ResellerService {
                 rs.getObject("id", UUID.class), rs.getString("name")));
     }
 
+    public List<AdminAssignableCompany> listAssignedCompanies(UUID resellerId) {
+        ensureReseller(resellerId);
+        return jdbc.query("""
+                select c.id, c.name
+                from auth_companies c
+                join company_reseller_links link on link.company_id = c.id
+                where link.reseller_id = ?
+                order by lower(c.name), c.id
+                """, (rs, row) -> new AdminAssignableCompany(
+                rs.getObject("id", UUID.class), rs.getString("name")), resellerId);
+    }
+
     @Transactional
     public ResellerPartner create(CreateResellerRequest request) {
         if (request.initialPassword().getBytes(StandardCharsets.UTF_8).length > 72) {
