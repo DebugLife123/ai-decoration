@@ -8,6 +8,17 @@ const sampleAsset = { name: "room.png", mimeType: "image/png", url: "data:image/
 const setup = () => createMockCanvasAdapter({ sampleAsset });
 
 describe("Canvas Mock contract", () => {
+    test("host workflow protection runs before deleting unused assets and preserves them on read failure", async () => {
+        const beforeDeleteAsset = vi.fn().mockRejectedValueOnce(new Error("工作流读取失败")).mockResolvedValueOnce(undefined);
+        const { api, initialProjectId: projectId } = createMockCanvasAdapter({ sampleAsset, beforeDeleteAsset });
+        const asset = await api.uploadAsset({ projectId, name: "extra.png", mimeType: "image/png", url: "data:image/png;base64,extra", width: 4, height: 4 });
+        await expect(api.deleteAsset(projectId, asset.assetId)).rejects.toThrow("工作流读取失败");
+        expect((await api.getAsset(projectId, asset.assetId)).assetId).toBe(asset.assetId);
+        await api.deleteAsset(projectId, asset.assetId);
+        expect(beforeDeleteAsset).toHaveBeenCalledWith(projectId, asset.assetId);
+        await expect(api.getAsset(projectId, asset.assetId)).rejects.toMatchObject({ code: "ASSET_NOT_FOUND" });
+    });
+
     test("one-shot document save failure leaves the document unchanged and allows the next save", async () => {
         const { projectHost, initialProjectId: projectId, failNextDocumentSave } = setup();
         const original = await projectHost.getDocument(projectId);

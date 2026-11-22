@@ -2,11 +2,11 @@ import type { ReferenceImage } from "../../types/image";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "../../types/canvas";
 import { createCanvasImageReference } from "./image-edit-reference";
 
-export type CanvasMaskEditPlan = { node: CanvasNodeData; references: ReferenceImage[]; generationMetadata: Partial<CanvasNodeMetadata> };
+export type CanvasMaskEditPlan = { node: CanvasNodeData; references: ReferenceImage[]; mask: ReferenceImage; generationMetadata: Partial<CanvasNodeMetadata> };
 
-export function createCanvasMaskEditPlan({ source, mask, childId, title, prompt, buildGenerationMetadata, generate }: {
+export function createCanvasMaskEditPlan({ source, maskDataUrl, childId, title, prompt, buildGenerationMetadata, generate }: {
     source: CanvasNodeData;
-    mask: CanvasNodeData;
+    maskDataUrl: string;
     childId: string;
     title: string;
     prompt: string;
@@ -14,12 +14,13 @@ export function createCanvasMaskEditPlan({ source, mask, childId, title, prompt,
     generate: boolean;
 }): CanvasMaskEditPlan | null {
     const sourceReference = createCanvasImageReference(source);
-    const maskReference = createCanvasImageReference(mask, "mask.png");
+    const maskReference = maskDataUrl ? { id: childId, name: "mask.png", type: "image/png", dataUrl: maskDataUrl } : null;
     if (!sourceReference || !maskReference) return null;
-    const references: ReferenceImage[] = [sourceReference, maskReference];
-    const generationMetadata = generate ? buildGenerationMetadata(references) : {};
+    const references: ReferenceImage[] = [sourceReference];
+    const generationMetadata = generate ? { ...buildGenerationMetadata(references), imageEditInputs: { source: sourceReference, mask: maskReference } } : {};
     return {
         references,
+        mask: maskReference,
         generationMetadata,
         node: {
             id: childId,

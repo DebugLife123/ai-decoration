@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import i18n from "../../i18n";
 import type { CanvasBackgroundMode } from "../../lib/canvas-theme";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "../../types/canvas";
+import { selectCanvasVersionAfterDelete } from "../../features/canvas/version-selection";
 
 export type CanvasProject = {
     id: string;
@@ -22,6 +23,7 @@ export type CanvasProject = {
 
 export type CanvasProjectVersion = {
     id: string;
+    parentVersionId?: string | null;
     sourceAssetId?: string | null;
     resultAssetId?: string | null;
     title: string;
@@ -125,16 +127,18 @@ export const createCanvasState: StateCreator<CanvasStore> = (set, get) => ({
     },
     deleteProjectVersion: (id, versionId) =>
         set((state) => ({
-            projects: state.projects.map((project) =>
-                project.id === id
-                    ? {
-                          ...project,
-                          versions: (project.versions || []).filter((version) => version.id !== versionId),
-                          currentVersionId: project.currentVersionId === versionId ? null : project.currentVersionId,
-                          updatedAt: new Date().toISOString(),
-                      }
-                    : project,
-            ),
+            projects: state.projects.map((project) => {
+                if (project.id !== id) return project;
+                const versions = project.versions || [];
+                if (!versions.some((version) => version.id === versionId)) return project;
+                const nextVersions = versions.filter((version) => version.id !== versionId);
+                const nextCurrentVersionId = selectCanvasVersionAfterDelete(
+                    versions.map(({ id: versionId, parentVersionId }) => ({ versionId, parentVersionId })),
+                    versionId,
+                    project.currentVersionId,
+                );
+                return { ...project, versions: nextVersions, currentVersionId: nextCurrentVersionId, updatedAt: new Date().toISOString() };
+            }),
         })),
     updateProject: (id, patch) =>
         set((state) => ({

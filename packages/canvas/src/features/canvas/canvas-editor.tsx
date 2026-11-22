@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useCanvasHost, useCanvasTheme } from "./canvas-host";
 import { claimCanvasAgentAutoOpen } from "./agent-entry";
@@ -39,6 +40,7 @@ import { applyCanvasAudioResult } from "./audio-result";
 import { buildCanvasAudioGenerationMetadata, buildCanvasAudioSettings } from "./audio-generation-config";
 import { resolveCanvasSplitWriteback } from "./split-result";
 import { createCanvasMaskEditPlan } from "./mask-edit-plan";
+import { readCanvasNodeImage } from "./image-edit-reference";
 import { createCanvasAngleEditPlan } from "./angle-edit-plan";
 import { findCanvasConnectionDropTarget, getVisibleCanvasNodes } from "./viewport-geometry";
 import { getCanvasSelectionBoxBounds } from "./selection-geometry";
@@ -84,6 +86,7 @@ import { createCanvasRetryPlan } from "./retry-plan";
 import { prepareCanvasRetry, readCanvasRetryReferences } from "./retry-preparation";
 import { nanoid } from "nanoid";
 import { imageReferenceLabel } from "../../lib/image-reference-prompt";
+import { readImageMeta } from "../../lib/image-utils";
 import type { CanvasBackgroundMode } from "../../lib/canvas-theme";
 import { fitCanvasAssetNodeSize, fitNodeSize, nodeSizeFromRatio } from "../../lib/canvas/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../../lib/canvas/canvas-video-frame";
@@ -195,7 +198,8 @@ function InfiniteCanvasPage() {
     const { t } = useTranslation();
     // Subscribe to the registry version so plugin registration changes rerender the canvas.
     const nodeRegistryVersion = useNodeRegistryVersion((state) => state.version);
-    const { projectId, projects, navigate, searchParams, mode: hostMode, editorChrome = true, importImage, importVideo, importAudio, media, imageGeneration, audioGeneration, videoGeneration, textGeneration, generationPreferences, config: configAccess, assetLibrary, assetCommand, taskExecution, taskRecords, onTaskRecordChange, addToUserAssets, agentPanel, agentBridge, directorDesk, pluginManager } = useCanvasHost();
+    const { projectId, projects, navigate, searchParams, mode: hostMode, editorChrome = true, inspectorContainer, onSelectionChange, importImage, importVideo, importAudio, media, imageGeneration, maskRefinement, imageExecution = "task", audioGeneration, videoGeneration, textGeneration, generationPreferences, config: configAccess, assetLibrary, assetCommand, taskExecution: providedTaskExecution, taskRecords, onTaskRecordChange, addToUserAssets, agentPanel, agentBridge, directorDesk, pluginManager } = useCanvasHost();
+    const taskExecution = imageExecution === "direct" ? undefined : providedTaskExecution;
     const renderEditorChrome = hostMode === "local" && editorChrome;
     const projectSnapshot = useSyncExternalStore(projects.subscribe, projects.getSnapshot, projects.getSnapshot);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -283,9 +287,15 @@ function InfiniteCanvasPage() {
     const { imageImport: imageImportScopeRef, cropRequest: cropRequestRef, maskRequest: maskRequestRef, splitRequest: splitRequestRef, upscaleRequest: upscaleRequestRef } = useCanvasProjectOperationScopes(projectId);
     const canvasVersionBaselineRef = useRef<CanvasProjectHistoryBaseline | null>(null);
     const handledAssetCommandRef = useRef("");
+    const selectionSourceRef = useRef<"canvas" | "command">("canvas");
+    const publishedSelectionRef = useRef<{ ids: Set<string>; source: "canvas" | "command" } | undefined>(undefined);
     const hostVersionIdRef = useRef<string | null>(null);
     const projectDocumentRef = useRef<CanvasProjectDocument | null>(null);
     const handleNodeClickAfterDrag = useCallback((nodeId: string) => {
+        if (inspectorContainer !== undefined) {
+            setDialogNodeId(null);
+            return;
+        }
         const clickedNode = nodesRef.current.find((node) => node.id === nodeId);
         const clickedDefinition = clickedNode ? getNodeDefinition(clickedNode.type) : undefined;
         if (clickedDefinition?.hidePanel) {
@@ -293,7 +303,7 @@ function InfiniteCanvasPage() {
         } else if (clickedNode?.type !== CanvasNodeType.Group) {
             setDialogNodeId(nodeId);
         }
-    }, []);
+    }, [inspectorContainer]);
     const nodeDragGesture = useCanvasNodeDragGesture({ dragRef, nodesRef, viewportRef, setNodes, setDropTargetGroupId, nodeDraggingRef, historyPausedRef, setIsNodeDragging, onNodeClick: handleNodeClickAfterDrag });
     const nodeSelectionGesture = useCanvasNodeSelectionGesture({
         selectedNodeIdsRef,
@@ -307,23 +317,29 @@ function InfiniteCanvasPage() {
     const { cancelFocusAnimation, fitCanvasToNodes, focusNode, resetViewport, setZoomScale } = useCanvasViewportCommands({ nodesRef, viewportRef, width: size.width, height: size.height, setViewport, setSelectedNodeIds, setSelectedConnectionId, setContextMenu });
     const { restoreVersion } = useCanvasVersionRestore({ projectId, currentDocument: projectDocumentRef, media, saveDocument });
     const applyRestoredProject = useCallback((restored: CanvasProjectRestoreState) => {
-        projectDocumentRef.current = restored.document;
-        setNodes(restored.document.nodes);
+        const recoveredNodes = !taskExecution && imageGeneration
+            ? restored.document.nodes.map((node) => node.metadata?.status === "loading"
+                ? { ...node, metadata: { ...node.metadata, status: "error" as const, errorDetails: "上一次本地生成未完成，请重新执行。" } }
+                : node)
+            : restored.document.nodes;
+        const document = recoveredNodes === restored.document.nodes ? restored.document : { ...restored.document, nodes: recoveredNodes };
+        projectDocumentRef.current = document;
+        setNodes(recoveredNodes);
         setConnections(restored.document.connections);
         setChatSessions(restored.document.chatSessions);
         setActiveChatId(restored.document.activeChatId);
         setBackgroundMode(restored.document.backgroundMode);
         setShowImageInfo(restored.document.showImageInfo);
         setViewport(restored.document.viewport);
-        canvasVersionBaselineRef.current = restored.baseline;
+        canvasVersionBaselineRef.current = recoveredNodes === restored.document.nodes ? restored.baseline : { ...restored.baseline, nodes: recoveredNodes };
         historyRef.current = createCanvasHistoryStack();
         if (historyCommitTimerRef.current) {
             clearTimeout(historyCommitTimerRef.current);
             historyCommitTimerRef.current = null;
         }
-        lastHistoryRef.current = { ...restored.history };
+        lastHistoryRef.current = recoveredNodes === restored.document.nodes ? { ...restored.history } : { ...restored.history, nodes: recoveredNodes };
         setHistoryState({ canUndo: false, canRedo: false });
-    }, []);
+    }, [imageGeneration, taskExecution]);
     const clearProjectDocument = useCallback(() => { projectDocumentRef.current = null; }, []);
     const { ready: projectReady, loaded: projectLoaded, error: projectLoadError, attempt: projectLoadAttempt, retry: retryProjectLoad } = useCanvasProjectLifecycle({
         projectId,
@@ -665,6 +681,21 @@ function InfiniteCanvasPage() {
     const previewContent = previewImageId ? previewNode?.metadata?.images?.find((image) => image.id === previewImageId)?.content : previewNode?.metadata?.content;
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
     const selectedNodes = useMemo(() => nodes.filter((node) => selectedNodeIds.has(node.id)), [nodes, selectedNodeIds]);
+    useEffect(() => {
+        const selection = projectReady ? selectedNodes : [];
+        const source = selectionSourceRef.current === "command" ? "command" : publishedSelectionRef.current?.ids === selectedNodeIds ? publishedSelectionRef.current.source : "canvas";
+        onSelectionChange?.({
+            projectId,
+            nodeIds: selection.map((node) => node.id),
+            imageAssetIds: [...new Set(selection.filter((node) => node.type === CanvasNodeType.Image).flatMap((node) => {
+                const images = node.metadata?.images?.filter((image) => image.status === "success" && image.assetId) || [];
+                return images.length ? images.map((image) => image.assetId!) : node.metadata?.assetId ? [node.metadata.assetId] : [];
+            }))],
+            source,
+        });
+        publishedSelectionRef.current = { ids: selectedNodeIds, source };
+        selectionSourceRef.current = "canvas";
+    }, [onSelectionChange, projectId, projectReady, selectedNodeIds, selectedNodes]);
     const canGroupSelection = canGroupSelectedNodes(selectedNodeIds, nodes);
     const canUngroupSelection = canUngroupSelectedNodes(selectedNodeIds, nodes);
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
@@ -690,7 +721,7 @@ function InfiniteCanvasPage() {
         [connectedNodesByNodeId, nodes, referencePickerNodeId],
     );
     const { applyAgentOps } = useAgentBridge({
-        enabled: hostMode !== "mock" && projectReady,
+        enabled: Boolean(agentBridge) && projectReady,
         scopeKey: JSON.stringify([projectId, projectLoadAttempt]),
         setCanvasContext: agentBridge?.setCanvasContext,
         projectId,
@@ -1034,6 +1065,7 @@ function InfiniteCanvasPage() {
                 const restoredDocument = await restoreVersion(version);
                 if (!restoredDocument) return;
                 const { nodes: restoredNodes, connections: restoredConnections, viewport: restoredViewport } = restoredDocument;
+                hostVersionIdRef.current = null;
                 historyPausedRef.current = true;
                 canvasVersionBaselineRef.current = { nodes: restoredNodes, connections: restoredConnections, backgroundMode: version.backgroundMode, showImageInfo: version.showImageInfo };
                 setNodes(restoredNodes);
@@ -1058,7 +1090,7 @@ function InfiniteCanvasPage() {
             }
             finally { hide(); }
         },
-        [message, restoreVersion, t],
+        [chatSessions, message, restoreVersion, t],
     );
 
     const handleCanvasMouseDown = useCallback(
@@ -1508,20 +1540,14 @@ function InfiniteCanvasPage() {
         onError: handleImageSplitError,
     });
 
-    const handleMaskSourceMissing = useCallback(() => {
-        message.info("源节点已移除，蒙版已保存在项目素材中");
-    }, [message]);
-    const handleMaskAssetError = useCallback((error: unknown) => {
-        message.error(error instanceof Error ? error.message : t("canvas.projectPage.maskFailed"));
-    }, [message, t]);
     const createMaskAsset = useCanvasMaskAssetActions({
         importImage,
         projectId,
         maskRequest: maskRequestRef,
         isSourcePresent: (nodeId) => nodesRef.current.some((item) => item.id === nodeId),
-        onSourceMissing: handleMaskSourceMissing,
+        onSourceMissing: () => message.info("源节点已移除，蒙版已保存在项目素材中"),
         onBusyChange: setMaskSaving,
-        onError: handleMaskAssetError,
+        onError: (error) => message.error(error instanceof Error ? error.message : t("canvas.projectPage.maskFailed")),
     });
     const handleImageEditSettled = useCallback((targetNodeId: string) => {
         setRunningNodeId((current) => current === targetNodeId ? null : current);
@@ -1551,18 +1577,19 @@ function InfiniteCanvasPage() {
     const maskEditImageNode = useCallback(
         async (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => {
             if (!node.metadata?.content || maskRequestRef.current) return;
-            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1", size: node.metadata?.size || "auto" };
-            if (payload.generate && !(taskExecution && node.metadata?.assetId) && !isAiConfigReady(generationConfig.model)) {
+            const actualSize = await readImageMeta(node.metadata.content);
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1", size: maskEditImageSize(node, actualSize) };
+            if (payload.action === "generate" && !(taskExecution && node.metadata?.assetId) && !isAiConfigReady(generationConfig.model)) {
                 openConfigDialog(true);
                 return;
             }
             const userPrompt = payload.prompt.trim();
-            const prompt = t("canvas.projectPage.maskPrompt", { source: imageReferenceLabel(0), mask: imageReferenceLabel(1), prompt: userPrompt });
-            const maskNode = await createMaskAsset(node, payload.maskDataUrl, t("canvas.projectPage.maskNodeTitle"));
-            if (!maskNode) return;
-            setMaskEditNodeId(null);
-            const maskNodeId = maskNode.id;
-            if (!payload.generate) {
+            const prompt = userPrompt;
+            if (payload.action === "export") {
+                const maskNode = await createMaskAsset(node, payload.maskDataUrl, t("canvas.projectPage.maskNodeTitle"));
+                if (!maskNode) return;
+                setMaskEditNodeId(null);
+                const maskNodeId = maskNode.id;
                 setNodes((prev) => [...prev, maskNode]);
                 setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: maskNodeId }]);
                 setSelectedNodeIds(new Set([maskNodeId]));
@@ -1571,16 +1598,13 @@ function InfiniteCanvasPage() {
                 return;
             }
             const childId = nanoid();
-            const plan = createCanvasMaskEditPlan({ source: node, mask: maskNode, childId, title: userPrompt.slice(0, 32) || t("canvas.projectPage.maskResult"), prompt, buildGenerationMetadata: (references) => buildImageGenerationMetadata("edit", generationConfig, 1, references), generate: true });
+            const plan = createCanvasMaskEditPlan({ source: node, maskDataUrl: payload.maskDataUrl, childId, title: userPrompt.slice(0, 32) || t("canvas.projectPage.maskResult"), prompt, buildGenerationMetadata: (references) => buildImageGenerationMetadata("edit", generationConfig, 1, references), generate: true });
             if (!plan) return;
+            setMaskEditNodeId(null);
             const generationMetadata = plan.generationMetadata;
             const childNode = plan.node;
-            setNodes((prev) => [
-                ...prev,
-                maskNode,
-                childNode,
-            ]);
-            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }, { id: nanoid(), fromNodeId: maskNodeId, toNodeId: childId }]);
+            setNodes((prev) => [...prev, childNode]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
             setSelectedNodeIds(new Set([childId]));
             setSelectedConnectionId(null);
             setDialogNodeId(childId);
@@ -1589,8 +1613,10 @@ function InfiniteCanvasPage() {
                 targetNodeId: childId,
                 originNodeId: node.id,
                 prompt,
+                editIntent: "edit",
                 settings: generationConfig,
                 references: plan.references,
+                mask: plan.mask,
                 sourceVersionId: node.metadata?.versionId,
                 fallbackMessage: t("canvas.projectPage.maskFailed"),
                 onSuccess: (uploaded) => {
@@ -2240,6 +2266,8 @@ function InfiniteCanvasPage() {
     const insertProjectAsset = useCallback((command: Omit<CanvasEditorAssetCommand, "asset"> & { asset: CanvasProjectAsset }) => {
         const { asset } = command;
         if (asset.projectId !== projectId) return;
+        selectionSourceRef.current = "command";
+        if (inspectorContainer !== undefined) setDialogNodeId(null);
         const target = command.targetNodeId ? nodesRef.current.find((node) => node.id === command.targetNodeId) : undefined;
         if (target && asset.kind === "IMAGE") {
             setNodes((prev) => prev.map((node) => node.id === target.id ? {
@@ -2257,16 +2285,30 @@ function InfiniteCanvasPage() {
                 setNodes((prev) => prev.map((node) => node.id === existing.id ? { ...node, metadata: applyCanvasAssetCommandMetadata(node.metadata, command) } : node));
             }
             setSelectedNodeIds(new Set([existing.id]));
+            if (command.focus) focusNode(existing.id);
             return;
         }
         const center = command.position || screenToCanvas((containerRef.current?.getBoundingClientRect().left || 0) + size.width / 2, (containerRef.current?.getBoundingClientRect().top || 0) + size.height / 2);
         const node = createCanvasProjectAssetNode(asset, nanoid(), center, NODE_DEFAULT_SIZE[CanvasNodeType.Audio], command);
+        if (command.placement === "after-content" && nodesRef.current.length) {
+            node.position = {
+                x: nodesRef.current.reduce((edge, item) => Math.max(edge, item.position.x + item.width), -Infinity) + 80,
+                y: nodesRef.current.reduce((top, item) => Math.min(top, item.position.y), Infinity),
+            };
+        }
+        if (command.sourceAssetId || command.prompt) node.metadata = {
+            ...node.metadata,
+            sourceNodeId: nodesRef.current.find((item) => item.metadata?.assetId === command.sourceAssetId)?.id,
+            prompt: command.prompt,
+            generationType: "edit",
+        };
         if (command.versionId) hostVersionIdRef.current = command.versionId;
         nodesRef.current = [...nodesRef.current, node];
         setNodes(nodesRef.current);
         setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
-    }, [projectId, screenToCanvas, size.height, size.width]);
+        if (command.focus) focusNode(node.id);
+    }, [focusNode, inspectorContainer, projectId, screenToCanvas, size.height, size.width]);
     insertProjectAssetRef.current = insertProjectAsset;
 
     const handleAssetInsert = useCallback(
@@ -2732,7 +2774,19 @@ function InfiniteCanvasPage() {
                 {cropNode?.metadata?.content ? <CanvasNodeCropDialog dataUrl={cropNode.metadata.content} open={Boolean(cropNode)} saving={cropSaving} onClose={() => setCropNodeId(null)} onConfirm={(crop) => void cropImageNode(cropNode!, crop)} /> : null}
 
                 {maskEditNode?.metadata?.content ? (
-                    <CanvasNodeMaskEditDialog dataUrl={maskEditNode.metadata.content} open={Boolean(maskEditNode)} saving={maskSaving} canGenerate={hostMode !== "mock"} onClose={() => setMaskEditNodeId(null)} onConfirm={(payload) => void maskEditImageNode(maskEditNode!, payload)} />
+                    <CanvasNodeMaskEditDialog
+                        key={`${projectId}:${maskEditNode.id}`}
+                        dataUrl={maskEditNode.metadata.content}
+                        open
+                        saving={maskSaving}
+                        canGenerate={hostMode !== "mock" || Boolean(taskExecution)}
+                        onClose={() => setMaskEditNodeId(null)}
+                        onConfirm={(payload) => void maskEditImageNode(maskEditNode, payload)}
+                        onRefine={maskRefinement ? async (mask, signal) => {
+                            const imageDataUrl = await readCanvasNodeImage(media, projectId, maskEditNode, signal);
+                            return maskRefinement.execute({ ...mask, projectId, imageDataUrl }, signal);
+                        } : undefined}
+                    />
                 ) : null}
 
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} saving={splitSaving}
@@ -2778,7 +2832,20 @@ function InfiniteCanvasPage() {
 
                 <AssetPickerModal open={assetPickerOpen} library={assetLibrary} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} />
             </section>
-            <CanvasInspectorPanel node={selectedNodes.length === 1 ? selectedNodes[0] : undefined} onTitleChange={handleNodeTitleChange} onOpenSettings={(node) => setDialogNodeId(node.id)} onUpload={(node) => handleUploadRequest(node.id)} />
+            {inspectorContainer === undefined
+                ? <CanvasInspectorPanel node={selectedNodes.length === 1 ? selectedNodes[0] : undefined} selectionCount={selectedNodes.length} onTitleChange={handleNodeTitleChange} onOpenSettings={(node) => setDialogNodeId(node.id)} onUpload={(node) => handleUploadRequest(node.id)} />
+                : inspectorContainer ? createPortal(<CanvasInspectorPanel embedded node={selectedNodes.length === 1 ? selectedNodes[0] : undefined} selectionCount={selectedNodes.length} onTitleChange={handleNodeTitleChange} onOpenSettings={(node) => setDialogNodeId(node.id)} onUpload={(node) => handleUploadRequest(node.id)} />, inspectorContainer) : null}
         </main>
     );
+}
+
+function maskEditImageSize(node: CanvasNodeData, actualSize?: { width: number; height: number }) {
+    const configured = node.metadata?.size;
+    if (configured && configured !== "auto") return configured;
+    const width = actualSize?.width || node.metadata?.naturalWidth || node.width;
+    const height = actualSize?.height || node.metadata?.naturalHeight || node.height;
+    const ratio = width / Math.max(1, height);
+    if (ratio >= 1.25) return "1536x1024";
+    if (ratio <= 0.8) return "1024x1536";
+    return "1024x1024";
 }

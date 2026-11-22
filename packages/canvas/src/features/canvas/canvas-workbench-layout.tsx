@@ -12,12 +12,20 @@ type CanvasWorkbenchLayoutProps = {
     children: ReactNode;
     leftPanelWidth?: number;
     rightPanelWidth?: number;
+    defaultRightCollapsed?: boolean;
+    rightPanelRequest?: number;
 };
 
-export function CanvasWorkbenchLayout({ theme, headerStart, headerEnd, leftPanel, rightPanel, children, leftPanelWidth = 272, rightPanelWidth = 348 }: CanvasWorkbenchLayoutProps) {
+export function CanvasWorkbenchLayout({ theme, headerStart, headerEnd, leftPanel, rightPanel, children, leftPanelWidth = 272, rightPanelWidth = 348, defaultRightCollapsed = true, rightPanelRequest = 0 }: CanvasWorkbenchLayoutProps) {
     const [leftCollapsed, setLeftCollapsed] = useState(false);
-    const [rightCollapsed, setRightCollapsed] = useState(false);
+    const [rightCollapsed, setRightCollapsed] = useState(defaultRightCollapsed);
     const [mobilePanel, setMobilePanel] = useState<"left" | "right" | null>(null);
+
+    useEffect(() => {
+        if (!rightPanelRequest) return;
+        setRightCollapsed(false);
+        if (window.matchMedia("(max-width: 800px)").matches) setMobilePanel("right");
+    }, [rightPanelRequest]);
 
     useEffect(() => {
         if (!mobilePanel) return;

@@ -11,6 +11,8 @@ export async function restoreCanvasVersionDocument(
     saveDocument: CanvasProjectHost["saveDocument"],
     signal: AbortSignal,
 ): Promise<CanvasProjectDocument> {
+    if (currentDocument.projectId !== projectId) throw new Error("当前画布不属于请求项目");
+    if (version.projectId !== projectId) throw new Error("版本不属于当前项目");
     const { nodes } = await restoreCanvasMedia(media, projectId, { nodes: version.nodes, chatSessions: [] }, signal);
     const document: CanvasProjectDocument = {
         ...currentDocument,

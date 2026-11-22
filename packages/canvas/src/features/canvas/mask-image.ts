@@ -21,7 +21,7 @@ export async function createMaskImageNode(importImage: CanvasImageImporter, proj
     };
 }
 
-// Preserve the existing blue-overlay reference format; this is not a binary edit mask.
+// Preserve the existing blue-overlay reference format for the canvas preview.
 export function buildMaskOverlay(image: HTMLImageElement, selectionCanvas: HTMLCanvasElement) {
     const canvas = document.createElement("canvas");
     canvas.width = selectionCanvas.width;
@@ -54,11 +54,12 @@ export function buildMaskBinary(selectionCanvas: HTMLCanvasElement) {
     const source = sourceContext.getImageData(0, 0, canvas.width, canvas.height).data;
     const output = context.createImageData(canvas.width, canvas.height);
     for (let index = 0; index < source.length; index += 4) {
-        const value = source[index + 3] > 0 ? 255 : 0;
-        output.data[index] = value;
-        output.data[index + 1] = value;
-        output.data[index + 2] = value;
-        output.data[index + 3] = 255;
+        // The main-project image gateway follows the OpenAI convention:
+        // transparent pixels are regenerated and opaque white pixels stay unchanged.
+        output.data[index] = 255;
+        output.data[index + 1] = 255;
+        output.data[index + 2] = 255;
+        output.data[index + 3] = source[index + 3] > 0 ? 0 : 255;
     }
     context.putImageData(output, 0, 0);
     return canvas.toDataURL("image/png");

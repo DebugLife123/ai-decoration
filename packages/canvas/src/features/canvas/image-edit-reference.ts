@@ -13,3 +13,10 @@ export function createCanvasImageReference(node: CanvasNodeData, name = `${node.
         storageKey: node.metadata?.storageKey,
     };
 }
+
+// Resolve through the project media adapter, never through a global asset store.
+export async function readCanvasNodeImage(media: Pick<import('./media').CanvasMediaAdapter, 'readImage'>, projectId: string, node: CanvasNodeData, signal: AbortSignal) {
+    const reference = createCanvasImageReference(node);
+    if (!reference) throw new Error('原图不存在，无法完善遮罩。');
+    return media.readImage(projectId, reference, signal);
+}

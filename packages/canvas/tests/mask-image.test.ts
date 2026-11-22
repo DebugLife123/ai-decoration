@@ -70,7 +70,7 @@ test.each(["base", "overlay"])("missing %s context rejects rather than saving an
     expect(canvas.toDataURL).not.toHaveBeenCalled();
 });
 
-test("creates an opaque black and white mask from painted alpha", () => {
+test("creates a transparent edit mask from painted alpha", () => {
     binaryCanvas.getContext.mockReturnValue(binaryContext);
     const selectionContext = { getImageData: binaryContext.getImageData };
     const selectionWithContext = { width: 2, height: 1, getContext: vi.fn().mockReturnValue(selectionContext) } as unknown as HTMLCanvasElement;
@@ -79,7 +79,7 @@ test("creates an opaque black and white mask from painted alpha", () => {
     expect(buildMaskBinary(selectionWithContext)).toBe(png);
     expect(binaryContext.createImageData).toHaveBeenCalledWith(2, 1);
     expect(binaryContext.putImageData).toHaveBeenCalledWith(expect.objectContaining({ data: expect.any(Uint8ClampedArray) }), 0, 0);
-    expect(Array.from(binaryContext.putImageData.mock.calls[0][0].data)).toEqual([0, 0, 0, 255, 255, 255, 255, 255]);
+    expect(Array.from(binaryContext.putImageData.mock.calls[0][0].data)).toEqual([255, 255, 255, 255, 255, 255, 255, 0]);
     expect(binaryCanvas.toDataURL).toHaveBeenCalledWith("image/png");
 });
 

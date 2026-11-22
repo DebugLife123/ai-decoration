@@ -12,6 +12,7 @@
     "exports": {
         ".": { "types": "./dist/features/canvas/index.d.ts", "default": "./src/features/canvas/index.ts" },
         "./workbench-layout": "./src/features/canvas/canvas-workbench-layout.tsx",
+        "./workbench-chrome": "./src/components/canvas/canvas-workbench-chrome.tsx",
         "./contracts": "./src/features/canvas/contracts.ts",
         "./asset-library": "./src/features/canvas/asset-library.ts",
         "./mock": { "types": "./dist/services/api/canvas/mock-adapter.d.ts", "default": "./src/services/api/canvas/mock-adapter.ts" },

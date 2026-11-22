@@ -33,13 +33,17 @@ export function createCanvasHttpMaskRefinement(options: CanvasHttpMaskRefinement
                 }),
                 signal,
             });
-            const payload = await response.json() as MaskRefinementResponse;
-            if (!response.ok) throw new Error(payload.error || payload.detail || `遮罩完善服务请求失败（HTTP ${response.status}）`);
-            const maskDataUrl = payload.maskDataUrl || payload.maskUrl;
-            if (!maskDataUrl) throw new Error(payload.error || "遮罩完善服务未返回 mask");
+            const payload = await response.json().catch(() => null) as MaskRefinementResponse | null;
+            signal.throwIfAborted();
+            if (!response.ok) {
+                const detail = payload?.error || payload?.detail;
+                throw new Error(typeof detail === "string" ? detail : `遮罩完善服务请求失败（HTTP ${response.status}）`);
+            }
+            const maskDataUrl = payload?.maskDataUrl || payload?.maskUrl;
+            if (!maskDataUrl) throw new Error(payload?.error || "遮罩完善服务未返回 mask");
             return {
                 maskDataUrl,
-                ...(payload.bounds ? { bounds: payload.bounds } : {}),
+                ...(payload?.bounds ? { bounds: payload.bounds } : {}),
             };
         },
     };

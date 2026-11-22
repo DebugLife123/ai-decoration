@@ -6,26 +6,33 @@ import { useTranslation } from "react-i18next";
 
 import { readImageMeta } from "../../lib/image-utils";
 import { buildMaskBinary, maskOverlayAlpha, maskOverlayColor } from "../../features/canvas/mask-image";
+import type { CanvasMaskRefinementRequest, CanvasMaskRefinementResult } from "../../features/canvas/mask-refinement";
 import { commitCanvasMaskStroke, redoCanvasMaskStroke, resetCanvasMaskStrokeHistory, undoCanvasMaskStroke, type CanvasMaskStroke, type CanvasMaskDrawMode, type CanvasMaskPoint } from "../../features/canvas/mask-stroke-history";
 import { useImageEditorViewport } from "./use-image-editor-viewport";
 
 export type CanvasImageMaskEditPayload = {
     prompt: string;
     maskDataUrl: string;
-    generate: boolean;
+    action: "export" | "generate";
+    intent: "edit";
 };
 
 type BrushPreview = { x: number; y: number; size: number; adjusting: boolean };
+type MaskEdit = CanvasMaskStroke | ImageData;
+type RefineMask = (mask: Pick<CanvasMaskRefinementRequest, "maskDataUrl" | "positiveMaskDataUrl" | "negativeMaskDataUrl">, signal: AbortSignal) => Promise<CanvasMaskRefinementResult>;
 
 const defaultBrushSize = 100;
 
-export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGenerate = true, onClose, onConfirm }: { dataUrl: string; open: boolean; saving?: boolean; canGenerate?: boolean; onClose: () => void; onConfirm: (payload: CanvasImageMaskEditPayload) => void }) {
+export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGenerate = true, onClose, onConfirm, onRefine }: { dataUrl: string; open: boolean; saving?: boolean; canGenerate?: boolean; onClose: () => void; onConfirm: (payload: CanvasImageMaskEditPayload) => void; onRefine?: RefineMask }) {
     const { t } = useTranslation();
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const drawingRef = useRef<{ active: boolean; stroke: CanvasMaskStroke | null }>({ active: false, stroke: null });
     const brushAdjustRef = useRef<{ active: boolean; pointerId: number; startX: number; startSize: number; previewX: number; previewY: number } | null>(null);
-    const historyRef = useRef(resetCanvasMaskStrokeHistory());
+    const historyRef = useRef(resetCanvasMaskStrokeHistory<MaskEdit>());
+    const refinementRef = useRef<AbortController | null>(null);
+    const [refining, setRefining] = useState(false);
+    const editingLocked = saving || refining;
     const [image, setImage] = useState<{ width: number; height: number } | null>(null);
     const [prompt, setPrompt] = useState("");
     const [brushSize, setBrushSize] = useState(defaultBrushSize);
@@ -42,13 +49,18 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
         setBrushSize(defaultBrushSize);
         setMode("paint");
         setError("");
+        setRefining(false);
         setHistorySize(0);
         setRedoSize(0);
         setBrushPreview(null);
-        historyRef.current = resetCanvasMaskStrokeHistory();
+        historyRef.current = resetCanvasMaskStrokeHistory<MaskEdit>();
         brushAdjustRef.current = null;
         drawingRef.current = { active: false, stroke: null };
         void readImageMeta(dataUrl).then(setImage);
+        return () => {
+            refinementRef.current?.abort();
+            refinementRef.current = null;
+        };
     }, [dataUrl, open]);
 
     useEffect(() => {
@@ -57,7 +69,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     }, [image]);
 
     const draw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        if (saving) return;
+        if (saving || refinementRef.current) return;
         const point = readCanvasPoint(event.currentTarget, event.clientX, event.clientY);
         const maskCanvas = maskCanvasRef.current;
         const context = maskCanvas?.getContext("2d", { willReadFrequently: true });
@@ -85,7 +97,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     };
 
     const startDraw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        if (saving) return;
+        if (saving || refinementRef.current) return;
         if ((event.button === 0 || event.button === 2) && event.altKey) {
             event.preventDefault();
             event.stopPropagation();
@@ -111,7 +123,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     };
 
     const moveDraw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        if (saving) return;
+        if (saving || refinementRef.current) return;
         const brushAdjust = brushAdjustRef.current;
         if (brushAdjust?.active && event.pointerId === brushAdjust.pointerId) {
             event.preventDefault();
@@ -150,7 +162,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     };
 
     const undoMask = useCallback(() => {
-        if (saving || drawingRef.current.active || !historyRef.current.undo.length) return;
+        if (saving || refinementRef.current || drawingRef.current.active || !historyRef.current.undo.length) return;
         historyRef.current = undoCanvasMaskStroke(historyRef.current);
         setHistorySize(historyRef.current.undo.length);
         setRedoSize(historyRef.current.redo.length);
@@ -159,7 +171,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     }, [saving]);
 
     const redoMask = useCallback(() => {
-        if (saving || drawingRef.current.active || !historyRef.current.redo.length) return;
+        if (saving || refinementRef.current || drawingRef.current.active || !historyRef.current.redo.length) return;
         historyRef.current = redoCanvasMaskStroke(historyRef.current);
         setHistorySize(historyRef.current.undo.length);
         setRedoSize(historyRef.current.redo.length);
@@ -168,12 +180,44 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     }, [saving]);
 
     const resetMask = () => {
-        historyRef.current = resetCanvasMaskStrokeHistory();
+        if (saving || refinementRef.current) return;
+        historyRef.current = resetCanvasMaskStrokeHistory<MaskEdit>();
         setHistorySize(0);
         setRedoSize(0);
         clearCanvas(maskCanvasRef.current);
         clearCanvas(previewCanvasRef.current);
         setError("");
+    };
+
+    const refineMask = async () => {
+        const canvas = maskCanvasRef.current;
+        if (!onRefine || !canvas || saving || refinementRef.current || drawingRef.current.active) return;
+        const controller = new AbortController();
+        refinementRef.current = controller;
+        setRefining(true);
+        setError("");
+        try {
+            if (!canvasHasPaint(canvas)) return setError(t("canvas.editors.maskRequired"));
+            const result = await onRefine({
+                maskDataUrl: buildMaskBinary(canvas),
+                positiveMaskDataUrl: canvas.toDataURL("image/png"),
+                negativeMaskDataUrl: buildNegativeMask(historyRef.current.undo, canvas),
+            }, controller.signal);
+            controller.signal.throwIfAborted();
+            const selection = await decodeRefinedMask(result.maskDataUrl, canvas, t("canvas.editors.maskRefinementFailed"));
+            controller.signal.throwIfAborted();
+            historyRef.current = { undo: [...historyRef.current.undo, selection], redo: [] };
+            replayMask(historyRef.current.undo, canvas, previewCanvasRef.current);
+            setHistorySize(historyRef.current.undo.length);
+            setRedoSize(0);
+        } catch (error) {
+            if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t("canvas.editors.maskRefinementFailed"));
+        } finally {
+            if (refinementRef.current === controller) {
+                refinementRef.current = null;
+                setRefining(false);
+            }
+        }
     };
 
     useEffect(() => {
@@ -196,15 +240,15 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
         return () => window.removeEventListener("keydown", handleKeyDown, true);
     }, [open, redoMask, undoMask]);
 
-    const submit = (generate: boolean) => {
-        if (saving || (generate && !canGenerate)) return;
+    const submit = (action: CanvasImageMaskEditPayload["action"]) => {
+        if (saving || refinementRef.current || (action === "generate" && !canGenerate)) return;
         const nextPrompt = prompt.trim();
         const canvas = maskCanvasRef.current;
-        if (generate && !nextPrompt) return setError(t("canvas.editors.maskPromptRequired"));
+        if (action === "generate" && !nextPrompt) return setError(t("canvas.editors.maskPromptRequired"));
         if (!canvas) return;
         try {
             if (!canvasHasPaint(canvas)) return setError(t("canvas.editors.maskRequired"));
-            onConfirm({ prompt: nextPrompt, maskDataUrl: buildMaskBinary(canvas), generate });
+            onConfirm({ prompt: nextPrompt, maskDataUrl: buildMaskBinary(canvas), action, intent: "edit" });
         } catch (error) {
             setError(error instanceof Error ? error.message : t("canvas.projectPage.maskFailed"));
         }
@@ -267,20 +311,20 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
-                        <Button disabled={saving} type={mode === "paint" ? "primary" : "default"} icon={<Brush className="size-4" />} onClick={() => setMode("paint")}>
+                        <Button disabled={editingLocked} type={mode === "paint" ? "primary" : "default"} icon={<Brush className="size-4" />} onClick={() => setMode("paint")}>
                             {t("canvas.editors.brush")}
                         </Button>
-                        <Button disabled={saving} type={mode === "erase" ? "primary" : "default"} icon={<Eraser className="size-4" />} onClick={() => setMode("erase")}>
+                        <Button disabled={editingLocked} type={mode === "erase" ? "primary" : "default"} icon={<Eraser className="size-4" />} onClick={() => setMode("erase")}>
                             {t("canvas.editors.erase")}
                         </Button>
                     </div>
 
                     <div className="flex items-center justify-between rounded-lg border border-black/10 px-2 py-1 dark:border-white/10">
                         <Tooltip title={t("canvas.editors.undoMaskTitle")}>
-                            <Button type="text" icon={<Undo2 className="size-4" />} disabled={saving || !historySize} aria-label={t("canvas.editors.undoMask")} onClick={undoMask} />
+                            <Button type="text" icon={<Undo2 className="size-4" />} disabled={editingLocked || !historySize} aria-label={t("canvas.editors.undoMask")} onClick={undoMask} />
                         </Tooltip>
                         <Tooltip title={t("canvas.editors.redoMaskTitle")}>
-                            <Button type="text" icon={<Redo2 className="size-4" />} disabled={saving || !redoSize} aria-label={t("canvas.editors.redoMask")} onClick={redoMask} />
+                            <Button type="text" icon={<Redo2 className="size-4" />} disabled={editingLocked || !redoSize} aria-label={t("canvas.editors.redoMask")} onClick={redoMask} />
                         </Tooltip>
                         <div className="flex items-center gap-1">
                             <Tooltip title={t("canvas.editors.zoomOut")}>
@@ -300,7 +344,10 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
                             <span className="font-medium opacity-75">{t("canvas.editors.brushSize")}</span>
                             <span className="font-semibold">{brushSize}px</span>
                         </div>
-                        <Slider disabled={saving} min={8} max={160} step={2} value={brushSize} onChange={setBrushSize} />
+                        <Slider disabled={editingLocked} min={8} max={160} step={2} value={brushSize} onChange={setBrushSize} />
+                        {onRefine ? <Button type="text" loading={refining} disabled={saving || !historySize} icon={<WandSparkles className="size-4" />} onClick={() => void refineMask()}>
+                            {t("canvas.editors.maskRefine")}
+                        </Button> : null}
                     </div>
 
                     <div className="space-y-2">
@@ -316,18 +363,18 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
                                 setError("");
                             }}
                         />
-                        {error ? <div className="text-xs font-medium text-[#ef4444]">{error}</div> : null}
+                        {error ? <div role="alert" className="text-xs font-medium text-[#ef4444]">{error}</div> : null}
                     </div>
 
                     <div className="mt-auto flex items-center justify-between gap-2">
-                        <Button disabled={saving} icon={<RotateCcw className="size-4" />} onClick={resetMask}>
+                        <Button disabled={editingLocked} icon={<RotateCcw className="size-4" />} onClick={resetMask}>
                             {t("canvas.editors.reset")}
                         </Button>
                         <div className="flex items-center gap-2">
-                            <Button loading={saving} icon={<ImagePlus className="size-4" />} onClick={() => submit(false)}>
+                            <Button disabled={editingLocked} icon={<ImagePlus className="size-4" />} onClick={() => submit("export")}>
                                 {t("canvas.editors.maskExport")}
                             </Button>
-                            {canGenerate ? <Button disabled={saving} type="primary" icon={<WandSparkles className="size-4" />} onClick={() => submit(true)}>
+                            {canGenerate ? <Button disabled={editingLocked} type="primary" icon={<WandSparkles className="size-4" />} onClick={() => submit("generate")}>
                                 {t("canvas.editors.maskGenerate")}
                             </Button> : null}
                         </div>
@@ -387,13 +434,21 @@ function configurePreviewStrokeContext(context: CanvasRenderingContext2D, stroke
     context.fillStyle = maskOverlayColor;
 }
 
-function replayMask(strokes: CanvasMaskStroke[], maskCanvas: HTMLCanvasElement | null, previewCanvas: HTMLCanvasElement | null) {
+function replayMask(strokes: MaskEdit[], maskCanvas: HTMLCanvasElement | null, previewCanvas: HTMLCanvasElement | null) {
     const context = maskCanvas?.getContext("2d", { willReadFrequently: true });
     const previewContext = previewCanvas?.getContext("2d");
     if (!maskCanvas || !context || !previewCanvas || !previewContext) return;
     context.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
     previewContext.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
     for (const stroke of strokes) {
+        if (!("points" in stroke)) {
+            context.putImageData(stroke, 0, 0);
+            previewContext.putImageData(stroke, 0, 0);
+            previewContext.globalCompositeOperation = "source-in";
+            previewContext.fillStyle = maskOverlayColor;
+            previewContext.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+            continue;
+        }
         configureStrokeContext(context, stroke);
         configurePreviewStrokeContext(previewContext, stroke);
         stroke.points.forEach((point, index) => {
@@ -402,6 +457,43 @@ function replayMask(strokes: CanvasMaskStroke[], maskCanvas: HTMLCanvasElement |
             drawMaskStroke(previewContext, previous, point, stroke.size);
         });
     }
+}
+
+function buildNegativeMask(edits: MaskEdit[], source: HTMLCanvasElement) {
+    const canvas = document.createElement("canvas");
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("无法读取擦除区域");
+    for (const edit of edits) {
+        if (!("points" in edit)) continue;
+        configureStrokeContext(context, { ...edit, mode: edit.mode === "erase" ? "paint" : "erase" });
+        edit.points.forEach((point, index) => drawMaskStroke(context, edit.points[index - 1] || point, point, edit.size));
+    }
+    return canvas.toDataURL("image/png");
+}
+
+async function decodeRefinedMask(dataUrl: string, source: HTMLCanvasElement, errorMessage: string) {
+    if (!dataUrl.startsWith("data:image/png;base64,")) throw new Error(errorMessage);
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode().catch(() => { throw new Error(errorMessage); });
+    if (image.naturalWidth !== source.width || image.naturalHeight !== source.height) throw new Error(errorMessage);
+    const canvas = document.createElement("canvas");
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error(errorMessage);
+    context.drawImage(image, 0, 0);
+    const selection = context.getImageData(0, 0, canvas.width, canvas.height);
+    let hasSelection = false;
+    for (let index = 3; index < selection.data.length; index += 4) {
+        const selected = selection.data[index] < 128;
+        selection.data[index] = selected ? 255 : 0;
+        hasSelection ||= selected;
+    }
+    if (!hasSelection) throw new Error(errorMessage);
+    return selection;
 }
 
 function canvasHasPaint(canvas: HTMLCanvasElement) {

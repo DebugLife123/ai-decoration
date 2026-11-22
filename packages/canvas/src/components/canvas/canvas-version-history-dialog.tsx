@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { Check, Eye, History, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-react";
-import { App, Button, Empty, Input, Modal, Popconfirm, Segmented, Tag } from "antd";
+import { App, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes, type CanvasBackgroundMode } from "../../lib/canvas-theme";
@@ -37,6 +37,7 @@ export function CanvasVersionHistoryDialog({
     const { i18n, t } = useTranslation();
     const { colorTheme, theme } = useCanvasTheme();
     const [title, setTitle] = useState("");
+    const [selectedBranchId, setSelectedBranchId] = useState("");
     const [previewMode, setPreviewMode] = useState<"compare" | "current" | "version" | "sourceResult">("compare");
     const handleVersionsLoadError = useCallback((error: unknown) => message.error(error instanceof Error ? error.message : "版本加载失败"), [message]);
     const {
@@ -63,7 +64,8 @@ export function CanvasVersionHistoryDialog({
 
     const saveCurrentVersion = () => {
         const versionTitle = title.trim() || t("canvas.versions.untitled", { count: versions.length + 1 });
-        void saveCanvasVersionSnapshot(versionHost, projectId, { title: versionTitle, createdAt: new Date().toISOString(), nodes, connections, backgroundMode, showImageInfo, viewport }).then((id) => {
+        void saveCanvasVersionSnapshot(versionHost, projectId, { title: versionTitle, createdAt: new Date().toISOString(), parentVersionId: currentVersionId, nodes, connections, backgroundMode, showImageInfo, viewport }).then((id) => {
+            setSelectedBranchId("");
             setSelectedVersionId(id);
             setTitle("");
             message.success(t("canvas.versions.saved"));
@@ -71,6 +73,8 @@ export function CanvasVersionHistoryDialog({
     };
 
     const dateText = (value: string) => new Date(value).toLocaleString(i18n.resolvedLanguage || "zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const branchHeads = versions.filter((version) => !versions.some((item) => item.parentVersionId === version.versionId));
+    const visibleVersions = selectedBranchId ? versions.filter((version) => getVersionBranchIds(versions, selectedBranchId).has(version.versionId)) : versions;
 
     return (
         <Modal className="canvas-overlay-modal" title={t("canvas.versions.title")} open={open} onCancel={onClose} afterOpenChange={handleOpenChange} footer={null} centered width={960} destroyOnHidden>
@@ -86,11 +90,25 @@ export function CanvasVersionHistoryDialog({
                     <section className="min-w-0">
                         <div className="mb-2 flex items-center justify-between">
                             <h3 className="text-sm font-semibold">{t("canvas.versions.listTitle")}</h3>
-                            <span className="text-xs" style={{ color: theme.node.muted }}>{versions.length}</span>
+                            <div className="flex items-center gap-2">
+                                <Select
+                                    size="small"
+                                    value={selectedBranchId || "all"}
+                                    aria-label={t("canvas.versions.branchFilter")}
+                                    className="max-w-44"
+                                    options={[{ value: "all", label: t("canvas.versions.allBranches") }, ...branchHeads.map((version) => ({ value: version.versionId, label: version.title }))]}
+                                    onChange={(value) => {
+                                        setSelectedBranchId(value === "all" ? "" : value);
+                                        if (value !== "all") setSelectedVersionId(value);
+                                    }}
+                                />
+                                <span className="text-xs" style={{ color: theme.node.muted }}>{visibleVersions.length}</span>
+                            </div>
                         </div>
                         <div className="thin-scrollbar max-h-[48vh] overflow-y-auto border-t" style={{ borderColor: theme.node.stroke }}>
-                            {versions.length ? versions.map((version) => {
+                            {visibleVersions.length ? visibleVersions.map((version) => {
                                 const selected = version.versionId === selectedVersionId;
+                                const hasChildren = versions.some((item) => item.parentVersionId === version.versionId);
                                 return (
                                     <div key={version.versionId} className="flex items-start gap-2 border-b px-2 py-3" style={{ borderColor: theme.node.stroke, background: selected ? theme.toolbar.itemHover : "transparent" }}>
                                         <button type="button" aria-pressed={selected} onClick={() => setSelectedVersionId(version.versionId)} className="min-w-0 flex-1 text-left">
@@ -99,6 +117,7 @@ export function CanvasVersionHistoryDialog({
                                                 {currentVersionId === version.versionId ? <Tag color="green" className="mr-0">{t("canvas.versions.current")}</Tag> : null}
                                             </span>
                                             <span className="mt-1 block text-xs" style={{ color: theme.node.muted }}>{dateText(version.createdAt)}</span>
+                                            {version.parentVersionId ? <span className="mt-1 block truncate text-xs" style={{ color: theme.node.muted }}>{t("canvas.versions.branchFrom", { title: versions.find((item) => item.versionId === version.parentVersionId)?.title || version.parentVersionId })}</span> : null}
                                             <span className="mt-1 block text-xs" style={{ color: theme.node.muted }}>{t("canvas.versions.stats", { nodes: version.nodes.length, connections: version.connections.length })}</span>
                                         </button>
                                         <div className="flex shrink-0 items-center gap-0.5">
@@ -106,13 +125,14 @@ export function CanvasVersionHistoryDialog({
                                             <Popconfirm title={t("canvas.versions.restoreTitle")} description={t("canvas.versions.restoreDescription")} okText={t("canvas.versions.restore")} cancelText={t("common.cancel")} onConfirm={() => onRestore(version)}>
                                                 <Button type="text" size="small" icon={<RotateCcw className="size-4" />} aria-label={t("canvas.versions.restore")} title={t("canvas.versions.restore")} />
                                             </Popconfirm>
-                                            <Popconfirm title={t("canvas.versions.deleteTitle")} description={t("canvas.versions.deleteDescription")} okText={t("common.delete")} cancelText={t("common.cancel")} okButtonProps={{ danger: true }} onConfirm={() => {
+                                            <Popconfirm title={t("canvas.versions.deleteTitle")} description={t(hasChildren ? "canvas.versions.deleteBranchBaseDescription" : "canvas.versions.deleteDescription")} okText={t("common.delete")} cancelText={t("common.cancel")} okButtonProps={{ danger: true }} onConfirm={() => {
                                                 void deleteCanvasVersionAndSelect(versionHost, projectId, version.versionId).then((nextSelectedId) => {
+                                                    setSelectedBranchId("");
                                                     setSelectedVersionId(nextSelectedId);
                                                     message.success(t("canvas.versions.deleted"));
                                                 }).catch((error: unknown) => message.error(error instanceof Error ? error.message : "版本删除失败"));
                                             }}>
-                                                <Button type="text" size="small" danger icon={<Trash2 className="size-4" />} aria-label={t("canvas.versions.delete")} title={t("canvas.versions.delete")} />
+                                                <Button type="text" size="small" danger disabled={hasChildren} icon={<Trash2 className="size-4" />} aria-label={t("canvas.versions.delete")} title={t(hasChildren ? "canvas.versions.deleteBranchBaseDescription" : "canvas.versions.delete")} />
                                             </Popconfirm>
                                         </div>
                                     </div>
@@ -165,6 +185,17 @@ export function CanvasVersionHistoryDialog({
             </div>
         </Modal>
     );
+}
+
+function getVersionBranchIds(versions: CanvasVersionDocument[], headId: string) {
+    const byId = new Map(versions.map((version) => [version.versionId, version]));
+    const branchIds = new Set<string>();
+    let version = byId.get(headId);
+    while (version && !branchIds.has(version.versionId)) {
+        branchIds.add(version.versionId);
+        version = version.parentVersionId ? byId.get(version.parentVersionId) : undefined;
+    }
+    return branchIds;
 }
 
 function ImageLineageColumn({ nodes, connections, loading, error = false, onRetry = () => undefined, theme, emptyText, sourceLabel, resultLabel }: {
