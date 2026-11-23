@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'),
   path = require('node:path');
-const base = 'http://127.0.0.1:5229';
+const base = process.env.QA_BOARD_BASE || 'http://127.0.0.1:5229';
 const fixture = path.join(__dirname, '../public/reference-design/floorplan-original.webp');
 const raw = fs.readFileSync(fixture);
 const fixtureImage = (n) =>
@@ -149,8 +149,14 @@ async function run(browser, flow) {
     } else {
       await page.getByRole('button', { name: '更换风格' }).waitFor();
       if (flow === 'direct') await shot(page, 'desktop-upload');
+      await page.getByRole('button', { name: /^选择风格 ·/ }).click();
+      const choice = page.locator('dialog .styles button[aria-pressed="false"]').last();
+      const label = await choice.locator('span').innerText();
+      await choice.click();
+      await page.getByRole('button', { name: `选择风格 · ${label}` }).waitFor();
       await page.getByRole('button', { name: '更换风格' }).click();
-      await page.locator('dialog button').last().click();
+      assert((await page.locator('dialog [aria-pressed="true"]').innerText()).includes('已选'));
+      await page.keyboard.press('Escape');
       await page.locator('input[type=file]').setInputFiles(fixture);
       await page.getByRole('button', { name: '开始生成' }).first().click();
     }
@@ -191,7 +197,13 @@ async function run(browser, flow) {
     assert.equal(await page.locator('.timeline .done').count(), flow === 'partial' ? 2 : 4);
     await page.getByRole('button', { name: '全屋总览 · 已出图' }).click();
     await slider.waitFor();
-    await page.getByRole('button', { name: '效果', exact: true }).click();
+    await page.getByRole('button', { name: '上一张', exact:true }).click();
+    assert.equal(await page.locator('.desk-sheet.room').getAttribute('alt'), flow === 'partial' ? '客厅' : '主卧');
+    await page.getByRole('button', { name: '下一张', exact:true }).click();
+    await slider.waitFor();
+    const effect = page.getByRole('button', { name: '效果', exact: true });
+    await effect.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await effect.click();
     assert.equal(await page.locator('.desk-sheet.cover').getAttribute('alt'), '全屋总览');
     await page.getByRole('button', { name: '对照', exact: true }).click();
     await page.getByRole('slider').waitFor();

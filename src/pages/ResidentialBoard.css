@@ -1,6 +1,10 @@
 .workspace-main:has(.residential-desk) {
   padding: 0;
 }
+@media (max-width: 760px) {
+  html:has(.residential-desk) { scroll-padding-top: 80px; }
+  .residential-desk button { scroll-margin-top: 80px; }
+}
 @keyframes desk-scan {
   0% {
     top: 0;
@@ -759,6 +763,17 @@
   .styles button[aria-pressed='true'] {
     outline: 2px solid var(--blue);
   }
+  .desk-flip { position:absolute; inset:50% 8px auto 72px; transform:translateY(-50%); z-index:4; display:flex; justify-content:space-between; pointer-events:none; }
+  .desk-flip button { pointer-events:auto; display:grid; place-items:center; width:44px; height:44px; color:#fff; background:#253b43e8; border:1px solid #ffffffab; border-radius:50%; box-shadow:0 2px 8px #17283032; }
+  .desk-flip button:hover { background:#172e34; }
+  .desk-plate-count { margin-right:8px; font-variant-numeric:tabular-nums; font-weight:650; }
+  .hero .btns { flex-wrap:wrap; }
+  .hero .desk-style-entry, .desk-style-change { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:38px; padding:6px 12px; border:1px solid #818b77; border-radius:6px; background:#f1f4ea; color:#334938; font-weight:650; }
+  .desk-style-change:hover,.hero .desk-style-entry:hover { background:#e2ebdc; }
+  .styles button { position:relative; padding:4px 4px 7px; border-radius:6px; }
+  .styles button:hover { box-shadow:inset 0 0 0 1px var(--blue); }
+  .desk-style-check { position:absolute; top:8px; right:8px; display:inline-flex; align-items:center; gap:3px; padding:2px 7px; background:#264c3b; color:white; border-radius:4px; }
+  :is(.desk-flip button,.desk-style-change,.desk-style-entry,.styles button):focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
   details {
     margin-top: 16px;
   }

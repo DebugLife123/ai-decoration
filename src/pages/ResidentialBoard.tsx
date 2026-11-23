@@ -10,6 +10,9 @@ import {
   Map as PlanIcon,
   Layers,
   Columns2,
+  ChevronLeft,
+  ChevronRight,
+  Palette,
   Check,
   ScanLine,
   CircleCheck,
@@ -141,6 +144,11 @@ export default function ResidentialBoard(p: BoardProps) {
   }
   const cover = images.get(coverName);
   const name = selection && images.has(selection) ? selection : cover ? coverName : arrived[0];
+  const plates = names.filter(n => images.has(n));
+  const plateIndex = name ? plates.indexOf(name) : -1;
+  function stepPlate(delta: number) {
+    viewPlate(plates[(plateIndex + delta + plates.length) % plates.length]);
+  }
   const mode = preferred ?? (!name ? 'plan' : name === coverName && p.floorPlan ? 'compare' : 'effect');
   const photo = p.reference || p.style.image;
   const roomIndex = p.results.findIndex((r) => r.name === name) - 1;
@@ -223,6 +231,9 @@ export default function ResidentialBoard(p: BoardProps) {
             <Upload />
             导入户型图
           </button>
+          {setup && <button type="button" className="btn desk-style-entry" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
+            <Palette />选择风格 · {p.style.name}
+          </button>}
           {final ? (
             report
           ) : setup ? (
@@ -349,6 +360,10 @@ export default function ResidentialBoard(p: BoardProps) {
                   {mode !== 'compare' && <span className="tag">{mode === 'plan' ? '原始户型' : name}</span>}
                 </>
               )}
+              {plates.length > 1 && <div className="desk-flip" role="group" aria-label="浏览已生成图片">
+                <button type="button" aria-label="上一张" title="上一张" onClick={() => stepPlate(-1)}><ChevronLeft /></button>
+                <button type="button" aria-label="下一张" title="下一张" onClick={() => stepPlate(1)}><ChevronRight /></button>
+              </div>}
               {mode === 'effect' && roomIndex >= 0 && p.onEdit && (
                 <button className="btn edit" onClick={() => p.onEdit?.(roomIndex)}>
                   局部编辑
@@ -356,6 +371,7 @@ export default function ResidentialBoard(p: BoardProps) {
               )}
             </div>
             <div className="caption">
+              {plateIndex >= 0 && mode !== 'plan' && <span className="desk-plate-count" aria-live="polite">{plateIndex + 1} / {plates.length}</span>}
               <b>{mode === 'effect' ? name : p.projectName}</b> ／ {caption}
               <small className="spacer">{mode === 'compare' ? '拖动中线，对照原图与效果' : '图纸按原比例显示'}</small>
             </div>
@@ -419,8 +435,8 @@ export default function ResidentialBoard(p: BoardProps) {
               <p>{p.style.materials.join(' · ') || p.style.note}</p>
             </div>
             {setup && (
-              <button className="desk-link" onClick={() => picker.current?.showModal()}>
-                更换风格
+              <button className="desk-style-change" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
+                更换风格 <ChevronRight size={15}/>
               </button>
             )}
           </div>
@@ -512,7 +528,8 @@ export default function ResidentialBoard(p: BoardProps) {
                         }}
                       >
                         <img src={s.image} alt="" />
-                        {s.name}
+                        <span>{s.name}</span>
+                        {s.key === p.style.key && <small className="desk-style-check"><Check size={13}/>已选</small>}
                       </button>
                     ))}
                 </div>
