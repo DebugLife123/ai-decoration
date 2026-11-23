@@ -1,57 +1,84 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, X } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
-import { useState, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { authRequest, type AuthSession } from '../services/authSession';
-import { useAppStore } from '../stores/appStore';
-import './AdminLoginPage.css';
+import { apiRequest, authRequest, saveAuthSession, type AuthSession } from '../services/authSession';
+import { deviceRequest, forgetDevice, hasRememberedDevice, rememberDevice } from '../services/adminDevice';
+import { safeLoginDestination } from '../utils/loginDestination';
+import './AdminAccess.css';
 
-function ShieldMark() {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 20 6v5c0 5-3.4 8.8-8 10-4.6-1.2-8-5-8-10V6l8-3Z" /><path d="m8.5 12 2.2 2.2 4.8-5" /></svg>;
-}
+type Contact = { contactName?: string; phone?: string; email?: string; wechat?: string };
 
 export default function AdminLoginPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const setAuthSession = useAppStore((state) => state.setAuthSession);
+  const { search } = useLocation();
+  const next = safeLoginDestination(new URLSearchParams(search).get('next'));
+  const destination = next && /^\/admin(?:[/?#]|$)/.test(next) ? next : '/admin';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [visible, setVisible] = useState(false);
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
+  const [busy, setBusy] = useState(hasRememberedDevice);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [contact, setContact] = useState<Contact | null>(null);
+  const [contactFailed, setContactFailed] = useState(false);
+
+  useEffect(() => {
+    if (!hasRememberedDevice()) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const r = await deviceRequest('restore', undefined, controller.signal);
+        if (r.status === 401 || r.status === 403) { forgetDevice(); return; }
+        if (!r.ok) throw new Error();
+        const session = await r.json() as AuthSession;
+        if (session.user.role !== 'PLATFORM_ADMIN' || controller.signal.aborted) return;
+        saveAuthSession(session); window.location.replace(destination);
+      } catch { if (!controller.signal.aborted) setError('未能恢复登录状态，请重新登录。'); }
+      finally { if (!controller.signal.aborted) setBusy(false); }
+    })();
+    return () => controller.abort();
+  }, [destination]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError('');
-    setPending(true);
+    event.preventDefault(); if (busy) return;
+    setBusy(true); setError('');
     try {
-      const session = await authRequest<AuthSession>('/api/v1/auth/admin/login', { email, password, accountType: 'PERSONAL' });
+      const session = await authRequest<AuthSession>('/api/v1/auth/admin/login', { email: email.trim(), password, accountType: 'PERSONAL' });
       if (session.user.role !== 'PLATFORM_ADMIN') throw new Error('该账号没有管理员权限。');
-      setAuthSession(session);
-      const next = new URLSearchParams(location.search).get('next');
-      navigate(next?.startsWith('/admin') ? next : '/admin', { replace: true });
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : '登录失败，请检查管理员凭据。');
-    } finally {
-      setPending(false);
-    }
+      if (remember) await rememberDevice(session.accessToken); else forgetDevice();
+      saveAuthSession(session);
+      // Cross the auth boundary with fresh HTML, even when this tab predates a release.
+      window.location.replace(destination);
+    } catch (e) { setError(e instanceof Error ? e.message : '登录失败，请稍后重试。'); setBusy(false); }
+  }
+  async function help() {
+    dialog.current?.showModal(); setContactFailed(false);
+    try { setContact(await apiRequest<Contact>('/api/v1/platform-contact')); }
+    catch { setContactFailed(true); }
   }
 
-  return (
-    <main className="admin-login-page">
-      <div className="admin-login-grid" aria-hidden="true"><span /><span /><span /><span /><span /><span /></div>
-      <section className="admin-login-shell">
-        <div className="admin-login-brand"><span className="admin-login-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL ROOM</small></span></div>
-        <div className="admin-login-kicker"><i /> INTERNAL ACCESS / 01</div>
-        <h1>平台管理入口</h1>
-        <p className="admin-login-lead">仅限平台管理员使用。企业和个人账号请返回用户端登录。</p>
-        <form className="admin-login-form" onSubmit={submit}>
-          <label>管理员邮箱<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" placeholder="admin@company.com" required maxLength={320} /></label>
-          <label>访问密码<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" placeholder="输入管理员密码" required maxLength={128} /></label>
-          {error && <p className="admin-login-error" role="alert">{error}</p>}
-          <button type="submit" disabled={pending}><span>{pending ? '正在验证' : '进入控制台'}</span><b>↗</b></button>
+  return <section className="aa-access" aria-labelledby="aa-title">
+    <div className="aa-panel">
+      <div className="aa-brand"><BrandMark /><strong>简易装</strong><span>管理平台</span></div>
+      <div className="aa-core">
+        <p className="aa-overline">ADMINISTRATOR ACCESS</p>
+        <h1 id="aa-title">管理员登录</h1><p className="aa-intro">使用平台分配的管理员账号进入控制台。</p>
+        <form onSubmit={submit} aria-busy={busy}>
+          <label htmlFor="aa-email">管理员邮箱</label>
+          <div className="aa-field"><Mail aria-hidden="true"/><input id="aa-email" type="email" autoComplete="username" required maxLength={320} value={email} onChange={e=>setEmail(e.target.value)} placeholder="请输入管理员邮箱" /></div>
+          <label htmlFor="aa-password">密码</label>
+          <div className="aa-field"><LockKeyhole aria-hidden="true"/><input id="aa-password" type={visible?'text':'password'} autoComplete="current-password" required maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} placeholder="请输入密码"/><button type="button" aria-label={visible?'隐藏密码':'显示密码'} title={visible?'隐藏密码':'显示密码'} aria-pressed={visible} onClick={()=>setVisible(!visible)}>{visible?<EyeOff/>:<Eye/>}</button></div>
+          <div className="aa-options"><label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>在此设备记住登录</label><button type="button" onClick={()=>void help()}>忘记密码？</button></div>
+          {error && <p className="aa-error" role="alert">{error}</p>}
+          <button className="aa-submit" type="submit" disabled={busy}>{busy?<><LoaderCircle className="aa-spin"/>正在验证…</>:<>进入控制台<ArrowRight/></>}</button>
         </form>
-        <div className="admin-login-foot"><span><ShieldMark /> 管理员账号由平台运维创建</span><button type="button" onClick={() => navigate('/login')}>返回普通登录</button></div>
-      </section>
-      <aside className="admin-login-aside"><span className="admin-login-aside-label">JIAN YI ZHUANG / ADMIN</span><strong>审核每一个<br /><em>值得信任的团队。</em></strong><div className="admin-login-aside-line"><span /> <small>SECURE OPERATIONS</small></div></aside>
-    </main>
-  );
+      </div>
+      <Link className="aa-home" to="/login"><ArrowLeft/> 返回普通登录</Link>
+    </div>
+    <figure className="aa-room"><img src="/reference-design/hero-interior.webp" alt="住宅空间设计效果图"/><figcaption><span>住宅空间设计</span><span>RESIDENTIAL DESIGN</span></figcaption></figure>
+    <dialog className="aa-help" ref={dialog} aria-labelledby="aa-help-title"><button type="button" className="aa-close" aria-label="关闭" onClick={()=>dialog.current?.close()}><X/></button><h2 id="aa-help-title">找回管理员密码</h2><p>请联系平台运维核验身份并重置密码。无需提供原密码。</p>
+      {contactFailed ? <p role="status">暂时无法读取联系方式，请联系为你开通账号的运维人员。</p> : !contact ? <p role="status">正在读取平台联系方式…</p> : <dl>{([['联系人',contact.contactName],['电话',contact.phone],['邮箱',contact.email],['微信',contact.wechat]] as const).filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}{!contact.email && !contact.phone && !contact.wechat && <dd>请通过开通账号时的联系渠道联系运维人员。</dd>}</dl>}
+    </dialog>
+  </section>;
 }

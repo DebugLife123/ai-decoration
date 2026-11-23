@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { forgetDevice } from '../services/adminDevice';
 import { workspaceDataAdapter } from '../services/workspaceData';
 import type { DesignStyle, Project } from '../services/dataContracts';
 import { clearAuthSession, readAuthSession, saveAuthSession, type AuthSession } from '../services/authSession';
@@ -46,6 +47,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ authSession, role: roleFromSession(authSession), projects: [], currentProject: null, projectsStatus: 'loading', projectsError: '', storageWarning: '' });
   },
   signOut: () => {
+    if (get().role === 'admin') forgetDevice();
     clearAuthSession();
     projectsLoadPromise = null;
     set({ authSession: null, role: 'guest', projects: [], currentProject: null, projectsStatus: 'ready', projectsError: '' });
