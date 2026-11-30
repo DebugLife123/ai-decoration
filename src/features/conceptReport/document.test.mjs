@@ -20,17 +20,19 @@ test('常规三卧室严格九页、封面姓名不被风格替代、鸟瞰复�
  assert.equal(doc.slides.flatMap(s=>s.elements).filter(e=>e.kind==='image'&&e.src==='玄关').length,0);
  for(const slide of doc.slides) assert.ok(slide.elements.some(e=>e.kind==='text'&&e.text.includes('概念示意，非施工依据')));
 });
-test('不合格和未知图片不进入页面/导出；明确列出缺少的空间',()=>{
- const input=fixture();input.results.find(r=>r.name==='主卧').review=unknownReview();
- const doc=buildConceptDocument(input);assert.equal(doc.complete,false);assert.deepEqual(doc.missing,['主卧']);assert.equal(doc.slides.flatMap(s=>s.elements).filter(e=>e.kind==='image'&&e.src==='主卧').length,0);
- input.results[0].review=unknownReview();assert.throws(()=>buildConceptDocument(input));
+test('已返回图片直接进入概念汇报，保留复核意见，不伪造人工确认',()=>{
+ const input=fixture();input.results.find(r=>r.name==='主卧').review=unknownReview();input.results[0].review=unknownReview();
+ const doc=buildConceptDocument(input);assert.equal(doc.complete,true);assert.deepEqual(doc.missing,[]);
+ assert.ok(doc.slides.flatMap(s=>s.elements).some(e=>e.kind==='image'&&e.src==='主卧'));assert.equal(doc.warnings.length,2);
+ assert.equal(input.results[0].review.confirmedAt,undefined);
+ input.results[0].imageUrl='';const partial=buildConceptDocument(input);assert.equal(partial.complete,false);assert.ok(partial.missing.includes('全屋总览'));
 });
 test('四卧室不丢图，追加卧室续页；手动选厨房有自己的页',()=>{
  const input=fixture();input.rooms.push({name:'卧室4',description:'另一卧室'});input.results.push({name:'卧室4',imageUrl:'bed4',review:pass});input.selectedRooms.push('卧室4','厨房');
  const doc=buildConceptDocument(input);assert.equal(doc.slides.length,11);assert.ok(doc.slides.some(s=>s.title.includes('续页')));assert.ok(doc.slides.flatMap(s=>s.elements).some(e=>e.kind==='image'&&e.src==='bed4'));
 });
 test('没有卧室和公共区时给出说明，不伪造空间图',()=>{
- const input=fixture();input.selectedRooms=['厨房'];const doc=buildConceptDocument(input);assert.equal(doc.slides.length,9);assert.ok(doc.slides[5].elements.some(e=>e.kind==='text'&&e.text.includes('暂无合格卧室')));
+ const input=fixture();input.selectedRooms=['厨房'];const doc=buildConceptDocument(input);assert.equal(doc.slides.length,9);assert.ok(doc.slides[5].elements.some(e=>e.kind==='text'&&e.text.includes('暂无卧室')));
 });
 test('没有可靠边界不造裁切，非法坐标忽略',()=>{
  assert.equal(normalizedBounds({x:-.2,y:0,width:1,height:1}),undefined);assert.equal(normalizedBounds({x:0,y:0,width:NaN,height:1}),undefined);assert.equal(normalizedBounds(null),undefined);

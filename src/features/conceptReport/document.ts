@@ -1,5 +1,6 @@
+import { reportAvailability } from './availability.ts';
 import type { IdentifiedRoom } from '../../services/aiClient';
-import { reportQuality, reviewLabel, type StructureReview } from '../designQuality/structureReview.ts';
+import { reviewLabel, type StructureReview } from '../designQuality/structureReview.ts';
 import { roomKind } from './scope.ts';
 
 export type ReportStyle = { name: string; palette: string[]; paletteColors?: string[]; materials: string[]; analysis?: string; note?: string; image?: string; details?: { principles: { title: string; body: string }[] } };
@@ -10,7 +11,7 @@ export type ReportInput = {
 export type Box = { x: number; y: number; w: number; h: number };
 export type Element = Box & ({ kind: 'text'; text: string; size: number; color: string; bold?: boolean } | { kind: 'rect'; color: string; opacity?: number } | { kind: 'image'; src: string; fit?: 'contain' | 'cover'; crop?: NonNullable<IdentifiedRoom['bounds']>; alt: string });
 export type ReportSlide = { title: string; elements: Element[]; notes: string };
-export type ConceptDocument = { projectName: string; slides: ReportSlide[]; complete: boolean; missing: string[]; accepted: string[]; omitted: string[] };
+export type ConceptDocument = { projectName: string; slides: ReportSlide[]; complete: boolean; missing: string[]; accepted: string[]; omitted: string[]; warnings: string[] };
 const C = { paper: '#F4F2ED', hero: '#E9E8DF', ink: '#292B28', muted: '#65685F', green: '#68775E', dark: '#292D29' };
 export const disclaimer = '概念示意，非施工依据';
 const short = (s: string, max = 100) => s.length > max ? s.slice(0, max - 1) + '…' : s;
@@ -41,12 +42,11 @@ export function normalizedBounds(bounds?: IdentifiedRoom['bounds']): NonNullable
 export function buildConceptDocument(input: ReportInput): ConceptDocument {
   const { floorPlan, rooms, selectedRooms, style } = input;
   const projectName = input.projectName.trim() || '未命名项目';
-  const q = reportQuality(input.results, selectedRooms);
-  if (!q.canReport || !q.cover) throw new Error('汇报需要合格鸟瞰和至少一张合格空间图。');
+  const q = reportAvailability(input.results, selectedRooms);
+  if (!q.canReport) throw new Error('尚未生成图片，请返回工作台重试。');
   // Historical/unselected images must never leak into the newly agreed scope.
   const accepted = q.rooms.filter(r => selectedRooms.includes(r.name));
-  if (!accepted.length) throw new Error('本次选定空间尚无合格图片。');
-  const missing = selectedRooms.filter(n => !accepted.some(r => r.name === n));
+  const missing = q.missing;
   const omitted = rooms.filter(r => !selectedRooms.includes(r.name)).map(r => r.name);
   const slides: ReportSlide[] = [];
   const rect = (s: ReportSlide, x: number, y: number, w: number, h: number, color: string, opacity?: number) => s.elements.push({ kind: 'rect', x, y, w, h, color, opacity });
@@ -73,9 +73,10 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   text(s, short(style.materials.join(' · ') || style.note || '材质方向待确认', 55), 64, 552, 430, 23, C.muted);
   image(s, floorPlan, 64, 664, 190, 147, '原始户型缩略图');
   text(s, `重点空间 ${selectedRooms.length} 个\n${missing.length ? `${missing.length} 个待补齐` : '本次范围已完成'}`, 285, 694, 220, 23, C.green);
-  image(s, q.cover.imageUrl, 602, 170, 930, 615, '全屋鸟瞰总览');
+  if (!q.cover) text(s, '鸟瞰暂未生成，可返回工作台重试', 700, 430, 700, 28, C.muted);
+  image(s, q.cover?.imageUrl || '', 602, 170, 930, 615, '全屋鸟瞰总览');
   text(s, '全屋鸟瞰总览', 602, 105, 900, 26, C.green);
-  text(s, reviewLabel(q.cover.review), 1150, 798, 370, 18, C.muted);
+  text(s, reviewLabel(q.cover?.review), 1150, 798, 370, 18, C.muted);
   const contents = page('汇报目录');
   s = page('平面图解析');
   image(s, floorPlan, 64, 203, 830, 605, '原始平面图');
@@ -113,7 +114,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   for (let k = 0; k < bedPages; k++) {
     s = page(k ? '卧室区｜续页' : '卧室区｜平面与效果对照');
     const batch = bedrooms.slice(k * 3, k * 3 + 3);
-    if (!batch.length) { image(s, floorPlan, 64, 205, 850, 600, '原始平面图'); text(s, '本次暂无合格卧室效果图', 980, 280, 550, 32, C.green); text(s, '未选或未通过验收的卧室不放入正式汇报；可返回工作台查看待确认事项。', 980, 375, 550, 26, C.muted); }
+    if (!batch.length) { image(s, floorPlan, 64, 205, 850, 600, '原始平面图'); text(s, '本次暂无卧室效果图', 980, 280, 550, 32, C.green); text(s, '未生成的卧室保留说明，可返回工作台重试。', 980, 375, 550, 26, C.muted); }
     const width = batch.length === 1 ? 920 : batch.length === 2 ? 710 : 470;
     batch.forEach((r, i) => {
       const x = 64 + i * (width + 30); const room = rooms.find(room => room.name === r.name);
@@ -137,7 +138,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   s = page('全屋回顾｜平面与鸟瞰对照');
   text(s, '原始户型 · 格局依据', 64, 207, 700, 28, C.green);
   text(s, '全屋鸟瞰 · 同一版本复用', 825, 207, 700, 28, C.green);
-  image(s, floorPlan, 64, 275, 700, 480, '原始户型'); image(s, q.cover.imageUrl, 825, 275, 700, 480, '全屋鸟瞰');
+  image(s, floorPlan, 64, 275, 700, 480, '原始户型'); image(s, q.cover?.imageUrl || '', 825, 275, 700, 480, '全屋鸟瞰');
   text(s, short(`本次交付：${accepted.map(r => r.name).join('、')}。${missing.length ? `待补齐：${missing.join('、')}。` : ''}`, 150), 64, 780, 1460, 23, C.muted);
   s = page('下一步，确认设计方向', true);
   text(s, short(projectName, 60), 64, 224, 1460, 34, '#D5DFD2');
@@ -148,6 +149,6 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   const chapters = slides.slice(2).map((p, i) => `${String(i + 3).padStart(2, '0')}  ${p.title}`);
   chapters.forEach((t, i) => text(contents, short(t, 36), 64 + (i % 2) * 770, 220 + Math.floor(i / 2) * Math.min(125, 550 / Math.ceil(chapters.length / 2)), 715, chapters.length > 14 ? 22 : 29, C.green));
   slides.forEach((p, i) => text(p, `${String(i + 1).padStart(2, '0')} / ${String(slides.length).padStart(2, '0')}`, 1410, 41, 145, 19, i === slides.length - 1 ? '#D5DFD2' : C.muted));
-  return { projectName, slides, complete: missing.length === 0, missing, accepted: accepted.map(r => r.name), omitted };
+  return { projectName, slides, complete: missing.length === 0, missing, accepted: accepted.map(r => r.name), omitted, warnings: q.warnings };
 }
 

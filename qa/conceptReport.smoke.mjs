@@ -59,11 +59,12 @@ try{
  await page.getByRole('checkbox',{name:'次卧2',exact:true}).check();
  await page.screenshot({path:resolve(out,'scope-desktop.png'),fullPage:true});
  await page.getByRole('button',{name:'确认范围并生成方案',exact:true}).first().click();
- await page.getByRole('button',{name:/查看.*汇报/}).first().waitFor();
+ await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
  assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(analysisCalls,1);assert.equal(generationCalls,1);assert.equal(project.name,'滨江壹号·王先生新居');assert.equal(project.versions[0].selectedRooms.length,4);assert.equal(project.versions[0].identifiedRooms.length,8);
  const id=project.id;
  await page.context().close();page=await newPage('/workspace?projectId='+id);await page.goto(url);
+ await page.waitForFunction(()=>document.querySelector('input[aria-label="项目名称"]')?.value==='滨江壹号·王先生新居');
  assert.equal(await page.getByRole('textbox',{name:'项目名称',exact:true}).inputValue(),'滨江壹号·王先生新居');
  await page.getByRole('textbox',{name:'项目名称',exact:true}).fill('滨江壹号·评审定稿');await page.getByRole('button',{name:'保存项目名称',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('input[aria-label="项目名称"]').disabled);assert.equal(project.name,'滨江壹号·评审定稿');
  await page.getByRole('button',{name:/查看.*汇报/}).first().click();await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='导出 PPT')?.disabled);

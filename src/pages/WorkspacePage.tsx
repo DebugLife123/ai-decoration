@@ -1,7 +1,8 @@
+import { reportAvailability } from '../features/conceptReport/availability';
 import { scopeDraftKey, loadScopeDraft, saveScopeDraft, clearScopeDraft } from '../features/conceptReport/scopeDraft';
 import ConceptReport from '../features/conceptReport/ConceptReport';
 import { defaultRenderRooms, validProjectName } from '../features/conceptReport/scope';
-import { confirmReview, hasStructureError, reportQuality, type StructureReview } from '../features/designQuality/structureReview';
+import { hasStructureError, reportQuality, type StructureReview } from '../features/designQuality/structureReview';
 import { catalogDirections } from '../features/styleLibrary/catalogDirections';
 import { readImage, takeInspirationPlan, type PlanImageMeta } from '../services/inspirationPlan';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
@@ -473,7 +474,7 @@ export default function WorkspacePage() {
       setRooms(identifiedRooms);
       setSelectedRooms(recoveredSelection);
       setResults(generatedResults);
-      setStage(3);
+      setStage(reportAvailability(generatedResults, recoveredSelection).canReport ? 4 : 3);
       setMessage(warning ? `部分效果图未完成：${warning}` : '');
       setWorkKind(null);
       saveReport(task.id, () => archive.save(version, nextTask));
@@ -737,7 +738,7 @@ export default function WorkspacePage() {
       })];
       setResults(generatedResults);
       setMessage(result.warning ? `部分效果图未完成：${result.warning}` : '');
-      setStage(3);
+      setStage(reportAvailability(generatedResults, input.selectedRooms).canReport ? 4 : 3);
       setWorkKind(null);
       const completedAt = new Date().toISOString();
       const versionId = taskId;
@@ -800,6 +801,7 @@ export default function WorkspacePage() {
       });
       const nextResults = [{ ...results[0], review: updated.coverReview || results[0].review }, ...results.slice(1), ...additions];
       setResults(nextResults);
+      setStage(reportAvailability(nextResults, selectedRooms).canReport ? 4 : 3);
       setMessage(updated.warning ? `部分效果图未完成：${updated.warning}` : '');
       if (record) {
         const nextRecord = { ...record, results: nextResults, warning: updated.warning };
@@ -866,16 +868,6 @@ export default function WorkspacePage() {
     setHistory(current => current.map(item => item.id === record.id ? nextRecord : item));
     setMessage(warning || '');
   };
-  const confirmImageReview = async (index: number) => {
-    if (isWorking || qualitySaving) throw new Error('当前操作尚未完成，请稍后再试。');
-    const record = history.find(item => item.id === activeHistoryId);
-    if (!record || !results[index]) throw new Error('方案记录未就绪，请稍后重试。');
-    const nextResults = results.map((item, i) => i === index ? { ...item, review: confirmReview(item.review),
-      versions: item.versions?.map(version => (version.id === item.currentVersionId || (!item.currentVersionId && version.imageUrl === item.imageUrl)) ? { ...version, review: confirmReview(version.review) } : version) } : item);
-    setQualitySaving(true);
-    try { await saveUpdatedRecord({ ...record, results: nextResults }); }
-    finally { setQualitySaving(false); }
-  };
   const saveRoomVersion = async (version: RoomImageVersion, index: number, restore = false) => {
     if (hasStructureError(version.review)) throw new Error('该版本存在明确结构错误，请修改后重新复核。');
     if (!activeHistoryId) throw new Error('当前方案记录尚未就绪，请重新打开方案后再编辑。');
@@ -931,7 +923,7 @@ export default function WorkspacePage() {
   const project = savedProjects.find(item => item.id === projectId);
   const retryAvailable = Boolean(generationJobId && (generationProgress?.failedRooms?.length || selectedRooms.some(name => !results.slice(1).some(r => r.name === name)))
     && (!archivingThis || (archiveStatus === 'saved' && project?.versions.some(v => v.id === activeHistoryId))));
-  const quality = reportQuality(results, selectedRooms);
+  const quality = reportAvailability(results, selectedRooms);
   const reportReady = () => { if (!quality.canReport || isWorking || qualitySaving || nameSaving) return; setStage(4); window.scrollTo(0, 0); };
   return <div className="workspace-page"><div className="workspace-main">
     {!draftLoaded && stage === 1 && <p role="status">正在恢复本地草稿…</p>}
@@ -948,7 +940,7 @@ export default function WorkspacePage() {
       onFile={selectFile} onStyle={key => { setStyleOverride({ route: requestedStyle, value: key }); setSelectedStyle(key); setMatchedReference(undefined); setMatched(false); }}
       onGenerate={() => void prepareGeneration()} onReport={reportReady} onReset={reset}
       onEdit={stage === 3 && !isWorking && !qualitySaving && !nameSaving && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
-      onConfirmReview={confirmImageReview} qualityBusy={qualitySaving || nameSaving || (archivingThis && archiveStatus !== 'saved')}
+      qualityBusy={qualitySaving || nameSaving || (archivingThis && archiveStatus !== 'saved')}
       compare={cover => <PlanComparison original={imageData} render={cover} title="全屋"/>}
       resume={pendingResume && !isWorking ? resumeWithRecognition : undefined}
       retryRooms={stage === 3 && retryAvailable ? retryFailedRooms : undefined}
