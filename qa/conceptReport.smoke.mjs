@@ -7,9 +7,10 @@ import { chromium } from '@playwright/test';
 import { normalizeReview } from '../src/features/designQuality/structureReview.ts';
 const out=resolve('test-output/concept-report');await mkdir(out,{recursive:true});
 await writeFile(resolve(out,'index.html'),'<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div><script type="module" src="/test-output/concept-report/entry.tsx"></script></body></html>');
-await writeFile(resolve(out,'entry.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import WorkspacePage from '../../src/pages/WorkspacePage';import{useAppStore}from'../../src/stores/appStore';await useAppStore.getState().loadProjects();createRoot(document.getElementById('root')!).render(<MemoryRouter initialEntries={[sessionStorage.getItem('qa-route')||'/workspace']}><WorkspacePage/></MemoryRouter>);`);
+await writeFile(resolve(out,'entry.tsx'),`import '../../src/index.css';import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import WorkspacePage from '../../src/pages/WorkspacePage';import{useAppStore}from'../../src/stores/appStore';await useAppStore.getState().loadProjects();createRoot(document.getElementById('root')!).render(<MemoryRouter initialEntries={[sessionStorage.getItem('qa-route')||'/workspace']}><WorkspacePage/></MemoryRouter>);`);
 const vite=await createServer({configFile:false,root:process.cwd(),plugins:[react()],define:{'import.meta.env.VITE_BUSINESS_API_URL':JSON.stringify('/mock-backend')},server:{host:'127.0.0.1',port:0}});await vite.listen();
 const url=`http://127.0.0.1:${vite.httpServer.address().port}/test-output/concept-report/index.html`;
+let repairCalls=0, failRepair=false;
 let browser,project,analysisCalls=0,generationCalls=0,request,remoteTask,taskCreates=0,failAsset=false;const errors=[],assets=new Map();const checks=normalizeReview({checks:['space','walls','openings','connections'].map(key=>({key,status:'pass',evidence:'测试结构证据'}))});
 // Geometry and ids correspond to the supplied 1024px review plan, not a different apartment.
 const specs=[
@@ -38,7 +39,7 @@ async function newPage(route='/workspace'){
   if(path.endsWith('/assets')&&method==='POST'){
    const body=r.request().postDataBuffer();const boundary=r.request().headers()['content-type'].split('boundary=')[1];const begin=body.indexOf(Buffer.from('\r\n\r\n'))+4;const end=body.lastIndexOf(Buffer.from('\r\n--'+boundary));const id=crypto.randomUUID();assets.set(id,body.subarray(begin,end));return r.fulfill({json:{data:{id}}});
   }
-  if(path.endsWith('/content')){if(failAsset)return r.fulfill({status:503});const id=path.split('/').at(-2);const bytes=assets.get(id)||plan;return r.fulfill({contentType:bytes[0]===255?'image/jpeg':'image/png',body:bytes});}
+  if(path.endsWith('/content')){assert.equal(r.request().headers().authorization,'Bearer test');if(failAsset)return r.fulfill({status:503});const id=path.split('/').at(-2);const bytes=assets.get(id)||plan;return r.fulfill({contentType:bytes[0]===255?'image/jpeg':'image/png',body:bytes});}
   if(/\/projects\/[^/]+$/.test(path)&&method==='PUT'){project=r.request().postDataJSON();return r.fulfill({json:{data:project}});}
   if(path.endsWith('/projects'))return r.fulfill({json:{data:project?[project]:[]}});
   if(path.endsWith('/renders')){taskCreates++;return r.fulfill({json:{data:{id:'concept-task'}}});}
@@ -46,19 +47,36 @@ async function newPage(route='/workspace'){
   if(path.endsWith('/progress')){const update=r.request().postDataJSON();remoteTask={...remoteTask,stage:update.stage,totalRooms:update.totalRooms,...(update.partialResult?{result:update.partialResult}:{})};return r.fulfill({json:{data:{}}});} 
   return r.fulfill({json:{data:{}}});
  });
- await context.route('**/api/ai/analyze-floorplan',r=>{analysisCalls++;return r.fulfill({json:{analysis:'原图三间卧室、客餐厅及厨卫。',rooms}})});
+ await context.route('**/api/ai/analyze-floorplan',r=>{if(r.request().postDataJSON().localizeRooms){repairCalls++;return failRepair?r.fulfill({status:502,json:{error:'定位服务暂不可用，积分已退回'}}):r.fulfill({json:{analysis:'',rooms}})}analysisCalls++;return r.fulfill({json:{analysis:'原图三间卧室、客餐厅及厨卫。',rooms}})});
  await context.route('**/api/ai/generate',r=>{generationCalls++;request=r.request().postDataJSON();return r.fulfill({json:{type:'floorplan',analysis:'全屋概念',cover,coverReview:checks,identifiedRooms:rooms,selectedRooms:request.selectedRooms,rooms:request.selectedRooms.map(name=>({name,description:'概念效果',imageUrl:imageByRoom[name]||imageByRoom['客厅'],review:checks}))}})});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(20000);return page;
 }
 try{
  browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||'msedge'});
- let page=await newPage();await page.goto(url);await page.getByRole('button',{name:'关闭上传引导'}).click().catch(()=>{});
+ let page=await newPage();await page.goto(url);
+ const dialog=page.getByRole('dialog');await dialog.waitFor();
+ const centered=async()=>{const b=await dialog.boundingBox(), v=page.viewportSize();assert.ok(Math.abs(b.x+b.width/2-v.width/2)<2);assert.ok(Math.abs(b.y+b.height/2-v.height/2)<2);assert.ok(b.height<=v.height-30);};
+ await centered();await page.screenshot({path:resolve(out,'upload-centered.png')});
+ await page.setViewportSize({width:390,height:844});await centered();await page.screenshot({path:resolve(out,'upload-mobile.png')});
+ await page.setViewportSize({width:1440,height:1000});
  await page.locator('input[type=file]').first().setInputFiles({name:'户型.png',mimeType:'image/png',buffer:plan});
- const start=page.getByRole('button',{name:'生成全屋方案',exact:true}).first();assert.equal(await start.isEnabled(),false);
- await page.getByRole('textbox',{name:'项目名称',exact:true}).fill('滨江壹号·王先生新居');await start.click();
+ const start=page.getByRole('button',{name:'确认并分析户型',exact:true});await start.waitFor();assert.equal(await start.isEnabled(),false);
+ assert.equal(analysisCalls,0);assert.equal(generationCalls,0);
+ await page.getByRole('textbox',{name:'本次方案名称',exact:true}).fill('滨江壹号·王先生新居');
+ await centered();await page.screenshot({path:resolve(out,'setup-desktop.png')});
+ await page.setViewportSize({width:390,height:844});await centered();assert.equal(await dialog.evaluate(e=>e.scrollWidth>e.clientWidth),false);await page.screenshot({path:resolve(out,'setup-mobile.png')});
+ await page.setViewportSize({width:1440,height:1000});
+ // Closing and reopening setup must not analyze; confirmation is the only start point.
+ await page.getByRole('button',{name:'关闭上传引导'}).click();assert.equal(analysisCalls,0);
+ await page.getByRole('button',{name:'生成全屋方案',exact:true}).first().click();
+ await start.click();
  assert.equal(await page.getByRole('checkbox').count(),0);
- await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
+ await page.getByText('方案已生成，汇报已就绪',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'导出 PPT',exact:true}).count(),0);
+ await page.screenshot({path:resolve(out,'generation-ready.png')});
+ await page.getByRole('button',{name:/查看.*汇报/}).first().click();
+ await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(analysisCalls,1);assert.equal(generationCalls,1);assert.equal(project.name,'滨江壹号·王先生新居');assert.equal(project.versions[0].selectedRooms.length,4);assert.equal(project.versions[0].identifiedRooms.length,rooms.length);
  const id=project.id;
  await page.context().close();page=await newPage('/workspace?projectId='+id);await page.goto(url);
@@ -94,10 +112,29 @@ try{
  await page.getByRole('button',{name:'返回工作台',exact:true}).click();await page.context().close();
  page=await newPage('/workspace?projectId='+id);await page.goto(url);await page.getByRole('textbox',{name:'项目名称',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'项目名称',exact:true}).inputValue(),'滨江壹号·评审定稿');assert.equal(analysisCalls,1);assert.equal(generationCalls,1);
  await page.context().close();
+ // Legacy report with all bounds null: visible diagnosis, explicit repair, persistence, no regeneration.
+ project={...project,versions:project.versions.map(v=>({...v,identifiedRooms:rooms.map(r=>({...r,bounds:null}))}))};
+ page=await newPage('/workspace?projectId='+id);await page.goto(url);
+ await page.getByRole('button',{name:/查看.*汇报/}).first().click();
+ const repair=page.getByRole('button',{name:'补充分区与动线（1 积分）',exact:true});await repair.waitFor();
+ assert.ok((await page.locator('.concept-plan-status').textContent()).includes('缺少位置坐标'));
+ failRepair=true;await repair.click();await page.getByRole('alert').filter({hasText:'定位服务暂不可用'}).waitFor();
+ assert.ok(project.versions[0].identifiedRooms.every(r=>r.bounds===null));assert.equal(generationCalls,1);
+ failRepair=false;await repair.click();
+ await page.waitForFunction(()=>!document.querySelector('.concept-plan-status')?.textContent.includes('缺少位置坐标') && document.querySelectorAll('.concept-pages article').length===9);
+ assert.equal(repairCalls,2);assert.equal(generationCalls,1);assert.equal(analysisCalls,1);
+ assert.ok(project.versions[0].identifiedRooms.every(r=>r.bounds));
+ await page.context().close();page=await newPage('/workspace?projectId='+id);await page.goto(url);
+ await page.getByRole('button',{name:/查看.*汇报/}).first().click();await page.locator('#concept-page-3').waitFor();
+ assert.ok(!(await page.locator('.concept-report').textContent()).includes('缺少位置坐标'));assert.equal(repairCalls,2);
+ await page.context().close();
  // Old tasks paused at the removed scope step resume using the automatic policy.
  project={...project,id:'recovered-project',versions:[],tasks:[{id:'recovered-task',mode:'floorplan',style:'modern',prompt:'floor plan recognition',status:'generating',stage:'recognizing',startedAt:new Date().toISOString()}]};
  remoteTask={status:'RUNNING',stage:'recognizing',result:{analysis:'已识别八个空间',rooms,selectedRooms:['厨房'],scopeConfirmed:false}};
  page=await newPage('/workspace?projectId=recovered-project&taskId=recovered-task');await page.goto(url);
+ await page.getByText('方案已生成，汇报已就绪',{exact:true}).waitFor();
+ assert.equal(await page.locator('.concept-report').count(),0);
+ await page.getByRole('button',{name:/查看.*汇报/}).first().click();
  await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
  assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(request.taskId,'recovered-task');
@@ -108,10 +145,19 @@ try{
  remoteTask={status:'RUNNING',stage:'recognizing',result:{}};
  page=await newPage('/workspace?projectId=unrecognized-project&taskId=unrecognized-task');await page.goto(url);
  await page.getByRole('button',{name:'继续生成方案',exact:true}).click();
+ await page.getByText('方案已生成，汇报已就绪',{exact:true}).waitFor();
+ assert.equal(await page.locator('.concept-report').count(),0);
+ await page.getByRole('button',{name:/查看.*汇报/}).first().click();
  await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
  assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(request.taskId,'unrecognized-task');
  assert.equal(taskCreates,1);assert.equal(analysisCalls,2);assert.equal(generationCalls,3);
- assert.deepEqual(errors,[]);console.log('PASS: name required, automatic public/bedroom scope, no selection or confirmation, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, nine pages, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
+ // Uploading a new plan from a completed project remounts the setup board; the second step must survive it.
+ await page.getByRole('button',{name:'返回工作台',exact:true}).click();
+ await page.locator('input[type=file]').first().setInputFiles({name:'新户型.png',mimeType:'image/png',buffer:plan});
+ await page.getByRole('textbox',{name:'本次方案名称',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'确认并分析户型',exact:true}).isEnabled(),false);
+ assert.equal(analysisCalls,2);assert.equal(generationCalls,3);
+ assert.deepEqual(errors,[]);console.log('PASS: centered upload/setup wizard, explicit confirmation, no auto-navigation, legacy geometry repair/persistence without generation, name required, automatic public/bedroom scope, no room selection or image approval, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, nine pages, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
 }finally{await browser?.close();await vite.close()}
 

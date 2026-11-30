@@ -8,7 +8,7 @@ import { readImage, takeInspirationPlan, type PlanImageMeta } from '../services/
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAppStore, type DesignStyle } from '../stores/appStore';
-import { analyzeFloorPlan, editRoomImage, generateDesign, resumeGenerationJob, retryGenerationRooms, toSupportedImageDataUrl, type GenerationJob, type IdentifiedRoom, type PlanSource } from '../services/aiClient';
+import { localizeFloorPlan, analyzeFloorPlan, editRoomImage, generateDesign, resumeGenerationJob, retryGenerationRooms, toSupportedImageDataUrl, type GenerationJob, type IdentifiedRoom, type PlanSource } from '../services/aiClient';
 import { clearRunningSnapshot, deleteDesignHistory, listDesignHistory, loadRunningSnapshot, saveDesignHistory, saveRunningSnapshot, type DesignHistoryRecord } from '../services/designHistory';
 import { loadBudgetSnapshot } from '../services/budgetSnapshot';
 import RoomImageEditor, { type RoomImageVersion } from '../components/RoomImageEditor';
@@ -459,7 +459,7 @@ export default function WorkspacePage() {
       setRooms(identifiedRooms);
       setSelectedRooms(recoveredSelection);
       setResults(generatedResults);
-      setStage(reportAvailability(generatedResults, recoveredSelection).canReport ? 4 : 3);
+      setStage(3);
       setMessage(warning ? `部分效果图未完成：${warning}` : '');
       setWorkKind(null);
       saveReport(task.id, () => archive.save(version, nextTask));
@@ -551,9 +551,9 @@ export default function WorkspacePage() {
   }, [recoverPersistentTask, searchParams, savedProjects]);
 
   const selectFile = async (nextFile?: File) => {
-    if (!nextFile || !draftLoaded) return;
-    try { const { data, meta } = await readImage(nextFile); if (stage === 3) reset(); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setPreparedAnalysis(null); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); }
-    catch (error) { setMessage(error instanceof Error ? error.message : '图片读取失败。'); }
+    if (!nextFile || !draftLoaded) return false;
+    try { const { data, meta } = await readImage(nextFile); if (stage === 3) reset(); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setPreparedAnalysis(null); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); return true; }
+    catch (error) { setMessage(error instanceof Error ? error.message : '图片读取失败。'); return false; }
   };
   const prepareGeneration = async () => {
     if (!draftLoaded || isWorking) return;
@@ -705,7 +705,7 @@ export default function WorkspacePage() {
       })];
       setResults(generatedResults);
       setMessage(result.warning ? `部分效果图未完成：${result.warning}` : '');
-      setStage(reportAvailability(generatedResults, input.selectedRooms).canReport ? 4 : 3);
+      setStage(3);
       setWorkKind(null);
       const completedAt = new Date().toISOString();
       const versionId = taskId;
@@ -768,7 +768,7 @@ export default function WorkspacePage() {
       });
       const nextResults = [{ ...results[0], review: updated.coverReview || results[0].review }, ...results.slice(1), ...additions];
       setResults(nextResults);
-      setStage(reportAvailability(nextResults, selectedRooms).canReport ? 4 : 3);
+      setStage(3);
       setMessage(updated.warning ? `部分效果图未完成：${updated.warning}` : '');
       if (record) {
         const nextRecord = { ...record, results: nextResults, warning: updated.warning };
@@ -891,6 +891,28 @@ export default function WorkspacePage() {
   const retryAvailable = Boolean(generationJobId && (generationProgress?.failedRooms?.length || selectedRooms.some(name => !results.slice(1).some(r => r.name === name)))
     && (!archivingThis || (archiveStatus === 'saved' && project?.versions.some(v => v.id === activeHistoryId))));
   const quality = reportAvailability(results, selectedRooms);
+  const repairPlanAnnotation = async () => {
+    const resolved = await readGenerationImage(imageData);
+    let localized: IdentifiedRoom[];
+    try { localized = await localizeFloorPlan(resolved, rooms); }
+    finally { if (resolved !== imageData && resolved.startsWith('blob:')) URL.revokeObjectURL(resolved); }
+    const current = savedProjects.find(p => p.id === projectId);
+    const record = history.find(r => r.id === activeHistoryId);
+    const withGeometry = (analysis: string) => {
+      try { const parsed = JSON.parse(analysis); return parsed && Array.isArray(parsed.rooms) ? JSON.stringify({ ...parsed, rooms: localized }) : analysis; }
+      catch { return analysis; }
+    };
+    if (current) {
+      await persistWorkspaceProject({ ...current, updatedAt: new Date().toISOString(), versions: current.versions.map(v => v.id === activeHistoryId ? { ...v, identifiedRooms: localized, floorPlanAnalysis: withGeometry(v.floorPlanAnalysis || v.analysis) } : v) });
+    }
+    if (record) {
+      try { await saveDesignHistory({ ...record, rooms: localized, analysis: withGeometry(record.analysis) }); }
+      catch (error) { if (!current) throw error; setHistoryMessage('平面标注已保存到项目，但本地历史缓存更新失败。'); }
+      setHistory(items => items.map(r => r.id === record.id ? { ...r, rooms: localized, analysis: withGeometry(r.analysis) } : r));
+    }
+    setRooms(localized);
+    if (current) await loadProjects();
+  };
   const reportReady = () => { if (!quality.canReport || isWorking || qualitySaving || nameSaving) return; setStage(4); window.scrollTo(0, 0); };
   return <div className="workspace-page"><div className="workspace-main">
     {!draftLoaded && stage === 1 && <p role="status">正在恢复本地草稿…</p>}
@@ -919,7 +941,7 @@ export default function WorkspacePage() {
     {stage === 4 && quality.canReport && <ConceptReport
       projectName={project?.name || projectName || history.find(r => r.id === activeHistoryId)?.name || '未命名项目'}
       floorPlan={imageData} rooms={rooms} selectedRooms={selectedRooms} results={results}
-      style={activeStyle} onBack={() => setStage(3)} />}
+      style={activeStyle} onRepairPlan={!isWorking && !qualitySaving && !nameSaving && (!archivingThis || archiveStatus === 'saved') ? repairPlanAnnotation : undefined} onBack={() => setStage(3)} />}
     {editingRoomIndex !== null && results[editingRoomIndex + 1] && (() => { const item = results[editingRoomIndex + 1]; const versions = roomVersions(item, editingRoomIndex); const currentVersionId = item.currentVersionId || versions[versions.length - 1].id; return <RoomImageEditor key={`${activeHistoryId}-${editingRoomIndex}`} roomName={item.name} imageUrl={item.imageUrl} versions={versions} currentVersionId={currentVersionId} onClose={() => setEditingRoomIndex(null)} onGenerate={async (mask, instruction) => { const room = rooms.find(r => r.name === item.name); const roomCrop = room?.bounds ? await makeRoomReferenceCrop(imageData, room.bounds) : undefined; return editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name, floorPlan: imageData, room, roomCrop }); }} onAdopt={(version) => saveRoomVersion(version, editingRoomIndex)} onRestore={(version) => saveRoomVersion(version, editingRoomIndex, true)} />; })()}
   </div></div>;
 }

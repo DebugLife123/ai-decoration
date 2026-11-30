@@ -48,7 +48,7 @@ try {
  assert.equal(await page.getByRole('checkbox',{name:'我已对照原图核对以上问题，确认没有明显结构错误'}).count(),0);
  await page.getByRole('button',{name:'查看完整汇报'}).first().click();await page.getByRole('heading',{name:'精选空间概念方案',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelectorAll('.concept-pages article').length>0);assert.equal(await page.locator('.concept-pages article').count(),10);
- assert.ok((await page.locator('.concept-notice').textContent()).includes('卧室：结构不合格'));
+ assert.ok((await page.locator('.concept-notice').first().textContent()).includes('卧室：结构不合格'));
  assert.equal(project.versions[0].images.find(i=>i.title==='厨房').review.confirmedAt,undefined);
  await page.getByRole('button',{name:'返回工作台'}).click();
  editReview=review('fail');await edit(page);assert.equal(await page.getByRole('button',{name:'采用此版本',exact:true}).isEnabled(),false);await page.getByRole('button',{name:'关闭编辑器'}).click();

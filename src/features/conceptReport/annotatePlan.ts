@@ -3,6 +3,7 @@ import { planRoutes, traceGridPath, validBounds, zoneColors, zoneKind } from './
 
 /** Tint the uploaded drawing itself; never replace it with a generated floor plan. */
 export function annotatePlan(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D, rooms: IdentifiedRoom[]) {
+  let zoneCount = 0, routeCount = 0;
   const w = canvas.width, h = canvas.height;
   const original = context.getImageData(0, 0, w, h);
   const tint = document.createElement('canvas'); tint.width = w; tint.height = h;
@@ -11,6 +12,7 @@ export function annotatePlan(canvas: HTMLCanvasElement, context: CanvasRendering
   // More specific zones replace the public bounding area; never multiply overlapping tints.
   for (const kind of ['public', 'bedroom', 'service'] as const) for (const room of rooms) {
     const b = validBounds(room); if (!b || zoneKind(room) !== kind) continue;
+    zoneCount++;
     layer.fillStyle = zoneColors[kind]; layer.fillRect(b.x * w, b.y * h, b.width * w, b.height * h);
   }
   context.save(); context.globalCompositeOperation = 'multiply'; context.drawImage(tint, 0, 0); context.restore();
@@ -43,6 +45,7 @@ export function annotatePlan(canvas: HTMLCanvasElement, context: CanvasRendering
     });
     const segments = anchors.slice(1).map((end, i) => traceGridPath(blocked, gw, gh, anchors[i], end));
     if (segments.some(s => s.length < 2)) continue;
+    routeCount++;
     const points = segments.flat().map(n => [(n % gw + .5) * step, (Math.floor(n / gw) + .5) * step]);
     context.save(); context.strokeStyle = route.color; context.fillStyle = route.color;
     context.lineWidth = Math.max(2.5, Math.max(w, h) / 280); context.lineJoin = 'round'; context.lineCap = 'round';
@@ -50,10 +53,10 @@ export function annotatePlan(canvas: HTMLCanvasElement, context: CanvasRendering
     for (const [x, y] of points.slice(1)) context.lineTo(x, y);
     context.stroke();
     const end = points.at(-1)!, prev = points[Math.max(0, points.length - 4)];
-    const angle = Math.atan2(end[1] - prev[1], end[0] - prev[0]), size = context.lineWidth * 3;
+    const angle = Math.atan2(end[1] - prev[1], end[0] - prev[0]), size = Math.max(12, context.lineWidth * 4.5);
     context.beginPath();context.moveTo(...end as [number, number]);
     context.lineTo(end[0] - size * Math.cos(angle - .5), end[1] - size * Math.sin(angle - .5));
-    context.lineTo(end[0] - size * Math.cos(angle + .5), end[1] - size * Math.sin(angle + .5));context.closePath();context.fill();context.restore();
+    context.lineTo(end[0] - size * Math.cos(angle + .5), end[1] - size * Math.sin(angle + .5));context.closePath();context.strokeStyle = '#FFFFFF'; context.lineWidth = 1.5; context.stroke();context.fill();context.restore();
   }
   // Crop surrounding title/dimension margins only when every identified room is located.
   const known = rooms.filter(r => r.status !== 'unknown');
@@ -66,4 +69,5 @@ export function annotatePlan(canvas: HTMLCanvasElement, context: CanvasRendering
       canvas.width = crop.width; canvas.height = crop.height; context.putImageData(crop, 0, 0);
     }
   }
+  return { zoneCount, routeCount };
 }

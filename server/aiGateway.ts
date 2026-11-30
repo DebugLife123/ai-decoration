@@ -20,7 +20,7 @@ type RoomEvidence = { type: string; detail: string };
 type IdentifiedRoom = { id?: string; name: string; description: string; suggestedName?: string; confidence?: number | null; status?: 'confirmed' | 'identified' | 'unknown'; evidence?: RoomEvidence[]; adjacentTo?: string[]; bounds?: RoomBounds | null };
 type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
 type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
-type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
+type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan'; localizeRooms?: IdentifiedRoom[] };
 type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; room?: IdentifiedRoom; roomCrop?: string };
 type ImageResult = { imageUrl: string };
 type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; maxAttempts?: number };
@@ -184,12 +184,8 @@ export async function callApi(config: GatewayConfig, path: string, init: Request
 }
 
 export async function analyze(config: GatewayConfig, image: string, mode: 'photo' | 'floorplan' | 'cad', context: AiCallContext = {}) {
-  const instruction = mode === 'photo'
-    ? '分析这张现场毛坯空间照片。用简洁中文描述空间类型、现有结构、采光、主要墙面地面和不可移动元素，供室内效果图生成使用。不要虚构看不见的结构。'
-    : mode === 'cad'
-      ? '分析这张 CAD 导出的住宅平面图。识别可见墙体边界、门窗、标注、空间名称、固定设施及邻接关系，忽略图框，不得凭面积臆测功能。只输出严格 JSON，包含 rooms、walls、openings、connections、uncertainties。rooms 项包含 id、name、description、confidence、status、evidence、adjacentTo、bounds。evidence 是可见证据数组，每项为 {type:"label|fixture|adjacency|geometry",detail:"图上看到的具体依据"}；不确定的证据不得写成事实。bounds 是该房间在原图中的归一化矩形 {x,y,width,height}，左上为原点，值在 0 到 1，仅在边界可辨时返回，否则为 null；不要伪造坐标。主卧/次卧仅在房间标注或明确套卫/衣帽间关系支持时使用，否则 name 写“待确认房间（方位/特征）”，候选名称放入 suggestedName。卫生间需有洁具/排水设施或图面文字证据。confidence 为 0 到 1；status 只能 confirmed、identified、unknown；最多 20 个空间。walls、openings、connections 尽量按可见证据列出，不确定写入 uncertainties。'
-      : '分析这张住宅户型图。严格依据图面识别全部可辨空间、墙体、门窗开口、固定设施、邻接和主要动线，不清晰内容列入 uncertainties，不得猜测尺寸或结构。只输出严格 JSON，包含 rooms、walls、openings、connections、circulation、uncertainties。rooms 项包含 id、name、description、confidence、status、evidence、adjacentTo、bounds。evidence 是可见证据数组，每项为 {type:"label|fixture|adjacency|geometry",detail:"图上看到的具体依据"}。bounds 是房间在原图中的归一化矩形 {x,y,width,height}，左上为原点、值在 0 到 1，只在边界清楚时给出，否则 null，禁止估算坐标。主卧/次卧仅在房间文字标注或明确套卫/衣帽间关系支持时使用，否则 name 写“待确认房间（方位/特征）”，候选名称放入 suggestedName；不得只凭面积/采光命名。卫生间需有洁具/排水设施或文字证据。房间名称不得使用编号占位；confidence 为 0 到 1，status 只能 confirmed、identified、unknown；最多 20 个空间。';
-  const prompt = mode === 'photo' ? instruction : `${mode === 'cad' ? '分析这张 CAD 导出的住宅平面图' : '分析这张住宅户型图'}。识别图中全部文字标注的房间/区域，以及明显独立围合但未标注的房间；玄关、过道、阳台等标注区域即使开放连接也必须列出，不得遗漏或虚构。忽略图框，不猜测尺寸。只输出严格 JSON：{"rooms":[{"id":"r1","name":"原图标注名称或待确认房间（方位/特征）","description":"简短可见结构描述","confidence":0.0,"status":"confirmed|identified|unknown","evidence":[{"type":"label|fixture|adjacency|geometry","detail":"图上看到的依据"}],"adjacentTo":[],"bounds":null}],"uncertainties":[]}。卧室主次只按原图标注或明确套卫/衣帽间关系确认；否则使用待确认名称并将候选写入 suggestedName。卫生间须有洁具或文字证据。边界清楚时 bounds 用左上为原点的 0 到 1 归一化矩形 {"x":0,"y":0,"width":0,"height":0}，否则 null，不估算。最多20个空间，不要 Markdown。`;
+  const instruction = '分析这张现场毛坯空间照片。用简洁中文描述空间类型、现有结构、采光、主要墙面地面和不可移动元素，供室内效果图生成使用。不要虚构看不见的结构。';
+  const prompt = mode === 'photo' ? instruction : `${mode === 'cad' ? '分析这张 CAD 导出的住宅平面图' : '分析这张住宅户型图'}。识别图中全部文字标注的房间/区域，以及明显独立围合但未标注的房间；玄关、过道、阳台等标注区域即使开放连接也必须列出，不得遗漏或虚构。忽略图框，不猜测尺寸。只输出严格 JSON：{"rooms":[{"id":"r1","name":"原图标注名称或待确认房间（方位/特征）","description":"简短可见结构描述","confidence":0.0,"status":"confirmed|identified|unknown","evidence":[{"type":"label|fixture|adjacency|geometry","detail":"图上看到的依据"}],"adjacentTo":["r2"],"bounds":{"x":0.1,"y":0.2,"width":0.3,"height":0.4}}],"uncertainties":[]}。卧室主次只按原图标注或明确套卫/衣帽间关系确认；否则使用待确认名称并将候选写入 suggestedName。卫生间须有洁具或文字证据。bounds 必须按原图可见墙体/开放区域定位，返回相对于整张输入图片的归一化包围框 {x,y,width,height}，宽高必须大于0且不越界。图上定位不是推测实际尺寸；允许像素级近似，禁止套用示例坐标。只有确实不可定位才返回 null 并在 uncertainties 写明原因。adjacentTo 使用通过门洞或开放通道直接连通的房间 id，墙两侧相邻但不连通不算。最多20个空间，不要 Markdown。`;
   const stage = mode === 'photo' ? 'photo-analysis' : mode === 'cad' ? 'cad-plan-analysis' : 'floorplan-analysis';
   const requestId = context.requestId || crypto.randomUUID();
   const models = [...new Set([config.visionModel, ...(config.visionFallbackModels || [])].map(m => m.trim()).filter(Boolean))].slice(0, 3);
@@ -260,8 +256,39 @@ const ROOM_CATEGORY_RULES: Array<{ category: RoomCategory; pattern: RegExp }> = 
 ];
 
 function inferRoomCategory(candidate: string, description: string, evidence: RoomEvidence[]): RoomCategory {
-  const source = [candidate, description, ...evidence.map((item) => item.detail)].join(' ');
+  const named = ROOM_CATEGORY_RULES.find(rule => rule.pattern.test(candidate));
+  if (named) return named.category;
+  const source = [description, ...evidence.map((item) => item.detail)].join(' ');
   return ROOM_CATEGORY_RULES.find((rule) => rule.pattern.test(source))?.category || '功能区';
+}
+
+export function normalizedRoomBounds(raw: unknown): RoomBounds | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const number = (v: unknown) => typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  const b = { x: number(value.x), y: number(value.y), width: number(value.width), height: number(value.height) };
+  return Object.values(b).every(Number.isFinite) && b.x >= 0 && b.y >= 0 && b.width > 0 && b.height > 0 && b.x + b.width <= 1.001 && b.y + b.height <= 1.001 ? b : null;
+}
+
+/** A bounded geometry pass: keep recognition identities and never invent fallback boxes. */
+export async function localizePlanRooms(config: GatewayConfig, image: string, rooms: IdentifiedRoom[], context: AiCallContext = {}): Promise<IdentifiedRoom[]> {
+  const references = rooms.map((room, index) => ({ id: `loc_${index}`, name: room.name, description: room.description, bounds: room.bounds }));
+  const prompt = `只做原始户型图的空间定位，不设计、不重命名、不新增房间。待定位列表：${JSON.stringify(references)}。逐一根据原图墙体、门洞、文字位置返回相对于整张图片的归一化包围框，左上为原点，x/y/width/height 在0到1，宽高必须大于0且不越界。开放区域按可见功能范围定位。这里是图上坐标而不是实际尺寸，允许像素级近似，不可套用示例坐标或按列表顺序排列矩形；确实无法定位才用null并说明原因。adjacentTo只列通过可见门洞/开放通道直接连通的列表id。只输出JSON：{"rooms":[{"id":"loc_0","bounds":{"x":0.1,"y":0.2,"width":0.3,"height":0.4},"adjacentTo":["loc_1"]}],"uncertainties":[]}。必须使用列表中的id。`;
+  const payload = await callApi({ ...config, analysisTimeoutMs: Math.min(config.analysisTimeoutMs || 60_000, 60_000) }, '/chat/completions', {
+    method: 'POST', body: JSON.stringify({ model: config.visionModel, temperature: 0, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] }] }),
+  }, { ...context, operation: 'floorplan-localization', stage: 'floorplan-localization', model: config.visionModel, maxAttempts: 1 });
+  const parsed = JSON.parse(textFrom(payload).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+  if (!Array.isArray(parsed.rooms)) throw new Error('模型未返回有效的平面定位数据。');
+  return rooms.map((room, index) => {
+    const matches = parsed.rooms.filter((r: { id?: string }) => r?.id === `loc_${index}`);
+    if (matches.length !== 1) return room;
+    const geometry = matches[0];
+    const adjacentTo = Array.isArray(geometry.adjacentTo) ? geometry.adjacentTo.flatMap((ref: unknown) => {
+      const target = references.findIndex(r => r.id === ref);
+      return target >= 0 && target !== index ? [rooms[target].id || rooms[target].name] : [];
+    }) : room.adjacentTo;
+    return { ...room, bounds: normalizedRoomBounds(room.bounds) || normalizedRoomBounds(geometry.bounds), adjacentTo };
+  });
 }
 
 export function roomsFrom(text: string): IdentifiedRoom[] {
@@ -281,10 +308,7 @@ export function roomsFrom(text: string): IdentifiedRoom[] {
       const unsupportedBathroom = /^(卫生间|主卫|次卫|公卫)$/.test(candidate) && !labelEvidence && !evidence.some((item) => item.type === 'fixture' && /(洁具|马桶|坐便|洗手盆|淋浴|地漏|排水)/.test(item.detail));
       const genericModelName = !candidate || /^(空间|房间|区域)\s*\d+$/.test(candidate) || /^待确认/.test(candidate);
       const uncertain = unsupportedBedroomRank || unsupportedBathroom || genericModelName;
-      const rawBounds = room?.bounds;
-      const bounds = rawBounds && ['x', 'y', 'width', 'height'].every((key) => Number.isFinite(rawBounds[key])) && rawBounds.x >= 0 && rawBounds.y >= 0 && rawBounds.width > 0 && rawBounds.height > 0 && rawBounds.x + rawBounds.width <= 1.001 && rawBounds.y + rawBounds.height <= 1.001
-        ? { x: rawBounds.x, y: rawBounds.y, width: rawBounds.width, height: rawBounds.height }
-        : null;
+      const bounds = normalizedRoomBounds(room?.bounds);
       const category = inferRoomCategory(candidate, String(room?.description || ''), evidence);
       let categoryIndex = (categoryCounts.get(category) || 0) + 1;
       categoryCounts.set(category, categoryIndex);
@@ -484,10 +508,23 @@ function updateGenerationJobIfPresent(job: GenerationJob | undefined, updates: P
   if (job) updateGenerationJob(job, updates);
 }
 
-async function analyzeFloorPlanRequest(config: GatewayConfig, request: AnalyzeRequest, requestId?: string) {
+export async function analyzeFloorPlanRequest(config: GatewayConfig, request: AnalyzeRequest, requestId?: string) {
   if (!request.floorPlan) throw new Error('请先上传户型图。');
+  if (request.localizeRooms !== undefined) {
+    if (!Array.isArray(request.localizeRooms) || !request.localizeRooms.length || request.localizeRooms.length > 20 || request.localizeRooms.some(r => !r || typeof r.name !== 'string' || typeof r.description !== 'string')) throw new Error('待定位空间列表无效。');
+    const rooms = await localizePlanRooms(config, request.floorPlan, request.localizeRooms, { requestId });
+    if (!rooms.some((r, i) => normalizedRoomBounds(r.bounds) && !normalizedRoomBounds(request.localizeRooms![i].bounds)) && JSON.stringify(rooms.map(r => r.adjacentTo)) === JSON.stringify(request.localizeRooms.map(r => r.adjacentTo))) throw new Error('本次未获得新的有效定位或通路信息，已退回识别积分。请使用更清晰的原始图纸。');
+    return { analysis: '', rooms };
+  }
   const analysis = await analyze(config, request.floorPlan, request.source === 'cad' ? 'cad' : 'floorplan', { requestId, operation: 'floorplan-analysis' });
-  return { analysis, rooms: roomsFrom(analysis) };
+  let rooms = roomsFrom(analysis);
+  if (rooms.some(r => !normalizedRoomBounds(r.bounds))) {
+    try { rooms = await localizePlanRooms(config, request.floorPlan, rooms, { requestId }); }
+    catch { logAiEvent({ event: 'floorplan_localization_incomplete', requestId, operation: 'floorplan-analysis' }); }
+  }
+  // Persist the completed geometry in both representations, including resume paths.
+  const parsed = JSON.parse(analysis.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+  return { analysis: JSON.stringify({ ...parsed, rooms }), rooms };
 }
 
 export function createAiGatewayPlugin(env: Record<string, string>): Plugin {

@@ -12,7 +12,7 @@ export type ReportInput = {
 export type Box = { x: number; y: number; w: number; h: number };
 export type Element = Box & ({ kind: 'text'; text: string; size: number; color: string; bold?: boolean } | { kind: 'rect'; color: string; opacity?: number } | { kind: 'image'; src: string; fit?: 'contain' | 'cover'; crop?: NonNullable<IdentifiedRoom['bounds']>; alt: string });
 export type ReportSlide = { title: string; elements: Element[]; notes: string };
-export type ConceptDocument = { projectName: string; slides: ReportSlide[]; complete: boolean; missing: string[]; accepted: string[]; omitted: string[]; warnings: string[] };
+export type ConceptDocument = { projectName: string; slides: ReportSlide[]; complete: boolean; missing: string[]; accepted: string[]; omitted: string[]; warnings: string[]; planAnnotation?: { zoneCount: number; routeCount: number; missingRooms: string[] } };
 const C = { paper: '#F4F2ED', hero: '#E9E8DF', ink: '#292B28', muted: '#65685F', green: '#68775E', dark: '#292D29' };
 export const disclaimer = '概念示意，非施工依据';
 const short = (s: string, max = 100) => s.length > max ? s.slice(0, max - 1) + '…' : s;

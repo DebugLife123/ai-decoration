@@ -1,6 +1,7 @@
 import { useEffect, useRef, useId } from 'react';
 import { ArrowRight, Check, X } from 'lucide-react';
 import './FloorPlanUploadGuide.css';
+import type { DesignStyle } from '../stores/appStore';
 
 function PlanExample({ furnished }: { furnished: boolean }) {
   return <svg viewBox="0 0 320 180" role="img" aria-label={furnished ? '带床、沙发和餐桌的平面家具布置示意图' : '标出墙体、门洞与窗户的原始户型结构示意图'}>
@@ -23,11 +24,16 @@ function PlanExample({ furnished }: { furnished: boolean }) {
   </svg>;
 }
 
-export default function FloorPlanUploadGuide({ open, hasPendingFile, onClose, onContinue }: {
+export default function FloorPlanUploadGuide({ open, hasPendingFile, onClose, onContinue, setup, uploading, error }: {
   open: boolean;
   hasPendingFile: boolean;
   onClose: () => void;
   onContinue: () => void;
+  uploading?: boolean;
+  error?: string;
+  setup?: { floorPlan: string; projectName: string; onName: (name: string) => void; style: DesignStyle;
+    options: { key: DesignStyle; name: string; image: string }[]; onStyle: (style: DesignStyle) => void;
+    onConfirm: () => void; onReplace: () => void };
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -37,10 +43,31 @@ export default function FloorPlanUploadGuide({ open, hasPendingFile, onClose, on
     if (open && !element?.open) element?.showModal();
     if (!open && element?.open) element.close();
   }, [open]);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const isSetup = Boolean(setup);
+  useEffect(() => {
+    if (open && isSetup) { dialog.current?.scrollTo(0, 0); nameInput.current?.focus({ preventScroll: true }); }
+  }, [open, isSetup]);
   return <dialog ref={dialog} className="floorplan-upload-guide" aria-labelledby={titleId} aria-describedby={descriptionId}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    <div className="fug-content">
-      <button type="button" className="fug-close" aria-label="关闭上传引导" onClick={onClose}><X size={20} /></button>
+    onCancel={event => { event.preventDefault(); if (!uploading) onClose(); }}>
+    <div className="fug-content" key={setup ? 'setup' : 'upload'}>
+      <button type="button" className="fug-close" aria-label="关闭上传引导" disabled={uploading} onClick={onClose}><X size={20} /></button>
+      {setup ? <form onSubmit={event => { event.preventDefault(); if (setup.projectName.trim() && setup.projectName.trim().length <= 60) setup.onConfirm(); }}>
+        <p className="fug-eyebrow">图纸已上传 · 02 / 02</p>
+        <h2 id={titleId}>为这份新居方案定个基调</h2>
+        <p id={descriptionId} className="fug-intro">填写项目名称、选好风格，再开始第一步户型分析。</p>
+        <div className="fug-project"><img src={setup.floorPlan} alt="已上传的户型图" />
+          <div><label htmlFor={`${titleId}-name`}>项目名称</label><input ref={nameInput} id={`${titleId}-name`} aria-label="本次方案名称" required maxLength={60} placeholder="例如：滨江壹号 · 王先生新居" value={setup.projectName} onChange={e => setup.onName(e.target.value)} />
+            <button type="button" className="fug-replace" onClick={setup.onReplace}>更换图纸</button></div></div>
+        <fieldset className="fug-style-field"><legend>选择风格模板</legend><div className="fug-styles">
+          {setup.options.map(style => <button type="button" key={style.key} aria-pressed={style.key === setup.style} onClick={() => setup.onStyle(style.key)}>
+            {style.image && <img src={style.image} alt="" />}<span>{style.name}{style.key === setup.style && <Check size={16} />}</span>
+          </button>)}
+        </div><p className="fug-style-hint">上下滑动查看更多风格 · 当前：{setup.options.find(style => style.key === setup.style)?.name}</p></fieldset>
+        <p className="fug-note">自动生成：鸟瞰总览、一个公共空间及所有已识别卧室，无需逐个选择。</p>
+        <footer className="fug-footer"><p>确认后才开始分析<span>户型识别 1 积分，效果图 1 积分 / 张</span></p>
+          <button className="fug-continue" type="submit" disabled={!setup.projectName.trim() || uploading}>确认并分析户型<ArrowRight size={17} /></button></footer>
+      </form> : <>
       <p className="fug-eyebrow">上传前的小建议</p>
       <h2 id={titleId}>从一张清晰的户型图开始</h2>
       <p id={descriptionId} className="fug-intro">推荐先上传以下两类图纸，帮助识别房间、墙体与门窗。</p>
@@ -58,7 +85,9 @@ export default function FloorPlanUploadGuide({ open, hasPendingFile, onClose, on
         <span><Check size={15} />单层住宅</span><span><Check size={15} />一张完整户型</span><span><Check size={15} />墙体门窗清晰</span>
       </div>
       <p className="fug-note">建议避开复杂施工叠图、多户型拼图和模糊照片。CAD / PDF 请先导出为图片。</p>
-      <footer className="fug-footer"><p>JPG / PNG / WEBP<span>单张不超过 24 MB</span></p><button type="button" className="fug-continue" onClick={onContinue}>{hasPendingFile ? '使用已拖入的图纸' : '了解了，选择图纸'}<ArrowRight size={17} /></button></footer>
+      <footer className="fug-footer"><p>JPG / PNG / WEBP<span>单张不超过 24 MB</span></p><button type="button" className="fug-continue" disabled={uploading} onClick={onContinue}>{uploading ? '正在读取图纸…' : hasPendingFile ? '使用已拖入的图纸' : '了解了，选择图纸'}<ArrowRight size={17} /></button></footer>
+      </>}
+      {error && <p className="fug-error" role="alert">{error}</p>}
     </div>
   </dialog>;
 }

@@ -55,7 +55,7 @@ interface BoardProps {
   resume?: () => void;
   archive: ReactNode;
   extras: ReactNode;
-  onFile: (file?: File) => void;
+  onFile: (file?: File) => Promise<boolean>;
   onStyle: (style: DesignStyle) => void;
   onGenerate: () => void;
   onReport: () => void;
@@ -77,10 +77,19 @@ function ProgressMark({ complete, label }: { complete: boolean; label: string })
   );
 }
 export default function ResidentialBoard(p: BoardProps) {
-  const [uploadGuideOpen, setUploadGuideOpen] = useState(p.stage === 1 && !p.floorPlan);
+  const [uploadGuideOpen, setUploadGuideOpen] = useState(p.stage === 1 && (!p.floorPlan || Boolean(p.fileLabel)));
   const [pendingUpload, setPendingUpload] = useState<File | null>(null);
+  const [uploadStep, setUploadStep] = useState<'upload' | 'setup'>(p.stage === 1 && p.floorPlan ? 'setup' : 'upload');
+  const [uploading, setUploading] = useState(false);
+  const uploadLock = useRef(false);
+  const acceptFile = async (file?: File) => {
+    if (!file || !p.canImport || uploadLock.current) return;
+    uploadLock.current = true; setUploading(true); setUploadGuideOpen(true);
+    try { if (await p.onFile(file)) { setPendingUpload(null); setUploadStep('setup'); } }
+    finally { uploadLock.current = false; setUploading(false); }
+  };
   const closeUploadGuide = () => { setUploadGuideOpen(false); setPendingUpload(null); };
-  const openUploadGuide = () => { setPendingUpload(null); setUploadGuideOpen(true); };
+  const openUploadGuide = () => { setUploadStep('upload'); setPendingUpload(null); setUploadGuideOpen(true); };
   const input = useRef<HTMLInputElement>(null),
     picker = useRef<HTMLDialogElement>(null);
   const [selection, select] = useState<string | null>(null),
@@ -211,7 +220,7 @@ export default function ResidentialBoard(p: BoardProps) {
     </button>
   );
   const start = (
-    <button className="btn primary" disabled={!p.floorPlan || !p.projectName.trim() || p.busy} onClick={p.onGenerate}>
+    <button className="btn primary" disabled={!p.floorPlan || !p.projectName.trim() || p.busy} onClick={() => { setUploadStep('setup'); setUploadGuideOpen(true); }}>
       {p.recognizing ? '正在识别…' : '生成全屋方案'}
     </button>
   );
@@ -268,7 +277,7 @@ export default function ResidentialBoard(p: BoardProps) {
           accept="image/png,image/jpeg,image/webp"
           disabled={!p.canImport}
           onChange={(e) => {
-            p.onFile(e.target.files?.[0]);
+            void acceptFile(e.target.files?.[0]);
             e.target.value = '';
           }}
         />
@@ -305,6 +314,7 @@ export default function ResidentialBoard(p: BoardProps) {
                   ? (e) => {
                       e.preventDefault();
                       if (!p.canImport || !e.dataTransfer.files[0]) return;
+                      setUploadStep('upload');
                       setPendingUpload(e.dataTransfer.files[0]);
                       setUploadGuideOpen(true);
                     }
@@ -571,6 +581,10 @@ export default function ResidentialBoard(p: BoardProps) {
               </dialog>
             </>
           )}
+          {final && !p.busy && quality.canReport && <div className="desk-report-ready" role="status">
+            <CircleCheck size={22} /><div><strong>{quality.complete ? '方案已生成，汇报已就绪' : '已有图片可汇报'}</strong>
+              <p>{quality.complete ? '可以先查看效果图，再点击下方按钮进入汇报。无需逐张勾选。' : '部分空间尚未完成，可先查看概念汇报，或重试未完成空间。'}</p></div>
+          </div>}
           <div className="aside-action">{final ? report : setup ? start : null}</div>
           {p.archive}
           {p.issue && (
@@ -600,11 +614,14 @@ export default function ResidentialBoard(p: BoardProps) {
       </div>
       {p.extras}
       <FloorPlanUploadGuide open={uploadGuideOpen} hasPendingFile={Boolean(pendingUpload)} onClose={closeUploadGuide}
+        uploading={uploading} error={p.issue}
+        setup={uploadStep === 'setup' && p.floorPlan ? { floorPlan: p.floorPlan, projectName: p.projectName, onName: p.onProjectName,
+          style: p.style.key, options: p.options, onStyle: p.onStyle,
+          onConfirm: () => { if (!uploading && !p.busy) { closeUploadGuide(); p.onGenerate(); } },
+          onReplace: () => { setUploadStep('upload'); input.current?.click(); } } : undefined}
         onContinue={() => {
-          if (!p.canImport) { closeUploadGuide(); return; }
-          const file = pendingUpload;
-          closeUploadGuide();
-          if (file) p.onFile(file);
+          if (!p.canImport) return;
+          if (pendingUpload) void acceptFile(pendingUpload);
           else input.current?.click();
         }} />
     </section>

@@ -1,3 +1,4 @@
+import { validBounds, zoneKind } from './planAnalysis';
 import { annotatePlan } from './annotatePlan';
 import type { ConceptDocument, Element, ReportInput } from './document';
 import { buildConceptDocument } from './document';
@@ -51,7 +52,13 @@ export async function prepareDocument(input: ReportInput): Promise<ConceptDocume
         const { c, context } = canvas(Math.max(1, Math.round(sw * scale)), Math.max(1, Math.round(sh * scale)));
         context.fillStyle = '#F4F2ED'; context.fillRect(0, 0, c.width, c.height);
         context.drawImage(im, (b?.x || 0) * im.naturalWidth, (b?.y || 0) * im.naturalHeight, sw, sh, 0, 0, c.width, c.height);
-        if (slide.title === '平面图解析' && e.src === input.floorPlan) annotatePlan(c, context, input.rooms);
+        if (slide.title === '平面图解析' && e.src === input.floorPlan) {
+          const counts = annotatePlan(c, context, input.rooms);
+          const missingRooms = input.rooms.filter(room => zoneKind(room) && !validBounds(room)).map(room => room.name);
+          doc.planAnnotation = { ...counts, missingRooms };
+          const note = slide.elements.find(element => element.kind === 'text' && element.y === 812);
+          if (note?.kind === 'text') note.text = `已标注 ${counts.zoneCount} 个区域、${counts.routeCount} 条动线。${missingRooms.length ? '部分区域缺少有效定位，可在汇报上方补全。' : ''}${!counts.routeCount ? '未找到可核实的图上通路，暂不画箭头。' : '箭头依据识别连接避让墙线。'}`;
+        }
         return c.toDataURL('image/png');
       })());
       e.src = await processed.get(key)!; delete e.crop;
