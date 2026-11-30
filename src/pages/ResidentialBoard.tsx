@@ -2,7 +2,7 @@ import { isReviewAccepted, reportQuality, reviewLabel, type StructureReview } fr
 import StructureReviewPanel from '../components/StructureReviewPanel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DesignStyle } from '../stores/appStore';
-import type { GenerationJob } from '../services/aiClient';
+import type { IdentifiedRoom, GenerationJob } from '../services/aiClient';
 import {
   Upload,
   FileText,
@@ -35,6 +35,12 @@ interface BoardProps {
   recoverable: boolean;
   reconnect: (() => void) | null;
   projectName: string;
+  onProjectName: (name: string) => void;
+  onSaveProjectName?: () => Promise<void>;
+  nameSaving?: boolean;
+  identifiedRooms: IdentifiedRoom[];
+  scopeReady?: boolean;
+  onToggleRoom: (name: string) => void;
   floorPlan: string;
   fileLabel?: string;
   style: Style;
@@ -144,14 +150,14 @@ export default function ResidentialBoard(p: BoardProps) {
     if (final && !p.busy)
       return failed.length
         ? `${done} 个空间已完成，${failed.join('、')}未生成。`
-        : quality.complete ? '全屋方案已通过结构验收，可以打开完整汇报。' : '出图已结束，部分图片待确认或需修改。';
+        : quality.complete ? '本次概念方案已完成，可打开汇报；未选空间未生成独立效果图。' : '出图已结束，部分图片待确认或需修改。';
     if (final && p.busy) return '正在重试未完成的空间，已有图纸可以继续查看。';
     if (phase === 'queued') return '任务已进入生成队列。';
     if (phase === 'plan-analysis') return '正在核对户型结构。';
     if (phase === 'room-review' && currentRoom) return `正在复核${currentRoom}效果图 · 已完成 ${done}/${total} 个空间`;
-    if (phase === 'cover-generation') return `已识别 ${total} 个空间，正在生成全屋总览。`;
+    if (phase === 'cover-generation') return `选定 ${total} 个重点空间，正在生成全屋总览。`;
     if (images.size) return `${latest || arrived.at(-1)}已出图 · 已完成 ${done}/${total} 个空间`;
-    return total ? `已识别 ${total} 个空间，正在准备出图。` : '正在读取生成任务。';
+    return total ? `选定 ${total} 个重点空间，正在准备出图。` : '正在读取生成任务。';
   }
   const cover = images.get(coverName);
   const name = selection && images.has(selection) ? selection : cover ? coverName : arrived[0];
@@ -171,13 +177,13 @@ export default function ResidentialBoard(p: BoardProps) {
     {
       title: '识别原始户型',
       done: identified,
-      note: identified ? `已识别 ${total} 个空间` : '读取墙体、门窗与房间分隔',
+      note: identified ? `已识别 ${p.identifiedRooms.length} 个空间，选定 ${total} 个出图` : '读取墙体、门窗与房间分隔',
     },
     { title: '生成全屋总览', done: !!cover, note: cover ? '全屋效果图已返回' : '依据户型建立全屋视图' },
     {
       title: '生成空间效果图',
       done: total > 0 && done >= total,
-      note: total ? `${done} / ${total} 个空间已出图` : '按识别到的空间逐一出图',
+      note: total ? `${done} / ${total} 个空间已出图` : '仅生成确认的重点空间',
     },
     {
       title: '完成结构验收',
@@ -207,8 +213,8 @@ export default function ResidentialBoard(p: BoardProps) {
     </button>
   );
   const start = (
-    <button className="btn primary" disabled={!p.floorPlan || p.busy} onClick={p.onGenerate}>
-      开始生成
+    <button className="btn primary" disabled={!p.floorPlan || !p.projectName.trim() || p.busy || (p.scopeReady && !p.rooms.length)} onClick={p.onGenerate}>
+      {p.recognizing ? '正在识别…' : p.scopeReady ? '确认范围并生成方案' : '识别户型并选择空间'}
     </button>
   );
   const note = setup
@@ -449,6 +455,10 @@ export default function ResidentialBoard(p: BoardProps) {
             <h2>设计方案信息</h2>
             <small>当前项目</small>
           </div>
+          <label className="desk-project-name">项目名称 <span>用于汇报首页</span>
+            <input aria-label="项目名称" value={p.projectName} maxLength={60} placeholder="例如：滨江壹号·王先生新居" disabled={p.busy || p.nameSaving} onChange={e => p.onProjectName(e.target.value)} />
+          </label>
+          {p.onSaveProjectName && <button className="btn" disabled={p.busy || p.nameSaving || !p.projectName.trim()} onClick={() => void p.onSaveProjectName?.()}>保存项目名称</button>}
           <div className="stylecard">
             {photo && <img src={photo} alt={p.matched ? '同款风格参考' : '风格参考'} />}
             <div>
@@ -465,10 +475,17 @@ export default function ResidentialBoard(p: BoardProps) {
             <dt>项目名称</dt>
             <dd>{p.projectName}</dd>
             <dt>设计范围</dt>
-            <dd>全屋设计</dd>
+            <dd>全屋分析 · 精选空间展示</dd>
             <dt>户型依据</dt>
             <dd>{p.floorPlan ? '已上传平面图' : '待上传'}</dd>
           </dl>
+          {setup && <section className="desk-render-scope">
+            <h3>{p.scopeReady ? '确认本次出图范围' : '默认重点空间'}</h3>
+            <p>全屋鸟瞰必选；默认选客餐厅中的主要空间与卧室。玄关、厨卫等保留平面与功能说明，不默认出图。</p>
+            {p.scopeReady && <><p role="status">识别 {p.identifiedRooms.length} 个空间，选中 {p.rooms.length} 个重点空间。请核对名称和功能；独立客厅、餐厅不会强行合并。</p>
+              {p.identifiedRooms.map(room => <label key={room.name}><input type="checkbox" checked={p.rooms.includes(room.name)} onChange={() => p.onToggleRoom(room.name)} />{room.name}{room.status === 'unknown' ? '（功能待核对）' : ''}</label>)}
+              {!p.rooms.length && <p>请选择至少一个需要效果图的空间。</p>}</>}
+          </section>}
           <hr />
           <div className="paneltitle">
             <h2>生成进度</h2>
@@ -567,7 +584,7 @@ export default function ResidentialBoard(p: BoardProps) {
           )}
           {p.resume && (
             <button className="desk-primary wide" onClick={p.resume}>
-              继续识别并生成
+              继续识别并确认范围
             </button>
           )}
           {p.retryRooms && (

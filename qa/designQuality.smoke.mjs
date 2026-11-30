@@ -48,7 +48,7 @@ try {
  await page.screenshot({path:resolve(out,'pending-desktop.png'),fullPage:true});
  await page.getByRole('checkbox',{name:'我已对照原图核对以上问题，确认没有明显结构错误'}).check();await page.getByRole('button',{name:'确认并允许纳入汇报'}).click();await page.locator('.structure-review-panel').getByText('已人工确认',{exact:true}).waitFor({timeout:5000}).catch(async e=>{console.log((await page.locator('body').innerText()).slice(-4000));throw e;});assert.ok(project.versions[0].images.find(i=>i.title==='厨房').review.confirmedAt);
  await page.context().close();page=await newPage();await page.goto(url);await selectRoom(page,'厨房');await page.locator('.structure-review-panel').getByText('已人工确认',{exact:true}).waitFor();
- await page.getByRole('button',{name:'查看已验收汇报'}).first().click();await page.getByRole('heading',{name:'已验收空间方案',exact:true}).waitFor();assert.equal(await page.locator('.report-room').count(),2);assert.equal(await page.locator('.report-room').filter({hasText:'卧室'}).count(),0);await page.getByRole('button',{name:'返回工作台'}).click();
+ await page.getByRole('button',{name:'查看已验收汇报'}).first().click();await page.getByRole('heading',{name:'已验收空间方案',exact:true}).waitFor();await page.waitForFunction(()=>document.querySelectorAll('.concept-pages article').length>0);assert.equal(await page.locator('.concept-pages article').count(),10);assert.ok((await page.locator('.concept-notice').innerText()).includes('尚缺合格图片：卧室'));await page.getByRole('button',{name:'返回工作台'}).click();
  editReview=review('fail');await edit(page);assert.equal(await page.getByRole('button',{name:'采用此版本',exact:true}).isEnabled(),false);await page.getByRole('button',{name:'关闭编辑器'}).click();
  editReview=unknownReview('编辑后需重新确认');await edit(page);rejectUpload=true;await page.getByRole('button',{name:'采用此版本',exact:true}).click();await page.getByText('测试：资产上传失败',{exact:true}).waitFor();assert.equal(project.versions[0].images.find(i=>i.title==='客厅').review.status,'pass');
  await page.getByRole('button',{name:'采用此版本',exact:true}).click();await page.getByRole('button',{name:'生成编辑候选'}).waitFor();await page.getByRole('button',{name:'关闭编辑器'}).click();
@@ -64,3 +64,4 @@ try {
  assert.equal(resumed.cover,'saved-cover');assert.equal(resumed.coverReview.status,'unverified');assert.equal(resumed.rooms[1].review.status,'check');assert.equal(resumed.selectedRooms.length,3);
  assert.deepEqual(errors,[]);console.log('PASS: report filtering, rejected-image gate, explicit confirmation, cross-session persistence, edit rejection, failed upload safety, edit review invalidation, version restore, mobile layout, incremental task recovery.');
 } finally {await browser?.close();await vite.close();}
+

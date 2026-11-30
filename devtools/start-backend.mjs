@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadEnv } from 'vite';
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const config = loadEnv('development', root, '');
-const backendKeys = /^(CREDIT_GATEWAY_SECRET|JWT_SECRET|SERVER_PORT|CORS_ALLOWED_ORIGINS|APP_UPLOAD_DIR|DATABASE_.*|ADMIN_BOOTSTRAP_.*)$/;
+const config = parseEnv(readFileSync(new URL('../.env', import.meta.url), 'utf8'));
+const backendKeys = /^(CREDIT_GATEWAY_SECRET|APP_DEMO_LOGIN_ENABLED|APP_DEMO_PASSWORD|JWT_SECRET|SERVER_PORT|CORS_ALLOWED_ORIGINS|APP_UPLOAD_DIR|DATABASE_.*|ADMIN_BOOTSTRAP_.*)$/;
 const backendEnv = Object.fromEntries(Object.entries(config).filter(([key]) => backendKeys.test(key)));
 const env = {
   ...process.env,
@@ -25,3 +25,4 @@ const child = spawn(process.platform === 'win32' ? 'mvn.cmd' : 'mvn', ['spring-b
 });
 child.on('error', error => { console.error(`Backend launch failed: ${error.message}`); process.exitCode = 1; });
 child.on('exit', code => { process.exitCode = code ?? 1; });
+

@@ -10,6 +10,7 @@ import './ReferenceTheme.css';
 
 type NavItem = { path: string; label: string; detail?: string; icon?: ReactNode };
 const creationItems: NavItem[] = [
+  { path: '/floorplan-recognition', label: '户型识别生成', detail: '从户型图到全屋装修汇报', icon: <LayoutDashboard /> },
   { path: '/workspace', label: '设计工作台', detail: '从空间灵感到设计方案', icon: <WandSparkles /> },
   { path: '/canvas', label: '空间设计画布', detail: '自由编排你的空间创意', icon: <Layers /> },
 ];

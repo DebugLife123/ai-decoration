@@ -46,3 +46,7 @@ npm run build
 npm run lint
 node --experimental-strip-types --test server/aiGateway.test.mjs src/services/aiClient.test.mjs
 ```
+
+## 户型识别生成
+
+AI 创作栏目新增独立的五节点工作流：户型分析、统一设计规划、分空间生图、质量复核与装修汇报。支持用户确认不确定结果，以及 PPT/PDF 导出。配置、接口、运行限制及测试说明见 docs/floorplan-recognition-workflow.md。

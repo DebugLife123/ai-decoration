@@ -879,3 +879,10 @@
     opacity: 0.35;
   }
 }
+.desk-project-name { display: grid; gap: 8px; margin: 16px 0; font-size: 13px; font-weight: 600; }
+.desk-project-name span { font-size: 11px; font-weight: 400; color: #74766f; }
+.desk-project-name input { width: 100%; min-width: 0; padding: 11px; border: 1px solid #d8d8cf; border-radius: 8px; background: #fff; }
+.desk-render-scope { margin-top: 20px; font-size: 12px; }
+.desk-render-scope h3 { font-size: 14px; }
+.desk-render-scope p { margin: 8px 0; line-height: 1.7; color: #74766f; }
+.desk-render-scope label { display: flex; align-items: center; gap: 8px; padding: 7px 0; }

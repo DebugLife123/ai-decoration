@@ -1,4 +1,7 @@
-import { confirmReview, hasStructureError, reportQuality, reviewLabel, type StructureReview } from '../features/designQuality/structureReview';
+import { scopeDraftKey, loadScopeDraft, saveScopeDraft, clearScopeDraft } from '../features/conceptReport/scopeDraft';
+import ConceptReport from '../features/conceptReport/ConceptReport';
+import { defaultRenderRooms, validProjectName } from '../features/conceptReport/scope';
+import { confirmReview, hasStructureError, reportQuality, type StructureReview } from '../features/designQuality/structureReview';
 import { catalogDirections } from '../features/styleLibrary/catalogDirections';
 import { readImage, takeInspirationPlan, type PlanImageMeta } from '../services/inspirationPlan';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
@@ -75,10 +78,6 @@ function makeRoomReferenceCrop(source: string, bounds: NonNullable<IdentifiedRoo
   });
 }
 
-function Icon({ name }: { name: 'arrow' | 'upload' | 'file' | 'spark' | 'check' | 'refresh' | 'close' }) {
-  const paths = { arrow: <><path d="M5 12h14M13 6l6 6-6 6" /></>, upload: <><path d="M12 16V4m0 0L7 9m5-5 5 5" /><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" /></>, file: <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v5h5M9 13h6M9 17h5" /></>, spark: <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" />, check: <path d="m5 12 4 4L19 6" />, refresh: <><path d="M20 11a8 8 0 1 0 1 4" /><path d="M20 5v6h-6" /></>, close: <path d="m6 6 12 12M18 6 6 18" /> };
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
-}
 
 function PlanComparison({ original, render, title }: { original: string; render: string; title: string }) {
   const [position, setPosition] = useState(50);
@@ -136,6 +135,9 @@ export default function WorkspacePage() {
   const [sourceOverride, setSourceOverride] = useState<{ route: PlanSource; value: PlanSource } | null>(null);
   const sourceType = sourceOverride?.route === routeSourceType ? sourceOverride.value : routeSourceType;
   const [stage, setStage] = useState<Stage>(1);
+  const [projectName, setProjectName] = useState('');
+  const [preparedAnalysis, setPreparedAnalysis] = useState<GenerationInput | null>(null);
+  const [nameSaving, setNameSaving] = useState(false);
   const [file, setFile] = useState<UploadedFile | null>(null);
   const [imageData, setImageData] = useState('');
   const [imageMeta, setImageMeta] = useState<PlanImageMeta | null>(null);
@@ -156,6 +158,7 @@ export default function WorkspacePage() {
   const [taskRecoveryError, setTaskRecoveryError] = useState('');
   /** A resume that still needs a fresh recognition pass before it can continue. */
   const [pendingResume, setPendingResume] = useState<{ project: Project; task: GenerationTask; floorPlan: string; source: PlanSource } | null>(null);
+  const [scopeTask, setScopeTask] = useState<{ project: Project; task: GenerationTask } | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const recoveryTaskRef = useRef<string | null>(null);
   /** Task started by this tab; keeps the mount-recovery effect from hijacking a live run. */
@@ -228,6 +231,39 @@ export default function WorkspacePage() {
   const budgetSnapshot = useMemo(() => loadBudgetSnapshot(authUserId), [authUserId]);
   const hasRouteTemplate = searchParams.has('template') || searchParams.has('style');
 
+  const [draftKey] = useState(() => scopeDraftKey(authUserId, `${routeSourceType}:${requestedStyle || ''}`));
+  const [restoreDraft] = useState(() => !searchParams.has('projectId') && !searchParams.has('taskId') && !searchParams.has('upload') && !readActiveGeneration());
+  const [draftLoaded, setDraftLoaded] = useState(!restoreDraft);
+  useEffect(() => {
+    let cancelled = false;
+    if (!restoreDraft) return;
+    loadScopeDraft(draftKey).then(draft => {
+      if (cancelled || !draft) return;
+      setProjectName(draft.projectName); setImageData(draft.floorPlan); setImageMeta(draft.imageMeta); setFile(draft.file);
+      setPreparedAnalysis(draft.analysis); setRooms(draft.analysis?.rooms || []); setSelectedRooms(draft.selectedRooms);
+      setStyleOverride({ route: requestedStyle, value: draft.style }); setSelectedStyle(draft.style);
+      setSourceOverride({ route: routeSourceType, value: draft.source }); setMatched(draft.matched); setMatchedReference(draft.reference);
+    }).catch(() => { if (!cancelled) setMessage('未能读取本地草稿，请重新上传图纸。'); })
+      .finally(() => { if (!cancelled) setDraftLoaded(true); });
+    return () => { cancelled = true; };
+  }, [draftKey, restoreDraft, requestedStyle, routeSourceType, setSelectedStyle]);
+  useEffect(() => {
+    if (!draftLoaded || stage !== 1 || !imageData) return;
+    void saveScopeDraft(draftKey, { projectName, floorPlan: imageData, imageMeta, file, analysis: preparedAnalysis,
+      selectedRooms, style: workflowStyle, source: sourceType, matched, reference: matchedReference })
+      .catch(() => setMessage('当前选择尚未保存到本地，请勿刷新；仍可继续生成。'));
+  }, [draftLoaded, draftKey, stage, imageData, imageMeta, file, projectName, preparedAnalysis, selectedRooms, workflowStyle, sourceType, matched, matchedReference]);
+  useEffect(() => {
+    if (stage !== 1 || !scopeTask || !preparedAnalysis) return;
+    const taskId = scopeTask.task.id;
+    void saveRunningSnapshot({ id: taskId, taskId, projectId: scopeTask.project.id, style: workflowStyle, source: sourceType,
+      floorPlan: imageData, analysis: preparedAnalysis.analysis, rooms: preparedAnalysis.rooms, selectedRooms,
+      stage: 'awaiting-scope', progress: 15, completedRooms: 0, totalRooms: selectedRooms.length, updatedAt: new Date().toISOString() })
+      .catch(() => setMessage('本次范围尚未保存，请勿刷新。'));
+  }, [stage, scopeTask, preparedAnalysis, selectedRooms, workflowStyle, sourceType, imageData]);
+
+
+
   useEffect(() => {
     void listDesignHistory().then(records => setHistory(current => [...current, ...records.filter(record => !current.some(item => item.id === record.id))])).catch((error: unknown) => {
       setHistoryMessage(error instanceof Error ? error.message : '读取本地方案记录失败。');
@@ -245,13 +281,14 @@ export default function WorkspacePage() {
     if (!project || !version || openedVersion.current === `${project.id}:${version.id}`) return;
     openedVersion.current = `${project.id}:${version.id}`;
     const record: DesignHistoryRecord = {
-      id: version.id, name: `${project.name} · ${new Date(version.createdAt).toLocaleDateString('zh-CN')}`, createdAt: version.createdAt,
+      id: version.id, name: project.name, createdAt: version.createdAt,
       style: version.style, source: version.source || 'floorplan', floorPlan: project.floorPlanUrl || '', analysis: version.floorPlanAnalysis || version.analysis,
       rooms: version.identifiedRooms || [], selectedRooms: version.selectedRooms || [], warning: version.warning,
       generationJobId: version.taskId,
       results: [{ name: '全屋总览', imageUrl: version.coverImageUrl, review: version.coverReview }, ...version.images.map((image) => ({ name: image.title, imageUrl: image.imageUrl, review: image.review, versions: image.versions, currentVersionId: image.currentVersionId }))],
     };
     setProjectId(project.id);
+    setProjectName(project.name);
     setFile(null);
     setImageData(record.floorPlan);
     setRooms(record.rooms);
@@ -273,6 +310,7 @@ export default function WorkspacePage() {
     if (recoveryTaskRef.current === task.id) return;
     recoveryTaskRef.current = task.id;
     setProjectId(project.id);
+    setProjectName(project.name);
     setImageData(project.floorPlanUrl || '');
     setStyleOverride({ route: requestedStyle, value: task.style });
     setSelectedStyle(task.style);
@@ -334,9 +372,9 @@ export default function WorkspacePage() {
         const remoteRooms = Array.isArray(partial.rooms) && partial.rooms.length ? partial.rooms as IdentifiedRoom[] : null;
         const remoteAnalysis = typeof partial.analysis === 'string' ? partial.analysis : '';
         const cached: GenerationInput | null = remoteAnalysis && remoteRooms?.length
-          ? { analysis: remoteAnalysis, rooms: remoteRooms, selectedRooms: remoteRooms.map((room) => room.name) }
+          ? { analysis: remoteAnalysis, rooms: remoteRooms, selectedRooms: snapshot?.stage === 'awaiting-scope' && partial.scopeConfirmed !== true ? snapshot.selectedRooms : Array.isArray(partial.selectedRooms) ? partial.selectedRooms as string[] : snapshot?.selectedRooms || defaultRenderRooms(remoteRooms) }
           : snapshot?.analysis && snapshot.rooms?.length
-            ? { analysis: snapshot.analysis, rooms: snapshot.rooms, selectedRooms: snapshot.selectedRooms?.length ? snapshot.selectedRooms : snapshot.rooms.map((room) => room.name) }
+            ? { analysis: snapshot.analysis, rooms: snapshot.rooms, selectedRooms: snapshot.selectedRooms || defaultRenderRooms(snapshot.rooms) }
             : null;
         if (!cached) {
           if (!isActive()) return;
@@ -346,7 +384,15 @@ export default function WorkspacePage() {
           setTaskRecoveryError('上次识别还没有完成。继续会重新识别户型空间，并消耗 1 积分。');
           return;
         }
-        await updatePersistentGenerationTask(task.id, { stage: 'generating', progress: 20, message: '户型空间识别完成，正在准备全屋效果图', completedRooms: 0, totalRooms: cached.rooms.length, partialResult: { analysis: cached.analysis, rooms: cached.rooms } });
+        const scopeConfirmed = partial.scopeConfirmed === true || (partial.scopeConfirmed !== false && snapshot?.stage !== 'awaiting-scope'
+          && (Array.isArray(partial.selectedRooms) || !!snapshot?.selectedRooms?.length));
+        if (!scopeConfirmed || !cached.selectedRooms.length) {
+          setPreparedAnalysis(cached); setRooms(cached.rooms); setSelectedRooms(cached.selectedRooms);
+          setScopeTask({ project, task }); setStage(1); setWorkKind(null);
+          setMessage('已恢复户型识别，请确认本次出图范围后继续。');
+          return;
+        }
+        await updatePersistentGenerationTask(task.id, { stage: 'generating', progress: 20, message: '户型空间识别完成，正在准备全屋效果图', completedRooms: 0, totalRooms: cached.selectedRooms.length, partialResult: { analysis: cached.analysis, rooms: cached.rooms, selectedRooms: cached.selectedRooms } });
         setRooms(cached.rooms);
         setSelectedRooms(cached.selectedRooms);
         const runGeneration = generatePlanRef.current;
@@ -432,7 +478,7 @@ export default function WorkspacePage() {
       setWorkKind(null);
       saveReport(task.id, () => archive.save(version, nextTask));
       const record: DesignHistoryRecord = {
-        id: version.id, name: `${styleOptions.find((style) => style.key === task.style)?.name || task.style} · ${new Date(completedAt).toLocaleDateString('zh-CN')}`,
+        id: version.id, name: project.name,
         createdAt: completedAt, style: task.style, source, floorPlan: project.floorPlanUrl || '', analysis: result.analysis,
         rooms: identifiedRooms, selectedRooms: recoveredSelection, warning, generationJobId: result.jobId || task.id, results: generatedResults,
       };
@@ -468,21 +514,20 @@ export default function WorkspacePage() {
     setWorkKind('recognizing');
     try {
       const analysis = await analyzeFloorPlan(pending.floorPlan, pending.source);
+      const selected = defaultRenderRooms(analysis.rooms);
       await updatePersistentGenerationTask(pending.task.id, {
-        stage: 'generating', progress: 20, message: '户型空间识别完成，正在准备全屋效果图',
-        completedRooms: 0, totalRooms: analysis.rooms.length,
-        partialResult: { analysis: analysis.analysis, rooms: analysis.rooms },
+        stage: 'recognizing', progress: 15, message: '等待确认本次出图范围',
+        completedRooms: 0, totalRooms: selected.length,
+        partialResult: { analysis: analysis.analysis, rooms: analysis.rooms, selectedRooms: selected, scopeConfirmed: false },
       });
-      setRooms(analysis.rooms);
-      setSelectedRooms(analysis.rooms.map((room) => room.name));
-      const runGeneration = generatePlanRef.current;
-      if (!runGeneration) throw new Error('生成工作流尚未准备好，请稍后重试。');
-      await runGeneration(
-        { analysis: analysis.analysis, rooms: analysis.rooms, selectedRooms: analysis.rooms.map((room) => room.name) },
-        pending.task.id,
-        pending.project,
-        { floorPlan: pending.floorPlan, source: pending.source, style: pending.task.style },
-      );
+      await saveRunningSnapshot({ id: pending.task.id, taskId: pending.task.id, projectId: pending.project.id,
+        style: pending.task.style, source: pending.source, floorPlan: pending.floorPlan,
+        analysis: analysis.analysis, rooms: analysis.rooms, selectedRooms: selected, stage: 'awaiting-scope',
+        progress: 15, completedRooms: 0, totalRooms: selected.length, updatedAt: new Date().toISOString() });
+      setPreparedAnalysis({ ...analysis, selectedRooms: selected }); setRooms(analysis.rooms); setSelectedRooms(selected);
+      setScopeTask({ project: pending.project, task: pending.task });
+      setStage(1); setWorkKind(null); activeTaskRef.current = null;
+      setMessage('识别已完成，请确认重点出图空间后继续；尚未调用生图。');
     } catch (error) {
       clearActiveGeneration(pending.task.id);
       setWorkKind(null);
@@ -525,28 +570,65 @@ export default function WorkspacePage() {
   }, [recoverPersistentTask, searchParams, savedProjects]);
 
   const selectFile = async (nextFile?: File) => {
-    if (!nextFile) return;
-    try { const { data, meta } = await readImage(nextFile); if (stage === 3) reset(); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); }
+    if (!nextFile || !draftLoaded) return;
+    try { const { data, meta } = await readImage(nextFile); if (stage === 3 || scopeTask) reset(); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setPreparedAnalysis(null); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); }
     catch (error) { setMessage(error instanceof Error ? error.message : '图片读取失败。'); }
+  };
+  const prepareGeneration = async () => {
+    if (!draftLoaded || isWorking) return;
+    try { validProjectName(projectName); } catch (error) { setMessage((error as Error).message); return; }
+    if (!imageData) { setMessage('请先上传户型图片。'); return; }
+    if (preparedAnalysis) {
+      if (!selectedRooms.length) { setMessage('请至少选择一个重点空间；功能不明的空间请先核对。'); return; }
+      await runRecognition(imageData, imageMeta, matchedReference);
+      return;
+    }
+    setWorkKind('recognizing'); setMessage('');
+    try {
+      const result = await analyzeFloorPlan(imageData, sourceType, imageMeta || undefined);
+      if (!mountedRef.current) return;
+      const selected = defaultRenderRooms(result.rooms);
+      setRooms(result.rooms); setSelectedRooms(selected);
+      setPreparedAnalysis({ ...result, selectedRooms: selected });
+    } catch (error) { setMessage(error instanceof Error ? error.message : '户型识别失败，请重试。'); }
+    finally { setWorkKind(null); }
+  };
+  const renameProject = async () => {
+    if (nameSaving || qualitySaving || (archiveState?.id === generationJobId && archiveState?.status !== 'saved')) return;
+    setMessage(''); setNameSaving(true);
+    try {
+      const name = validProjectName(projectName);
+      const current = savedProjects.find(p => p.id === projectId);
+      if (current) { await persistWorkspaceProject({ ...current, name, updatedAt: new Date().toISOString() }); await loadProjects(); }
+      const versionIds = new Set([activeHistoryId, ...(current?.versions.map(v => v.id) || [])]);
+      const records = history.filter(r => versionIds.has(r.id));
+      await Promise.all(records.map(record => saveDesignHistory({ ...record, name })));
+      setHistory(h => h.map(r => versionIds.has(r.id) ? { ...r, name } : r));
+      setProjectName(name);
+    } catch (error) { setMessage(error instanceof Error ? error.message : '名称保存失败'); }
+    finally { setNameSaving(false); }
   };
   const runRecognition = async (planImage = imageData, meta = imageMeta, styleReferenceImage?: string) => {
     if (!planImage) { setMessage('请先上传户型图片。'); return; }
+    try { validProjectName(projectName); } catch (error) { setMessage((error as Error).message); return; }
     setStage(2); setWorkKind('submitting'); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setMessage('');
     const now = new Date().toISOString();
-    const persistentProjectId = newId();
-    let taskId = newId();
+    const persistentProjectId = scopeTask?.project.id || newId();
+    let taskId = scopeTask?.task.id || newId();
     let task: GenerationTask = { id: taskId, mode: 'floorplan', style: workflowStyle, prompt: `${sourceType} floor plan recognition and whole-home generation`, status: 'generating', stage: 'recognizing', startedAt: now };
-    const project: Project = { id: persistentProjectId, name: `${activeStyle.name}全屋方案`, spaceType: sourceType === 'cad' ? 'CAD 全屋设计' : '户型图全屋设计', style: workflowStyle, createdAt: now, updatedAt: now, status: 'generating', floorPlanUrl: planImage, photoUrls: [], versions: [], tasks: [], materialIds: [] };
+    const project: Project = { ...scopeTask?.project, id: persistentProjectId, name: validProjectName(projectName), spaceType: sourceType === 'cad' ? 'CAD 全屋设计' : '户型图全屋设计', style: workflowStyle, createdAt: scopeTask?.project.createdAt || now, updatedAt: now, status: 'generating', floorPlanUrl: planImage, photoUrls: scopeTask?.project.photoUrls || [], versions: scopeTask?.project.versions || [], tasks: scopeTask?.project.tasks || [], materialIds: scopeTask?.project.materialIds || [] };
     let persistedProject: Project;
     try {
       persistedProject = await persistWorkspaceProject(project);
-      const remoteTask = await createPersistentGenerationTask(persistentProjectId, { mode: 'floorplan', source: sourceType, style: workflowStyle, prompt: task.prompt, stage: 'queued' });
+      const remoteTask = scopeTask ? null : await createPersistentGenerationTask(persistentProjectId, { mode: 'floorplan', source: sourceType, style: workflowStyle, prompt: task.prompt, stage: 'queued' });
       if (remoteTask?.id && typeof remoteTask.id === 'string') taskId = remoteTask.id;
       task = { ...task, id: taskId };
       if (remoteTask) await startPersistentGenerationTask(taskId);
-      persistedProject = { ...persistedProject, tasks: [task] };
+      if (preparedAnalysis) await updatePersistentGenerationTask(taskId, { stage: 'recognizing', progress: 15, message: '已确认重点空间，正在准备生成', completedRooms: 0, totalRooms: selectedRooms.length, partialResult: { analysis: preparedAnalysis.analysis, rooms: preparedAnalysis.rooms, selectedRooms, scopeConfirmed: true } });
+      persistedProject = { ...persistedProject, tasks: [...persistedProject.tasks.filter(t => t.id !== taskId), task] };
       await persistWorkspaceProject(persistedProject);
-      setProjectId(persistentProjectId);
+      setProjectId(persistentProjectId); setScopeTask(null);
+      void clearScopeDraft(draftKey).catch(() => undefined);
       activeTaskRef.current = taskId;
       writeActiveGeneration({
         taskId, projectId: persistentProjectId,
@@ -569,9 +651,9 @@ export default function WorkspacePage() {
     }
     try {
       setWorkKind('recognizing');
-      const result = await analyzeFloorPlan(planImage, sourceType, meta || undefined);
-      await updatePersistentGenerationTask(taskId, { stage: 'generating', progress: 20, message: '户型空间识别完成，正在准备全屋效果图', completedRooms: 0, totalRooms: result.rooms.length, partialResult: { analysis: result.analysis, rooms: result.rooms } });
-      const selected = result.rooms.map((room) => room.name);
+      const result = preparedAnalysis || await analyzeFloorPlan(planImage, sourceType, meta || undefined);
+      const selected = preparedAnalysis ? selectedRooms : defaultRenderRooms(result.rooms);
+      await updatePersistentGenerationTask(taskId, { stage: 'generating', progress: 20, message: '户型空间识别完成，正在准备全屋效果图', completedRooms: 0, totalRooms: selected.length, partialResult: { analysis: result.analysis, rooms: result.rooms, selectedRooms: selected, scopeConfirmed: true } });
       setRooms(result.rooms);
       setSelectedRooms(selected);
       patchActiveGeneration({ stage: 'generating', progress: 20 });
@@ -579,13 +661,13 @@ export default function WorkspacePage() {
         void saveRunningSnapshot({
           id: taskId, taskId, projectId: persistentProjectId, style: workflowStyle, source: sourceType,
           floorPlan: planImage, analysis: result.analysis, rooms: result.rooms, selectedRooms: selected,
-          stage: 'generating', progress: 20, completedRooms: 0, totalRooms: result.rooms.length,
+          stage: 'generating', progress: 20, completedRooms: 0, totalRooms: selected.length,
           updatedAt: new Date().toISOString(),
         }).catch(() => undefined);
       }
       setStage(2);
       task = { ...task, stage: 'generating' };
-      persistedProject = { ...persistedProject, updatedAt: new Date().toISOString(), tasks: [task] };
+      persistedProject = { ...persistedProject, updatedAt: new Date().toISOString(), tasks: [...persistedProject.tasks.filter(t => t.id !== taskId), task] };
       await persistWorkspaceProject(persistedProject).catch((error: unknown) => {
         console.warn('Could not persist the generation-stage checkpoint; continuing the active workflow.', error);
       });
@@ -663,7 +745,7 @@ export default function WorkspacePage() {
       const version: DesignVersion = { id: versionId, mode: 'floorplan', style: planStyle, prompt, createdAt: completedAt, analysis: result.analysis, coverImageUrl: result.cover, coverReview: result.coverReview, images: generatedResults.slice(1).map((item) => ({ id: newId(), title: item.name, imageUrl: item.imageUrl, description: input.rooms.find((room) => room.name === item.name)?.description, review: item.review, versions: item.versions, currentVersionId: item.currentVersionId })), taskId, source: planSource, floorPlanAnalysis: input.analysis, identifiedRooms: input.rooms, selectedRooms: input.selectedRooms, warning: result.warning };
       saveReport(taskId, () => archive.save(version, task));
       const record: DesignHistoryRecord = {
-        id: version.id, name: `${activeStyle.name} · ${new Date().toLocaleDateString('zh-CN')}`, createdAt: completedAt,
+        id: version.id, name: baseProject.name, createdAt: completedAt,
         style: planStyle, source: planSource, floorPlan: planImage, analysis: result.analysis, rooms: input.rooms, selectedRooms: input.selectedRooms, warning: result.warning, generationJobId: result.jobId, results: generatedResults,
       };
       setActiveHistoryId(record.id);
@@ -698,7 +780,8 @@ export default function WorkspacePage() {
     setFile({ name: prepared.name, size: formatSize(prepared.bytes), preview: prepared.data });
     setImageData(prepared.data);
     setImageMeta(prepared.meta);
-    void runRecognition(prepared.data, prepared.meta, prepared.styleReferenceImage);
+    setPreparedAnalysis(null); setRooms([]); setSelectedRooms([]); setStage(1);
+    setMessage('图纸与参考风格已带入，请填写项目名称后识别户型。');
   });
   useEffect(() => { startPreparedPlan(uploadToken); }, [uploadToken]);
 
@@ -746,7 +829,7 @@ export default function WorkspacePage() {
   const openHistoryRecord = (record: DesignHistoryRecord) => {
     setGenerationProgress(null);
     setMatched(false); setMatchedReference(undefined);
-    setFile(null); setProjectId(savedProjects.find(p => p.versions.some(v => v.id === record.id))?.id || null);
+    setFile(null); setPreparedAnalysis(null); setProjectName(savedProjects.find(p => p.versions.some(v => v.id === record.id))?.name || record.name); setProjectId(savedProjects.find(p => p.versions.some(v => v.id === record.id))?.id || null);
     setActiveHistoryId(record.id);
     setStyleOverride({ route: requestedStyle, value: record.style });
     setSelectedStyle(record.style);
@@ -822,11 +905,12 @@ export default function WorkspacePage() {
     }
   };
   const reset = () => {
+    void clearScopeDraft(draftKey).catch(() => undefined);
     openedVersion.current = null;
     visibleArchive.current = ''; retryArchive.current = null; setArchiveState(null);
     setMatched(false); setMatchedReference(undefined); setProjectId(null);
     clearActiveGeneration();
-    setPendingResume(null);
+    setPendingResume(null); setScopeTask(null);
     // Drop the ids too: otherwise a later reload re-enters the old task from the URL.
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
@@ -836,7 +920,7 @@ export default function WorkspacePage() {
       next.delete('upload');
       return next;
     }, { replace: true });
-    setFile(null); setImageData(''); setImageMeta(null); setRooms([]); setSelectedRooms([]); setResults([]); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setActiveHistoryId(null); setEditingRoomIndex(null); setStage(1); setMessage('');
+    setProjectName(''); setPreparedAnalysis(null); setFile(null); setImageData(''); setImageMeta(null); setRooms([]); setSelectedRooms([]); setResults([]); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setActiveHistoryId(null); setEditingRoomIndex(null); setStage(1); setMessage('');
   };
 
   const archiveStatus = archiveState?.status;
@@ -848,20 +932,23 @@ export default function WorkspacePage() {
   const retryAvailable = Boolean(generationJobId && (generationProgress?.failedRooms?.length || selectedRooms.some(name => !results.slice(1).some(r => r.name === name)))
     && (!archivingThis || (archiveStatus === 'saved' && project?.versions.some(v => v.id === activeHistoryId))));
   const quality = reportQuality(results, selectedRooms);
-  const reportResults = quality.cover ? [quality.cover, ...quality.rooms] : [];
-  const reportReady = () => { if (!quality.canReport || isWorking || qualitySaving) return; setStage(4); window.scrollTo(0, 0); };
+  const reportReady = () => { if (!quality.canReport || isWorking || qualitySaving || nameSaving) return; setStage(4); window.scrollTo(0, 0); };
   return <div className="workspace-page"><div className="workspace-main">
-    {stage < 4 && <ResidentialBoard key={stage === 1 ? 'upload' : projectId || 'current'}
-      canImport={!isWorking && !qualitySaving && (stage === 1 || (stage === 3 && (!archivingThis || archiveStatus === 'saved')))}
-      stage={stage as 1|2|3} busy={isWorking} submitting={workKind === 'submitting'} reconnect={reconnect} recoverable={Boolean(project?.tasks.some(t => t.status === 'generating') && hasPersistentWorkspaceSession())} recognizing={workKind === 'recognizing'}
-      projectName={project?.name || file?.name.replace(/\.[^.]+$/, '') || (stage === 1 ? '未命名住宅' : activeStyle.name + '全屋方案')}
+    {!draftLoaded && stage === 1 && <p role="status">正在恢复本地草稿…</p>}
+    {stage < 4 && (stage !== 1 || draftLoaded) && <ResidentialBoard key={stage === 1 ? 'upload' : projectId || 'current'}
+      canImport={draftLoaded && !isWorking && !qualitySaving && (stage === 1 || (stage === 3 && (!archivingThis || archiveStatus === 'saved')))}
+      stage={stage as 1|2|3} busy={isWorking || !draftLoaded} submitting={workKind === 'submitting'} reconnect={reconnect} recoverable={Boolean(project?.tasks.some(t => t.status === 'generating') && hasPersistentWorkspaceSession())} recognizing={workKind === 'recognizing'}
+      projectName={projectName}
+      onProjectName={setProjectName} onSaveProjectName={stage === 3 ? renameProject : undefined} nameSaving={nameSaving || qualitySaving || (archivingThis && archiveStatus !== 'saved')}
+      identifiedRooms={rooms} scopeReady={stage === 1 && !!preparedAnalysis}
+      onToggleRoom={name => setSelectedRooms(current => current.includes(name) ? current.filter(n => n !== name) : [...current, name])}
       floorPlan={imageData} fileLabel={file && `${file.name} · ${file.size}` || undefined}
       style={activeStyle} options={styleOptions} matched={matched} reference={matchedReference}
       results={results} progress={generationProgress} rooms={selectedRooms} issue={taskRecoveryError || message} recovery={Boolean(taskRecoveryError)}
       onFile={selectFile} onStyle={key => { setStyleOverride({ route: requestedStyle, value: key }); setSelectedStyle(key); setMatchedReference(undefined); setMatched(false); }}
-      onGenerate={() => void runRecognition(imageData, imageMeta, matchedReference)} onReport={reportReady} onReset={reset}
-      onEdit={stage === 3 && !isWorking && !qualitySaving && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
-      onConfirmReview={confirmImageReview} qualityBusy={qualitySaving || (archivingThis && archiveStatus !== 'saved')}
+      onGenerate={() => void prepareGeneration()} onReport={reportReady} onReset={reset}
+      onEdit={stage === 3 && !isWorking && !qualitySaving && !nameSaving && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
+      onConfirmReview={confirmImageReview} qualityBusy={qualitySaving || nameSaving || (archivingThis && archiveStatus !== 'saved')}
       compare={cover => <PlanComparison original={imageData} render={cover} title="全屋"/>}
       resume={pendingResume && !isWorking ? resumeWithRecognition : undefined}
       retryRooms={stage === 3 && retryAvailable ? retryFailedRooms : undefined}
@@ -871,17 +958,10 @@ export default function WorkspacePage() {
         {stage === 1 && history.length > 0 && <details><summary>最近生成 · {history.length} 份本地方案</summary><div className="design-history-list">{history.map(record => <article key={record.id} className="design-history-item"><button className="history-open" onClick={()=>openHistoryRecord(record)}><img src={record.results[0]?.imageUrl} alt=""/><span>{record.name}</span></button><button className="history-delete" aria-label={`删除${record.name}`} onClick={()=>void removeHistoryRecord(record.id)}>×</button></article>)}</div></details>}</>}
     />}
     {stage === 4 && archiveNotice}
-    {stage === 4 && quality.canReport && <div className="whole-home-report">
-      {!quality.complete && <div className="report-generation-warning" role="status">本汇报仅包含已验收图片。尚未纳入的空间：{quality.missing.join("、") || "部分图片待处理"}。</div>}
-      {message && <div className="report-generation-warning" role="status">{message}{retryAvailable && <button className="quiet-button" type="button" disabled={isWorking} onClick={() => void retryFailedRooms()}>重试未完成空间</button>}</div>}
-      <nav className="report-nav" aria-label="汇报目录"><a href="#report-overview">方案概览</a><a href="#report-style">风格说明</a><a href="#report-board">全屋设计</a><a href="#report-rooms">空间方案</a><a href="#report-notes">设计考量</a><button className="report-history-return" onClick={() => setStage(3)}>返回工作台</button><span><i />{quality.complete ? '全屋验收完成' : '部分空间已验收'}</span></nav>
-      <section className="report-hero" id="report-overview"><div className="report-hero-copy"><span className="report-kicker">全屋设计 · 方案概览</span><p className="report-title-style">{activeStyle.name}</p><h1>{quality.complete ? '整屋设计方案' : '已验收空间方案'}</h1><p className="report-hero-summary">{activeStyle.details.subtitle}</p><div className="report-tags">{activeStyle.note.split(' · ').map((tag) => <span key={tag}>{tag}</span>)}</div><a className="report-primary-link" href="#report-rooms">浏览空间方案 <Icon name="arrow" /></a></div><figure className="report-plan-figure"><img src={imageData} alt="本方案对应的原始户型图" /><figcaption><span>原始户型依据</span><strong>{rooms.length} 个识别空间</strong></figcaption></figure></section>
-      <div className="report-metrics"><span><strong>{quality.rooms.length}</strong><small>已验收空间</small></span><span><strong>{rooms.length - selectedRooms.length}</strong><small>保留识别空间</small></span><span><strong>{activeStyle.palette.length}</strong><small>全屋主色</small></span><span><strong>{activeStyle.materials.length}</strong><small>建议材质</small></span></div>
-      <section className="report-section report-style-section" id="report-style"><div className="report-section-heading"><span>02</span><div><h4>全屋设计风格说明</h4><p>先建立统一的材质与色彩秩序，再让每个房间保留自己的功能性格。</p></div></div><div className="report-principles">{activeStyle.details.principles.map((item, index) => <article key={item.title}><small>0{index + 1}</small><strong>{item.title}</strong><p>{item.body}</p></article>)}</div><div className="report-materials"><div><strong>色彩关系</strong><div className="report-swatches">{activeStyle.palette.map((color) => <span key={color}><i style={{ background: color }} />{color}</span>)}</div></div><div><strong>材质方向</strong><p>{activeStyle.materials.join(' · ')}</p></div></div></section>
-      <section className="report-section report-board-section" id="report-board"><div className="report-section-heading"><span>03</span><div><h4>整屋设计</h4><p>拖动分隔线，对照原始户型图与全屋渲染结果。</p></div></div><div className="design-board-grid"><article className="design-board-cover"><PlanComparison original={imageData} render={reportResults[0].imageUrl} title="全屋" /><div><span>全屋效果总览</span><strong>{activeStyle.name} · 全屋方案</strong></div></article><article className="design-board-brief"><span>设计构想</span><h5>设计概念</h5><p>{activeStyle.analysis}</p><dl><div><dt>设计风格</dt><dd>{activeStyle.name}</dd></div><div><dt>空间范围</dt><dd>{selectedRooms.map((name) => name).join('、')}</dd></div><div><dt>户型依据</dt><dd>基于上传户型图及识别出的空间信息</dd></div></dl></article><article className="design-board-plan"><img src={imageData} alt="原始户型平面图" /><span>原始户型依据</span></article><article className="design-board-colors"><span>材质与色彩</span><h5>材质与色彩</h5><div className="report-swatches">{activeStyle.palette.map((color) => <span key={color}><i style={{ background: color }} />{color}</span>)}</div><p>{activeStyle.materials.join('、')}</p></article></div></section>
-      <section className="report-section report-rooms-section" id="report-rooms"><div className="report-section-heading"><span>04</span><div><h4>沿着生活动线，逐间看方案</h4><p>空间命名和视角以识别证据为依据；低置信度内容保留待确认状态。</p></div></div><div className="report-room-list">{reportResults.slice(1).map((item, index) => { const room = rooms.find((entry) => entry.name === item.name); return <article className="report-room" key={`${item.name}-${index}`}><button type="button" className="report-room-image" aria-label={`编辑${item.name}空间效果图`} onClick={() => setEditingRoomIndex(results.findIndex(r => r.name === item.name) - 1)}><img src={item.imageUrl} alt={`${item.name}室内视角效果图`} /><span>{item.name} · 室内视角 · 点击局部编辑</span></button><div className="report-room-copy"><span className="report-kicker">{activeStyle.name} · 空间设计</span><h5>{item.name}</h5><p>{room?.description || `按户型中${item.name}所在位置与相邻空间关系设计。`}</p>{room?.suggestedName && <small>识别候选：{room.suggestedName}，功能尚未确认</small>}<small className={`room-review room-review-${item.review?.status || 'unverified'}`}>{`${reviewLabel(item.review)}：${item.review?.note || ''}`}</small><small>概念示意，非施工依据</small></div></article>; })}</div></section>
-      <section className="report-section report-notes-section" id="report-notes"><div className="report-section-heading"><span>05</span><div><h4>落地前，需要确认的判断</h4><p>把识别与效果表达的边界说明清楚，便于继续深化。</p></div></div><div className="report-checks"><article><strong>01 / 图面核对</strong><p>房间边界、门窗及固定设施以原始户型图为依据；模糊信息需现场复核。</p></article><article><strong>02 / 尺寸复核</strong><p>效果图不代表精确尺寸，施工前需完成现场测量并核验通行与家具尺度。</p></article><article><strong>03 / 实施边界</strong><p>当前方案用于设计沟通，不替代施工图、材料封样、报价与工艺确认。</p></article></div><div className="report-room-register"><strong>本次户型识别</strong>{rooms.map((room) => <span key={room.name}>{room.name}</span>)}</div></section>
-    </div>}
+    {stage === 4 && quality.canReport && <ConceptReport
+      projectName={project?.name || projectName || history.find(r => r.id === activeHistoryId)?.name || '未命名项目'}
+      floorPlan={imageData} rooms={rooms} selectedRooms={selectedRooms} results={results}
+      style={activeStyle} onBack={() => setStage(3)} />}
     {editingRoomIndex !== null && results[editingRoomIndex + 1] && (() => { const item = results[editingRoomIndex + 1]; const versions = roomVersions(item, editingRoomIndex); const currentVersionId = item.currentVersionId || versions[versions.length - 1].id; return <RoomImageEditor key={`${activeHistoryId}-${editingRoomIndex}`} roomName={item.name} imageUrl={item.imageUrl} versions={versions} currentVersionId={currentVersionId} onClose={() => setEditingRoomIndex(null)} onGenerate={async (mask, instruction) => { const room = rooms.find(r => r.name === item.name); const roomCrop = room?.bounds ? await makeRoomReferenceCrop(imageData, room.bounds) : undefined; return editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name, floorPlan: imageData, room, roomCrop }); }} onAdopt={(version) => saveRoomVersion(version, editingRoomIndex)} onRestore={(version) => saveRoomVersion(version, editingRoomIndex, true)} />; })()}
   </div></div>;
 }

@@ -1,0 +1,153 @@
+import type { IdentifiedRoom } from '../../services/aiClient';
+import { reportQuality, reviewLabel, type StructureReview } from '../designQuality/structureReview.ts';
+import { roomKind } from './scope.ts';
+
+export type ReportStyle = { name: string; palette: string[]; paletteColors?: string[]; materials: string[]; analysis?: string; note?: string; image?: string; details?: { principles: { title: string; body: string }[] } };
+export type ReportInput = {
+  projectName: string; floorPlan: string; rooms: IdentifiedRoom[]; selectedRooms: string[];
+  results: { name: string; imageUrl: string; review?: StructureReview }[]; style: ReportStyle;
+};
+export type Box = { x: number; y: number; w: number; h: number };
+export type Element = Box & ({ kind: 'text'; text: string; size: number; color: string; bold?: boolean } | { kind: 'rect'; color: string; opacity?: number } | { kind: 'image'; src: string; fit?: 'contain' | 'cover'; crop?: NonNullable<IdentifiedRoom['bounds']>; alt: string });
+export type ReportSlide = { title: string; elements: Element[]; notes: string };
+export type ConceptDocument = { projectName: string; slides: ReportSlide[]; complete: boolean; missing: string[]; accepted: string[]; omitted: string[] };
+const C = { paper: '#F4F2ED', hero: '#E9E8DF', ink: '#292B28', muted: '#65685F', green: '#68775E', dark: '#292D29' };
+export const disclaimer = '概念示意，非施工依据';
+const short = (s: string, max = 100) => s.length > max ? s.slice(0, max - 1) + '…' : s;
+/** Layout uses deterministic character wrapping in a shared 1600×900 coordinate system. */
+export function wrapText(text: string, width: number, size: number): string[] {
+  const lines: string[] = [];
+  for (const p of text.split('\n')) {
+    let line = '', used = 0;
+    for (const c of p) {
+      const n = c.codePointAt(0)! <= 255 ? .62 : 1;
+      if (used + n > width / size && line) {
+        // Keep closing punctuation with the preceding character, not alone on a new line.
+        const chars = Array.from(line);
+        const carry = /[，。；：！？、）》」』】…,.!?;:)]/.test(c) && chars.length > 1 ? chars.pop()! : '';
+        lines.push(chars.join('')); line = carry; used = carry ? (carry.codePointAt(0)! <= 255 ? .62 : 1) : 0;
+      }
+      line += c; used += n;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+export function normalizedBounds(bounds?: IdentifiedRoom['bounds']): NonNullable<IdentifiedRoom['bounds']> | undefined {
+  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return;
+  if (bounds.x < 0 || bounds.y < 0 || bounds.width <= 0 || bounds.height <= 0 || bounds.x + bounds.width > 1.001 || bounds.y + bounds.height > 1.001) return;
+  return bounds;
+}
+export function buildConceptDocument(input: ReportInput): ConceptDocument {
+  const { floorPlan, rooms, selectedRooms, style } = input;
+  const projectName = input.projectName.trim() || '未命名项目';
+  const q = reportQuality(input.results, selectedRooms);
+  if (!q.canReport || !q.cover) throw new Error('汇报需要合格鸟瞰和至少一张合格空间图。');
+  // Historical/unselected images must never leak into the newly agreed scope.
+  const accepted = q.rooms.filter(r => selectedRooms.includes(r.name));
+  if (!accepted.length) throw new Error('本次选定空间尚无合格图片。');
+  const missing = selectedRooms.filter(n => !accepted.some(r => r.name === n));
+  const omitted = rooms.filter(r => !selectedRooms.includes(r.name)).map(r => r.name);
+  const slides: ReportSlide[] = [];
+  const rect = (s: ReportSlide, x: number, y: number, w: number, h: number, color: string, opacity?: number) => s.elements.push({ kind: 'rect', x, y, w, h, color, opacity });
+  const text = (s: ReportSlide, t: string, x: number, y: number, w: number, size = 25, color = C.ink, bold = false) => {
+    const lines = wrapText(t, w, size);
+    s.elements.push({ kind: 'text', text: lines.join('\n'), x, y, w, h: lines.length * size * 1.35, size, color, bold });
+  };
+  const image = (s: ReportSlide, src: string, x: number, y: number, w: number, h: number, alt: string, crop?: IdentifiedRoom['bounds']) => {
+    if (src) s.elements.push({ kind: 'image', src, x, y, w, h, alt, fit: 'contain', crop: normalizedBounds(crop) });
+  };
+  const page = (title: string, dark = false) => {
+    const s: ReportSlide = { title, elements: [], notes: `${projectName} / ${style.name}。${disclaimer}。未出图空间：${omitted.join('、') || '无'}。待补齐：${missing.join('、') || '无'}。` };
+    rect(s, 0, 0, 1600, 900, dark ? C.dark : C.paper);
+    text(s, '简易装 / 全屋概念设计', 64, 35, 1100, 19, dark ? '#D5DFD2' : C.green);
+    if (title) text(s, title, 64, 94, 1465, 46, dark ? '#FFFFFF' : C.ink);
+    text(s, `${missing.length ? '部分空间汇报 · ' : ''}${disclaimer}`, 64, 850, 1300, 17, dark ? '#D5DFD2' : C.muted);
+    slides.push(s); return s;
+  };
+  let s = page('');
+  rect(s, 0, 85, 560, 745, C.hero);
+  text(s, '全屋概念设计方案', 64, 158, 440, 25, C.green);
+  text(s, projectName, 64, 225, 430, projectName.length > 24 ? 34 : projectName.length > 12 ? 46 : 66);
+  text(s, style.name, 64, 493, 430, 30, C.green);
+  text(s, short(style.materials.join(' · ') || style.note || '材质方向待确认', 55), 64, 552, 430, 23, C.muted);
+  image(s, floorPlan, 64, 664, 190, 147, '原始户型缩略图');
+  text(s, `重点空间 ${selectedRooms.length} 个\n${missing.length ? `${missing.length} 个待补齐` : '本次范围已完成'}`, 285, 694, 220, 23, C.green);
+  image(s, q.cover.imageUrl, 602, 170, 930, 615, '全屋鸟瞰总览');
+  text(s, '全屋鸟瞰总览', 602, 105, 900, 26, C.green);
+  text(s, reviewLabel(q.cover.review), 1150, 798, 370, 18, C.muted);
+  const contents = page('汇报目录');
+  s = page('平面图解析');
+  image(s, floorPlan, 64, 203, 830, 605, '原始平面图');
+  // Annotations are separate from the original raster and are not asserted to be wall polygons.
+  s.notes += '识别区域框只表示近似位置，不代表精确墙线；不在缺少路径证据时绘制动线箭头。';
+  const groups = [['公共区', rooms.filter(r => roomKind(r.name) === 'public')], ['卧室区', rooms.filter(r => roomKind(r.name) === 'bedroom')], ['其他空间', rooms.filter(r => roomKind(r.name) === 'other')]] as const;
+  groups.forEach(([label, list], i) => {
+    text(s, label, 954, 208 + i * 118, 570, 28, C.green, true);
+    text(s, short(list.map(r => r.name).join('、') || '尚未识别，请核对', 64), 954, 253 + i * 118, 570, 23, C.muted);
+  });
+  text(s, '主要连接 / 动线依据', 954, 592, 570, 27, C.green, true);
+  const links = rooms.filter(r => r.status !== 'unknown' && r.adjacentTo?.length).slice(0, 3).map(r => `${r.name} — ${r.adjacentTo!.join('、')}`);
+  text(s, short(links.join('\n') || '当前识别未提供可靠连接信息，请对照原图确认；不自动补画动线。', 130), 954, 641, 570, 21, C.muted);
+  text(s, '原图为格局依据；区域与连接为识别结果，需核对。', 64, 808, 840, 18, C.muted);
+  s = page('设计理念与风格定调');
+  if (style.image) { image(s, style.image, 64, 205, 695, 535, '风格参考，非本户型效果图'); text(s, '风格意向参考 · 非本户型效果图', 64, 761, 695, 19, C.muted); }
+  else { text(s, style.name, 85, 260, 640, 54, C.green); text(s, short(style.analysis || style.note || '沿用所选风格的材质与配色方向。', 150), 85, 385, 640, 29, C.muted); }
+  text(s, style.name, 825, 210, 700, 42);
+  const principles = style.details?.principles?.slice(0, 3) || [{ title: '统一材质', body: style.materials.join('、') }, { title: '保留原有格局', body: '不为画面效果移动墙体与门窗。' }, { title: '精选空间表达', body: '其余空间通过平面与功能建议说明。' }];
+  principles.forEach((p, i) => { text(s, short(p.title, 24), 825, 305 + i * 145, 700, 28, C.green, true); text(s, short(p.body, 75), 825, 355 + i * 145, 700, 23, C.muted); });
+  const publicRooms = accepted.filter(r => roomKind(r.name) !== 'bedroom');
+  const bedrooms = accepted.filter(r => roomKind(r.name) === 'bedroom');
+  s = page('公共区与重点空间');
+  if (!publicRooms.length) { image(s, floorPlan, 64, 215, 850, 570, '原始平面图'); text(s, '本次未交付公共区效果图', 980, 266, 550, 32, C.green); text(s, '以原始平面说明功能关系，不用其他房间图片替代。', 980, 350, 550, 26, C.muted); }
+  publicRooms.forEach((r, i) => {
+    if (i) s = page(`补充重点空间｜${r.name}`);
+    image(s, r.imageUrl, 64, 205, 1010, 605, r.name);
+    text(s, r.name, 1130, 208, 400, 30, C.green, true);
+    const room = rooms.find(room => room.name === r.name);
+    image(s, floorPlan, 1130, 277, 400, 300, `${r.name}平面依据`, room?.bounds);
+    text(s, short(room?.description || '空间功能与位置以原图为准。', 92), 1130, 602, 400, 23, C.muted);
+    text(s, reviewLabel(r.review), 1130, 790, 400, 18, C.green);
+  });
+  const bedPages = Math.max(1, Math.ceil(bedrooms.length / 3));
+  for (let k = 0; k < bedPages; k++) {
+    s = page(k ? '卧室区｜续页' : '卧室区｜平面与效果对照');
+    const batch = bedrooms.slice(k * 3, k * 3 + 3);
+    if (!batch.length) { image(s, floorPlan, 64, 205, 850, 600, '原始平面图'); text(s, '本次暂无合格卧室效果图', 980, 280, 550, 32, C.green); text(s, '未选或未通过验收的卧室不放入正式汇报；可返回工作台查看待确认事项。', 980, 375, 550, 26, C.muted); }
+    const width = batch.length === 1 ? 920 : batch.length === 2 ? 710 : 470;
+    batch.forEach((r, i) => {
+      const x = 64 + i * (width + 30); const room = rooms.find(room => room.name === r.name);
+      image(s, r.imageUrl, x, 205, width, 285, r.name);
+      text(s, short(r.name, 25), x, 505, width, 25, C.ink, true);
+      image(s, floorPlan, x, 587, 175, 200, `${r.name}平面依据`, room?.bounds);
+      text(s, '平面布置', x + 195, 588, width - 195, 23, C.green, true);
+      text(s, short(room?.description || '沿用原图房间位置；用材延续全屋风格。', batch.length > 2 ? 53 : 90), x + 195, 640, width - 195, 21, C.muted);
+      text(s, reviewLabel(r.review), x, 807, width, 17, C.green);
+    });
+  }
+  s = page('材质与家具｜延续全屋的统一感');
+  text(s, '全屋配色', 64, 210, 680, 30, C.green, true);
+  const palette = (style.paletteColors || style.palette).map((color, i) => ({ color, label: style.palette[i] || color })).filter(({ color }) => /^#[0-9a-f]{6}$/i.test(color)).slice(0, 6);
+  if (!palette.length) text(s, '所选风格暂无色卡，待补充。', 64, 290, 680, 25, C.muted);
+  palette.forEach(({ color: c, label }, i) => { const x = 64 + i % 3 * 230, y = 280 + Math.floor(i / 3) * 190; rect(s, x, y, 205, 110, c); text(s, short(label, 16), x, y + 128, 210, 20, C.muted); });
+  text(s, '材质方向', 64, 693, 680, 28, C.green, true);
+  text(s, short(style.materials.join(' · ') || '材质待确认', 60), 64, 742, 680, 23, C.muted);
+  const advice = [['公共区', '家具体量需结合实际通行；不因减少视图而改变原有隔墙。'], ['卧室', '床具、衣柜与门扇开启空间一并核对，延续全屋材质。'], ['玄关与厨卫', '提供收纳、用材方向；不默认生成独立效果图。'], ['选型边界', '色卡以实物样板为准；未确认尺寸、品牌、型号与报价。']];
+  advice.forEach(([a, b], i) => { text(s, a, 840, 220 + i * 145, 680, 28, C.green, true); text(s, b, 840, 270 + i * 145, 680, 24, C.muted); });
+  s = page('全屋回顾｜平面与鸟瞰对照');
+  text(s, '原始户型 · 格局依据', 64, 207, 700, 28, C.green);
+  text(s, '全屋鸟瞰 · 同一版本复用', 825, 207, 700, 28, C.green);
+  image(s, floorPlan, 64, 275, 700, 480, '原始户型'); image(s, q.cover.imageUrl, 825, 275, 700, 480, '全屋鸟瞰');
+  text(s, short(`本次交付：${accepted.map(r => r.name).join('、')}。${missing.length ? `待补齐：${missing.join('、')}。` : ''}`, 150), 64, 780, 1460, 23, C.muted);
+  s = page('下一步，确认设计方向', true);
+  text(s, short(projectName, 60), 64, 224, 1460, 34, '#D5DFD2');
+  const ending = [['风格与配色', `是否保留「${style.name}」的材质与配色方向？`], ['交付范围', missing.length ? `待补齐：${missing.join('、')}。当前为部分空间汇报。` : '本次选定空间已完成，不代表每个识别空间均已出图。'], ['进一步确认', '门窗、主要连接、现场尺寸和材料样板需确认后再深化。']];
+  ending.forEach(([a, b], i) => { text(s, `0${i + 1}`, 64 + i * 500, 381, 460, 34, '#D5DFD2'); text(s, a, 64 + i * 500, 450, 460, 30, '#FFFFFF', true); text(s, short(b, 90), 64 + i * 500, 518, 460, 25, '#D5DFD2'); });
+  text(s, short(`仅平面与功能说明：${omitted.join('、') || '无其他识别空间'}。`, 140), 64, 736, 1460, 23, '#D5DFD2');
+  // Contents and pagination derive from actual pages; >3 bedrooms get continuation pages, never disappear.
+  const chapters = slides.slice(2).map((p, i) => `${String(i + 3).padStart(2, '0')}  ${p.title}`);
+  chapters.forEach((t, i) => text(contents, short(t, 36), 64 + (i % 2) * 770, 220 + Math.floor(i / 2) * Math.min(125, 550 / Math.ceil(chapters.length / 2)), 715, chapters.length > 14 ? 22 : 29, C.green));
+  slides.forEach((p, i) => text(p, `${String(i + 1).padStart(2, '0')} / ${String(slides.length).padStart(2, '0')}`, 1410, 41, 145, 19, i === slides.length - 1 ? '#D5DFD2' : C.muted));
+  return { projectName, slides, complete: missing.length === 0, missing, accepted: accepted.map(r => r.name), omitted };
+}
+

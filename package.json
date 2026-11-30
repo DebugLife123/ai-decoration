@@ -11,7 +11,11 @@
     "build": "tsc -b && vite build",
     "build:canvas-types": "npm run build:types --prefix packages/canvas",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:floorplan-workflow": "node --experimental-strip-types --test server/floorplanWorkflow/engine.test.mjs server/floorplanWorkflow/models.test.mjs src/features/floorplanWorkflow/report.test.mjs",
+    "test:floorplan-workflow:browser": "node --experimental-strip-types qa/floorplanWorkflow.smoke.mjs",
+    "test:concept-report": "node --experimental-strip-types --test src/features/conceptReport/document.test.mjs",
+    "test:concept-report:browser": "node --experimental-strip-types qa/conceptReport.smoke.mjs"
   },
   "dependencies": {
     "@infinite-canvas/core": "file:./packages/canvas",
@@ -19,17 +23,21 @@
     "antd": "6.4.2",
     "framer-motion": "^14.7.1",
     "i18next": "^26.3.6",
-    "lucide-react": "^1.16.0",
+    "jspdf": "^4.2.1",
     "localforage": "^1.10.0",
+    "lucide-react": "^1.16.0",
     "nanoid": "^5.1.11",
+    "pptxgenjs": "^4.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.5",
     "react-i18next": "^17.0.11",
+    "react-router-dom": "^7.18.5",
     "undici": "7.30.2",
+    "zod": "^4.6.7",
     "zustand": "^5.0.16"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
