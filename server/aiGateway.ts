@@ -1,3 +1,4 @@
+import { defaultRenderRooms } from '../src/features/conceptReport/scope.ts';
 import { normalizeReview, unknownReview, isReviewAccepted, type StructureReview } from '../src/features/designQuality/structureReview.ts';
 import { generateReviewedImage } from './qualityLoop.ts';
 import { readFile } from 'node:fs/promises';
@@ -424,10 +425,9 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
   updateGenerationJobIfPresent(job, { stage: 'plan-analysis', message: '正在分析户型结构。' });
   const analysis = request.analysis || await analyze(config, request.floorPlan, request.source === 'cad' ? 'cad' : 'floorplan', context);
   const rooms: IdentifiedRoom[] = request.rooms?.length ? request.rooms.slice(0, 20) : roomsFrom(analysis);
-  const selectedNames = request.selectedRooms?.length ? new Set(request.selectedRooms) : new Set(rooms.map((room) => room.name));
+  const selectedNames = new Set(request.selectedRooms ?? defaultRenderRooms(rooms));
   const selectedRooms = rooms.filter((room) => selectedNames.has(room.name));
   if (job && !job.identifiedRooms) { job.identifiedRooms = rooms; job.selectedRooms = selectedRooms.map(r => r.name); }
-  if (selectedRooms.length === 0) throw new Error('请至少选择一个需要生成的空间。');
   if (selectedRooms.some((room) => /^(空间|房间|区域)\s*\d+$/.test(room.name.trim()))) throw new Error('当前方案包含无法对应到具体房间的编号空间，请先确认房间名称后再生成。');
   const stylePrompts: Record<string, string> = {
     modern: 'Contemporary Chinese modern minimalist interior, warm ivory and light greige palette, pale oak and restrained walnut veneer, clean geometric lines, concealed storage, airy circulation, soft daylight, integrated linear lighting, realistic premium materials. No clutter, ornate details or dramatic colors.',

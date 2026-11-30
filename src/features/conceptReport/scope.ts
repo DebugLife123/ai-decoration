@@ -1,4 +1,3 @@
-import type { IdentifiedRoom } from '../../services/aiClient';
 
 export function roomKind(name: string): 'bedroom' | 'public' | 'other' {
   if (/卧|主人房|老人房|儿童房|客房|bedroom/i.test(name)) return 'bedroom';
@@ -6,7 +5,7 @@ export function roomKind(name: string): 'bedroom' | 'public' | 'other' {
   return 'other';
 }
 /** Select existing rooms only: never merge rooms or invent a connecting opening. */
-export function defaultRenderRooms(rooms: Pick<IdentifiedRoom, 'name' | 'status'>[]): string[] {
+export function defaultRenderRooms(rooms: { name: string; status?: 'confirmed' | 'identified' | 'unknown' }[]): string[] {
   const known = rooms.filter(r => r.status !== 'unknown');
   const living = known.find(r => /客餐|客厅|起居|living/i.test(r.name)) || known.find(r => roomKind(r.name) === 'public');
   return [...new Set([...(living ? [living.name] : []), ...known.filter(r => roomKind(r.name) === 'bedroom').map(r => r.name)])];

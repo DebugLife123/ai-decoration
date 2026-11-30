@@ -40,25 +40,9 @@ try{
  browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||'msedge'});
  let page=await newPage();await page.goto(url);await page.getByRole('button',{name:'关闭上传引导'}).click().catch(()=>{});
  await page.locator('input[type=file]').first().setInputFiles({name:'户型.png',mimeType:'image/png',buffer:plan});
- const start=page.getByRole('button',{name:'识别户型并选择空间',exact:true}).first();assert.equal(await start.isEnabled(),false);
+ const start=page.getByRole('button',{name:'生成全屋方案',exact:true}).first();assert.equal(await start.isEnabled(),false);
  await page.getByRole('textbox',{name:'项目名称',exact:true}).fill('滨江壹号·王先生新居');await start.click();
- await page.getByRole('heading',{name:'确认本次出图范围'}).waitFor();assert.equal(analysisCalls,1);assert.equal(generationCalls,0);
- for(const name of ['客厅','主卧','次卧1','次卧2'])assert.equal(await page.getByRole('checkbox',{name,exact:true}).isChecked(),true);
- for(const name of ['餐厅','厨房','卫生间','玄关'])assert.equal(await page.getByRole('checkbox',{name,exact:true}).isChecked(),false);
- // Change the default selection, flush IndexedDB, and reload before any generation call.
- await page.getByRole('checkbox',{name:'次卧2',exact:true}).uncheck();
- await page.evaluate(async()=>{
-  const {loadScopeDraft,scopeDraftKey}=await import('/src/features/conceptReport/scopeDraft.ts');
-  const draft=await loadScopeDraft(scopeDraftKey('concept-user','floorplan:'));
-  if(!draft || draft.selectedRooms.includes('次卧2')) throw new Error('范围草稿未保存');
- });
- await page.reload();await page.getByRole('heading',{name:'确认本次出图范围'}).waitFor();
- assert.equal(await page.getByRole('textbox',{name:'项目名称',exact:true}).inputValue(),'滨江壹号·王先生新居');
- assert.equal(await page.getByRole('checkbox',{name:'次卧2',exact:true}).isChecked(),false);
- assert.equal(analysisCalls,1);assert.equal(generationCalls,0);
- await page.getByRole('checkbox',{name:'次卧2',exact:true}).check();
- await page.screenshot({path:resolve(out,'scope-desktop.png'),fullPage:true});
- await page.getByRole('button',{name:'确认范围并生成方案',exact:true}).first().click();
+ assert.equal(await page.getByRole('checkbox').count(),0);
  await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
  assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(analysisCalls,1);assert.equal(generationCalls,1);assert.equal(project.name,'滨江壹号·王先生新居');assert.equal(project.versions[0].selectedRooms.length,4);assert.equal(project.versions[0].identifiedRooms.length,8);
@@ -95,34 +79,24 @@ try{
  await page.getByRole('button',{name:'返回工作台',exact:true}).click();await page.context().close();
  page=await newPage('/workspace?projectId='+id);await page.goto(url);await page.getByRole('textbox',{name:'项目名称',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'项目名称',exact:true}).inputValue(),'滨江壹号·评审定稿');assert.equal(analysisCalls,1);assert.equal(generationCalls,1);
  await page.context().close();
- // A task paused before scope confirmation must never generate all recognized rooms on reload.
+ // Old tasks paused at the removed scope step resume using the automatic policy.
  project={...project,id:'recovered-project',versions:[],tasks:[{id:'recovered-task',mode:'floorplan',style:'modern',prompt:'floor plan recognition',status:'generating',stage:'recognizing',startedAt:new Date().toISOString()}]};
- remoteTask={status:'RUNNING',stage:'recognizing',result:{analysis:'已识别八个空间',rooms,selectedRooms:['客厅','主卧'],scopeConfirmed:false}};
+ remoteTask={status:'RUNNING',stage:'recognizing',result:{analysis:'已识别八个空间',rooms,selectedRooms:['厨房'],scopeConfirmed:false}};
  page=await newPage('/workspace?projectId=recovered-project&taskId=recovered-task');await page.goto(url);
- await page.getByRole('heading',{name:'确认本次出图范围'}).waitFor();
- assert.equal(generationCalls,1);assert.equal(analysisCalls,1);
- assert.equal(await page.getByRole('checkbox',{name:'厨房',exact:true}).isChecked(),false);
- await page.getByRole('button',{name:'确认范围并生成方案',exact:true}).first().click();
+ await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
- assert.deepEqual(request.selectedRooms,['客厅','主卧']);assert.equal(request.taskId,'recovered-task');
+ assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(request.taskId,'recovered-task');
  assert.equal(generationCalls,2);assert.equal(analysisCalls,1);assert.equal(taskCreates,1);
  await page.context().close();
- // Recognition itself was interrupted: explicit retry stops at scope, then survives another reload.
+ // No cached recognition: one explicit retry, then straight through generation to report.
  project={...project,id:'unrecognized-project',versions:[],tasks:[{...project.tasks[0],id:'unrecognized-task',status:'generating',stage:'recognizing'}]};
  remoteTask={status:'RUNNING',stage:'recognizing',result:{}};
  page=await newPage('/workspace?projectId=unrecognized-project&taskId=unrecognized-task');await page.goto(url);
- await page.getByRole('button',{name:'继续识别并确认范围',exact:true}).click();
- await page.getByRole('heading',{name:'确认本次出图范围'}).waitFor();
- assert.equal(analysisCalls,2);assert.equal(generationCalls,2);
- await page.getByRole('checkbox',{name:'次卧2',exact:true}).uncheck();
- await page.waitForFunction(async()=>{const {loadRunningSnapshot}=await import('/src/services/designHistory.ts');const snapshot=await loadRunningSnapshot('unrecognized-task');return snapshot?.stage==='awaiting-scope'&&!snapshot.selectedRooms.includes('次卧2');});
- await page.reload();await page.getByRole('heading',{name:'确认本次出图范围'}).waitFor();
- assert.equal(await page.getByRole('checkbox',{name:'次卧2',exact:true}).isChecked(),false);
- assert.equal(analysisCalls,2);assert.equal(generationCalls,2);
- await page.getByRole('button',{name:'确认范围并生成方案',exact:true}).first().click();
+ await page.getByRole('button',{name:'继续生成方案',exact:true}).click();
+ await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
- assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1']);assert.equal(request.taskId,'unrecognized-task');
+ assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(request.taskId,'unrecognized-task');
  assert.equal(taskCreates,1);assert.equal(analysisCalls,2);assert.equal(generationCalls,3);
- assert.deepEqual(errors,[]);console.log('PASS: name required, persisted preflight scope/reload, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, nine pages, PPT/PDF download, responsive preview, interrupted task scope confirmation without a duplicate task.');
+ assert.deepEqual(errors,[]);console.log('PASS: name required, automatic public/bedroom scope, no selection or confirmation, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, nine pages, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
 }finally{await browser?.close();await vite.close()}
 

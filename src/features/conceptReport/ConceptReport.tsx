@@ -29,7 +29,7 @@ export default function ConceptReport({ onBack, ...input }: ReportInput & { onBa
       <button disabled={!doc || !!busy} onClick={() => void download('pdf')}>{busy === 'pdf' ? '正在导出…' : '导出 PDF'}</button>
     </header>
     {state.error ? <div className="concept-notice" role="alert">{state.error}<button onClick={() => setRetry(n => n + 1)}>重新加载素材</button></div> : !doc ? <p className="concept-notice" role="status">正在准备图纸与效果图，不会重新调用生图模型。</p> : <>
-      <div className="concept-notice"><h1>{doc.complete ? '精选空间概念方案' : '部分空间概念方案'}</h1><p>本次选定：{selectedRooms.join('、')}。未选空间仅作平面与功能说明，不代表已生成效果图。</p>
+      <div className="concept-notice"><h1>{doc.complete ? '精选空间概念方案' : '部分空间概念方案'}</h1><p>本次生成：{selectedRooms.join('、')}。其他空间仅作平面与功能说明，不代表已生成效果图。</p>
         {!!doc.missing.length && <p role="status">尚未生成图片：{doc.missing.join('、')}。当前展示已返回的效果图，可返回工作台补生成。</p>}
         {!!doc.warnings.length && <details><summary>查看自动复核意见（不影响浏览与导出）</summary>{doc.warnings.map((warning, i) => <p key={i}>{warning}</p>)}</details>}
       </div>

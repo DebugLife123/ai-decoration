@@ -70,3 +70,12 @@ test('local edit is reviewed against original plan, corrected only once, and cha
 test('local edit without original plan remains pending and never inherits old acceptance',async()=>{
  await scenario({},async({base,calls,reviews})=>{const result=await json(base+'/api/ai/edit-room-image',{image,mask:image,instruction:'修改墙色',roomName:'客厅'});assert.equal(result.status,200);assert.equal(result.body.review.status,'unverified');assert.equal(calls.length,1);assert.equal(reviews.length,0);});
 });
+
+test('explicit empty scope generates only overview and never falls back to kitchen renders',async()=>{
+ await scenario({},async({base,calls})=>{
+  const start=await json(base+'/api/ai/generate',{mode:'floorplan',style:'modern',floorPlan:image,analysis:'仅厨卫',rooms:[{name:'厨房',description:'厨房'}],selectedRooms:[]});
+  assert.equal(start.status,202);
+  let job;for(let i=0;i<100;i++){job=(await json(`${base}/api/ai/generation-jobs/${start.body.jobId}`)).body;if(['completed','partial','failed'].includes(job.status))break;await delay(10);}
+  assert.equal(job.status,'completed');assert.deepEqual(job.selectedRooms,[]);assert.deepEqual(job.rooms,[]);assert.equal(calls.length,1);assert.equal(calls[0].kind,'cover');
+ });
+});
