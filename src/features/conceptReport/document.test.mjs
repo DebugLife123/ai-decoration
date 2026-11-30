@@ -1,3 +1,4 @@
+import { planConnections, planRoutes, zoneDescription, traceGridPath } from './planAnalysis.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultRenderRooms, validProjectName, safeReportFilename } from './scope.ts';
@@ -57,3 +58,17 @@ test('窄栏不把中文句号孤立在下一行',()=>{
  assert.equal(lines.join(''),'保留原图空间和门窗。');
 });
 
+
+test('解析页把内部ID解析为房间名称，过滤不存在的连接，不复制样稿动线',()=>{
+ const known=[{id:'r1',name:'玄关',adjacentTo:['r2','r404']},{id:'r2',name:'客厅',adjacentTo:['r3','r4']},{id:'r3',name:'主卧',adjacentTo:[]},{id:'r4',name:'阳台',adjacentTo:[]},{id:'r5',name:'厨房',adjacentTo:['missing']}];
+ const graph=planConnections(known);assert.equal(graph.get(known[0]).size,1);
+ const routes=planRoutes(known);assert.equal(routes[0].text,'玄关 → 客厅 → 阳台');assert.equal(routes[1].text,'客厅 → 主卧');assert.equal(routes[2].rooms.length,0);
+ const input=fixture();input.rooms=known;const doc=buildConceptDocument(input);const text=doc.slides[2].elements.filter(e=>e.kind==='text').map(e=>e.text).join('');
+ assert.ok(text.includes('日常动线'));assert.ok(text.includes('厨卫区'));assert.ok(!/\br\d+\b/.test(text));
+ assert.ok(!zoneDescription(known,'bedroom').includes('西南'));
+});
+test('示意路径不能穿过封闭墙线，可经可见开口通行',()=>{
+ const blocked=new Uint8Array(49);for(let y=0;y<7;y++)blocked[y*7+3]=1;
+ assert.deepEqual(traceGridPath(blocked,7,7,22,26),[]);
+ blocked[10]=0;const path=traceGridPath(blocked,7,7,22,26);assert.ok(path.length>0);assert.ok(path.includes(10));assert.ok(path.every(n=>blocked[n]===0));
+});

@@ -11,7 +11,21 @@ await writeFile(resolve(out,'entry.tsx'),`import React from 'react';import{creat
 const vite=await createServer({configFile:false,root:process.cwd(),plugins:[react()],define:{'import.meta.env.VITE_BUSINESS_API_URL':JSON.stringify('/mock-backend')},server:{host:'127.0.0.1',port:0}});await vite.listen();
 const url=`http://127.0.0.1:${vite.httpServer.address().port}/test-output/concept-report/index.html`;
 let browser,project,analysisCalls=0,generationCalls=0,request,remoteTask,taskCreates=0,failAsset=false;const errors=[],assets=new Map();const checks=normalizeReview({checks:['space','walls','openings','connections'].map(key=>({key,status:'pass',evidence:'测试结构证据'}))});
-const rooms=[{name:'客厅',bounds:{x:.56,y:.45,width:.31,height:.35}},{name:'主卧',bounds:{x:.10,y:.50,width:.27,height:.33}},{name:'次卧1',bounds:{x:.10,y:.18,width:.25,height:.25}},{name:'次卧2',bounds:{x:.37,y:.49,width:.20,height:.30}},{name:'餐厅'},{name:'厨房'},{name:'卫生间'},{name:'玄关'}].map(r=>({...r,description:'按原图中的位置和门窗关系保留格局，配色与材质延续全屋。',status:'identified',adjacentTo:r.name==='客厅'?['餐厅']:[]}));
+// Geometry and ids correspond to the supplied 1024px review plan, not a different apartment.
+const specs=[
+ ['r1','客厅',579,505,305,297,['r5','r10','r9']],
+ ['r2','主卧',111,505,261,335,['r5']],
+ ['r3','次卧1',111,190,248,234,['r5']],
+ ['r4','次卧2',381,502,192,296,['r5']],
+ ['r5','餐厅',360,246,318,259,['r1','r2','r3','r4','r6','r7','r8','r9']],
+ ['r6','厨房',688,190,194,188,['r5']],
+ ['r7','卫生间1',370,190,136,228,['r5']],
+ ['r8','卫生间2',111,435,162,145,['r5']],
+ ['r9','玄关',678,390,206,115,['r1','r5']],
+ ['r10','阳台',580,807,302,88,['r1']],
+];
+const rooms=specs.map(([id,name,x,y,width,height,adjacentTo])=>({id,name,bounds:{x:x/1024,y:y/1024,width:width/1024,height:height/1024},adjacentTo,status:'identified',description:'按原图中的位置和门窗关系保留格局，配色与材质延续全屋。'}));
+
 const fallback=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=','base64');
 async function asset(name){try{return await readFile(resolve('test-output/report-ppt-review-20261130/assets',name));}catch{return fallback;}}
 const plan=await asset('floorplan-original.png');const data=async name=>'data:image/'+(name.endsWith('png')?'png':'jpeg')+';base64,'+(await asset(name)).toString('base64');
@@ -45,7 +59,7 @@ try{
  assert.equal(await page.getByRole('checkbox').count(),0);
  await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
- assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(analysisCalls,1);assert.equal(generationCalls,1);assert.equal(project.name,'滨江壹号·王先生新居');assert.equal(project.versions[0].selectedRooms.length,4);assert.equal(project.versions[0].identifiedRooms.length,8);
+ assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(analysisCalls,1);assert.equal(generationCalls,1);assert.equal(project.name,'滨江壹号·王先生新居');assert.equal(project.versions[0].selectedRooms.length,4);assert.equal(project.versions[0].identifiedRooms.length,rooms.length);
  const id=project.id;
  await page.context().close();page=await newPage('/workspace?projectId='+id);await page.goto(url);
  await page.waitForFunction(()=>document.querySelector('input[aria-label="项目名称"]')?.value==='滨江壹号·王先生新居');
@@ -53,6 +67,7 @@ try{
  await page.getByRole('textbox',{name:'项目名称',exact:true}).fill('滨江壹号·评审定稿');await page.getByRole('button',{name:'保存项目名称',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('input[aria-label="项目名称"]').disabled);assert.equal(project.name,'滨江壹号·评审定稿');
  await page.getByRole('button',{name:/查看.*汇报/}).first().click();await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='导出 PPT')?.disabled);
  assert.equal(await page.locator('.concept-pages article').count(),9);
+ const planText=await page.locator('#concept-page-3').textContent();assert.ok(planText.includes('日常动线'));assert.ok(planText.includes('厨卫区'));assert.ok(planText.includes('起居'));assert.ok(!/\br\d+\b/.test(planText));
  assert.ok(!(await page.locator('#concept-page-7').textContent()).includes('暂无色卡'));
  assert.ok((await page.locator('#concept-page-7').textContent()).includes('浅木色'));
  await page.locator('#concept-page-3').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-plan.png')});

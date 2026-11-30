@@ -1,5 +1,6 @@
+import { annotatePlan } from './annotatePlan';
 import type { ConceptDocument, Element, ReportInput } from './document';
-import { buildConceptDocument, normalizedBounds } from './document';
+import { buildConceptDocument } from './document';
 import { readGenerationImage } from '../../services/workspaceData';
 import { safeReportFilename } from './scope';
 
@@ -50,14 +51,7 @@ export async function prepareDocument(input: ReportInput): Promise<ConceptDocume
         const { c, context } = canvas(Math.max(1, Math.round(sw * scale)), Math.max(1, Math.round(sh * scale)));
         context.fillStyle = '#F4F2ED'; context.fillRect(0, 0, c.width, c.height);
         context.drawImage(im, (b?.x || 0) * im.naturalWidth, (b?.y || 0) * im.naturalHeight, sw, sh, 0, 0, c.width, c.height);
-        if (slide.title === '平面图解析' && e.src === input.floorPlan) {
-          for (const room of input.rooms) {
-            const bounds = normalizedBounds(room.bounds); if (!bounds || room.status === 'unknown') continue;
-            const x = bounds.x * c.width, y = bounds.y * c.height, w = bounds.width * c.width, h = bounds.height * c.height;
-            context.fillStyle = /卧|房/.test(room.name) ? 'rgba(104,119,94,.12)' : /客|餐/.test(room.name) ? 'rgba(194,160,111,.12)' : 'rgba(76,116,122,.10)';
-            context.fillRect(x, y, w, h); context.strokeStyle = 'rgba(104,119,94,.65)'; context.setLineDash([8, 6]); context.lineWidth = 2; context.strokeRect(x, y, w, h);
-          }
-        }
+        if (slide.title === '平面图解析' && e.src === input.floorPlan) annotatePlan(c, context, input.rooms);
         return c.toDataURL('image/png');
       })());
       e.src = await processed.get(key)!; delete e.crop;

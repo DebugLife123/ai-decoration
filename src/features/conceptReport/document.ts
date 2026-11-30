@@ -1,3 +1,4 @@
+import { planRoutes, zoneColors, zoneDescription } from './planAnalysis.ts';
 import { reportAvailability } from './availability.ts';
 import type { IdentifiedRoom } from '../../services/aiClient';
 import { reviewLabel, type StructureReview } from '../designQuality/structureReview.ts';
@@ -79,18 +80,24 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   text(s, reviewLabel(q.cover?.review), 1150, 798, 370, 18, C.muted);
   const contents = page('汇报目录');
   s = page('平面图解析');
-  image(s, floorPlan, 64, 203, 830, 605, '原始平面图');
-  // Annotations are separate from the original raster and are not asserted to be wall polygons.
-  s.notes += '识别区域框只表示近似位置，不代表精确墙线；不在缺少路径证据时绘制动线箭头。';
-  const groups = [['公共区', rooms.filter(r => roomKind(r.name) === 'public')], ['卧室区', rooms.filter(r => roomKind(r.name) === 'bedroom')], ['其他空间', rooms.filter(r => roomKind(r.name) === 'other')]] as const;
-  groups.forEach(([label, list], i) => {
-    text(s, label, 954, 208 + i * 118, 570, 28, C.green, true);
-    text(s, short(list.map(r => r.name).join('、') || '尚未识别，请核对', 64), 954, 253 + i * 118, 570, 23, C.muted);
+  image(s, floorPlan, 64, 190, 840, 620, '原始平面 · 功能分区与示意动线');
+  s.notes += '分区色基于识别位置叠加原图，保留墙体门窗；图面上下左右不代表地理朝向。动线按识别连接与图面空白区域示意，非施工定位。';
+  const zones = [['公共区', 'public'], ['卧室区', 'bedroom'], ['厨卫区', 'service']] as const;
+  zones.forEach(([label, kind], i) => {
+    const y = 207 + i * 124;
+    rect(s, 954, y + 4, 18, 18, zoneColors[kind]);
+    text(s, label, 990, y, 540, 28, C.ink, true);
+    text(s, short(zoneDescription(rooms, kind), 52), 954, y + 45, 575, 22, C.muted);
   });
-  text(s, '主要连接 / 动线依据', 954, 592, 570, 27, C.green, true);
-  const links = rooms.filter(r => r.status !== 'unknown' && r.adjacentTo?.length).slice(0, 3).map(r => `${r.name} — ${r.adjacentTo!.join('、')}`);
-  text(s, short(links.join('\n') || '当前识别未提供可靠连接信息，请对照原图确认；不自动补画动线。', 130), 954, 641, 570, 21, C.muted);
-  text(s, '原图为格局依据；区域与连接为识别结果，需核对。', 64, 808, 840, 18, C.muted);
+  rect(s, 954, 575, 580, 1, '#D8D8CF');
+  text(s, '日常动线', 954, 600, 575, 28, C.ink, true);
+  planRoutes(rooms).forEach((route, i) => {
+    const y = 660 + i * 58;
+    rect(s, 954, y + 12, 32, 3, route.color);
+    text(s, route.label, 1001, y, 76, 23, C.ink, true);
+    text(s, short(route.text, 28), 1092, y, 438, 21, C.muted);
+  });
+  text(s, '原图叠加功能分区与示意动线；连接或图面依据不足时不自动补画动线。', 64, 812, 1450, 17, C.muted);
   s = page('设计理念与风格定调');
   if (style.image) { image(s, style.image, 64, 205, 695, 535, '风格参考，非本户型效果图'); text(s, '风格意向参考 · 非本户型效果图', 64, 761, 695, 19, C.muted); }
   else { text(s, style.name, 85, 260, 640, 54, C.green); text(s, short(style.analysis || style.note || '沿用所选风格的材质与配色方向。', 150), 85, 385, 640, 29, C.muted); }
