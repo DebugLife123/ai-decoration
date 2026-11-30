@@ -20,6 +20,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import './ResidentialBoard.css';
+import FloorPlanUploadGuide from '../components/FloorPlanUploadGuide';
 
 type Style = { key: DesignStyle; name: string; image: string; materials: string[]; note: string };
 type Plate = { name: string; imageUrl: string };
@@ -68,6 +69,10 @@ function ProgressMark({ complete, label }: { complete: boolean; label: string })
   );
 }
 export default function ResidentialBoard(p: BoardProps) {
+  const [uploadGuideOpen, setUploadGuideOpen] = useState(p.stage === 1 && !p.floorPlan);
+  const [pendingUpload, setPendingUpload] = useState<File | null>(null);
+  const closeUploadGuide = () => { setUploadGuideOpen(false); setPendingUpload(null); };
+  const openUploadGuide = () => { setPendingUpload(null); setUploadGuideOpen(true); };
   const input = useRef<HTMLInputElement>(null),
     picker = useRef<HTMLDialogElement>(null);
   const [selection, select] = useState<string | null>(null),
@@ -227,7 +232,7 @@ export default function ResidentialBoard(p: BoardProps) {
           <p>上传户型图，生成专属全屋设计方案</p>
         </div>
         <div className="btns">
-          <button className="btn" disabled={!p.canImport} onClick={() => input.current?.click()}>
+          <button className="btn" disabled={!p.canImport} onClick={openUploadGuide}>
             <Upload />
             导入户型图
           </button>
@@ -289,7 +294,9 @@ export default function ResidentialBoard(p: BoardProps) {
                 setup
                   ? (e) => {
                       e.preventDefault();
-                      p.onFile(e.dataTransfer.files[0]);
+                      if (!p.canImport || !e.dataTransfer.files[0]) return;
+                      setPendingUpload(e.dataTransfer.files[0]);
+                      setUploadGuideOpen(true);
                     }
                   : undefined
               }
@@ -313,8 +320,9 @@ export default function ResidentialBoard(p: BoardProps) {
                     <img src="/residential-drawing.svg" alt="" />
                     <div>
                       <h2>放入你的户型图</h2>
+                      <p>推荐原始户型结构图或平面家具布置图</p>
                       <p>JPG、PNG 或 WEBP</p>
-                      <button className="btn" onClick={() => input.current?.click()}>
+                      <button className="btn" onClick={openUploadGuide}>
                         <Upload />
                         选择图纸
                       </button>
@@ -564,6 +572,14 @@ export default function ResidentialBoard(p: BoardProps) {
         </aside>
       </div>
       {p.extras}
+      <FloorPlanUploadGuide open={uploadGuideOpen} hasPendingFile={Boolean(pendingUpload)} onClose={closeUploadGuide}
+        onContinue={() => {
+          if (!p.canImport) { closeUploadGuide(); return; }
+          const file = pendingUpload;
+          closeUploadGuide();
+          if (file) p.onFile(file);
+          else input.current?.click();
+        }} />
     </section>
   );
 }
