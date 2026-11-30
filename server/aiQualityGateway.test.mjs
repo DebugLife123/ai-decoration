@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createServer, request } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createAiGatewayPlugin } from './aiGateway.ts';
+const image='data:image/png;base64,aGVsbG8=';
+const rooms=[{id:'living',name:'客厅',description:'右侧客厅，有门连接走廊',evidence:[{type:'label',detail:'客厅'}],adjacentTo:['走廊']}];
+function json(url,body){return new Promise((resolve,reject)=>{const req=request(url,{method:body?'POST':'GET',headers:{Authorization:'Bearer test-user','Content-Type':'application/json'}},res=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(Buffer.concat(chunks).toString())}));});req.on('error',reject);if(body)req.write(JSON.stringify(body));req.end();});}
+async function scenario(statuses, work){
+ const oldFetch=globalThis.fetch;const routes=[];const calls=[];const reviews=[];const settlements=[];const assets=new Map();const counters={};
+ globalThis.fetch=async(url,init)=>{
+  const path=String(url);
+  const response=body=>new Response(JSON.stringify(body),{status:200});
+  if(path.endsWith('/auth/me'))return response({data:{id:'alice',displayName:'test',role:'PERSONAL_USER'}});
+  if(path.endsWith('/reserve'))return response({data:{id:crypto.randomUUID()}});
+  if(path.endsWith('/settle')){settlements.push(JSON.parse(init.body));return response({data:{}});}
+  if(path.endsWith('/images/edits')){
+   const prompt=String(init.body.get('prompt'));
+   const kind=init.body.has('mask')?'edit':prompt.includes('本张只生成“客厅”')?'room':'cover';
+   const index=counters[kind]=(counters[kind]||0)+1;
+   calls.push({kind,prompt});const b64=Buffer.from(`${kind}-${index}`).toString('base64');assets.set(`data:image/png;base64,${b64}`,kind);
+   return response({data:[{b64_json:b64}]});
+  }
+  if(path.endsWith('/chat/completions')){
+   const body=JSON.parse(init.body);const content=body.messages[0].content;const kind=assets.get(content[1].image_url.url);
+   assert.ok(kind,'review first image is the generated candidate');assert.equal(content[2].image_url.url,image);
+   assert.equal(content[1].image_url.detail,'high');assert.match(content[0].text,/图片1是待验收效果图/);
+   const n=reviews.filter(r=>r===kind).length;reviews.push(kind);const status=statuses[kind]?.[n]||'pass';
+   const result=status==='malformed'?{status:'pass'}:{checks:['space','walls','openings','connections'].map(key=>({key,status,evidence:`${kind} 对照原图的${key}依据`})),note:'test review'};
+   return response({choices:[{message:{content:JSON.stringify(result)}}]});
+  }
+  throw Error(`Unexpected request: ${path}`);
+ };
+ createAiGatewayPlugin({AI_BASE_URL:'http://model.invalid',CODEX2API_API_KEY:'mock',BACKEND_URL:'http://wallet.invalid',CREDIT_GATEWAY_SECRET:'a'.repeat(32)}).configureServer({middlewares:{use(path,handler){routes.push([path,handler]);}}});
+ const server=createServer((req,res)=>{const route=routes.find(([path])=>req.url.split('?')[0]===path||req.url.startsWith(path+'/'));if(!route)return res.writeHead(404).end();req.url=req.url.slice(route[0].length)||'/';Promise.resolve(route[1](req,res,()=>res.writeHead(404).end())).catch(e=>res.writeHead(500).end(JSON.stringify({error:String(e)})));});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try {await work({base:`http://127.0.0.1:${server.address().port}`,calls,reviews,settlements});}
+ finally {await new Promise(resolve=>server.close(resolve));globalThis.fetch=oldFetch;}
+}
+async function generate(base){
+ const start=await json(base+'/api/ai/generate',{mode:'floorplan',style:'modern',floorPlan:image,analysis:'原图结构',rooms,selectedRooms:['客厅']});assert.equal(start.status,202);
+ for(let i=0;i<80;i++){await delay(10);const job=await json(`${base}/api/ai/generation-jobs/${start.body.jobId}?summary=1&includeCover=1`);if(['completed','partial','failed'].includes(job.body.status))return job.body;}
+ throw Error('job did not finish');
+}
+test('cover and room each correct once; only final outputs are billed and checkpoint includes evidence',async()=>{
+ await scenario({cover:['fail','pass'],room:['fail','pass']},async({base,calls,reviews,settlements})=>{
+  const job=await generate(base);assert.equal(job.status,'completed');assert.equal(job.coverReview.correctionAttempts,1);assert.equal(job.rooms[0].review.correctionAttempts,1);
+  assert.deepEqual(calls.map(c=>c.kind),['cover','cover','room','room']);assert.equal(reviews.length,4);
+  assert.deepEqual(job.identifiedRooms,rooms);assert.deepEqual(job.selectedRooms,['客厅']);
+  await delay(20);assert.equal(settlements.length,1);assert.equal(settlements[0].consumed,200);
+ });
+});
+test('unknown cover and persistently rejected room remain partial; quality rejection is not a network retry',async()=>{
+ await scenario({cover:['unknown'],room:['fail','fail']},async({base,calls})=>{
+  const job=await generate(base);assert.equal(job.status,'partial');assert.equal(job.coverReview.status,'unverified');assert.equal(job.rooms[0].review.status,'check');
+  assert.equal(calls.filter(c=>c.kind==='cover').length,1);assert.equal(calls.filter(c=>c.kind==='room').length,2);
+  const retry=await json(`${base}/api/ai/generation-jobs/${job.id}/retry`,{});assert.equal(retry.status,409);
+ });
+});
+test('malformed review never marks a job completed or causes blind image regeneration',async()=>{
+ await scenario({cover:['malformed'],room:['malformed']},async({base,calls})=>{const job=await generate(base);assert.equal(job.status,'partial');assert.equal(calls.length,2);assert.equal(job.rooms[0].review.status,'unverified');});
+});
+test('local edit is reviewed against original plan, corrected only once, and charged once',async()=>{
+ await scenario({edit:['fail','pass']},async({base,calls,settlements})=>{
+  const result=await json(base+'/api/ai/edit-room-image',{image,mask:image,instruction:'修改墙面颜色',roomName:'客厅',style:'modern',floorPlan:image,room:rooms[0]});
+  assert.equal(result.status,200);assert.equal(result.body.review.status,'pass');assert.equal(result.body.review.correctionAttempts,1);assert.equal(calls.length,2);
+  await delay(20);assert.equal(settlements.length,1);assert.equal(settlements[0].consumed,50);
+ });
+});
+test('local edit without original plan remains pending and never inherits old acceptance',async()=>{
+ await scenario({},async({base,calls,reviews})=>{const result=await json(base+'/api/ai/edit-room-image',{image,mask:image,instruction:'修改墙色',roomName:'客厅'});assert.equal(result.status,200);assert.equal(result.body.review.status,'unverified');assert.equal(calls.length,1);assert.equal(reviews.length,0);});
+});

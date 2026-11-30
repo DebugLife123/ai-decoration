@@ -1,0 +1,10 @@
+.structure-review-panel { padding: 16px 20px; margin: 12px 0; border: 1px solid #e2c891; border-radius: 10px; background: #fffaf0; color: #624c25; font-size: 13px; line-height: 1.7; }
+.structure-review-panel.accepted { border-color: #b8dbc9; background: #f1faf5; color: #246345; }
+.structure-review-panel.rejected { border-color: #e4b8b8; background: #fff5f4; color: #8c3b36; }
+.structure-review-panel p { margin: 6px 0; }
+.structure-review-panel ul { margin: 8px 0; padding-left: 20px; }
+.structure-review-panel label { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; }
+.structure-review-panel input { margin-top: 5px; }
+.structure-review-panel button { padding: 8px 12px; border: 1px solid currentColor; border-radius: 6px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
+.structure-review-panel button:disabled { opacity: .5; cursor: default; }
+.structure-review-panel small { display: block; }

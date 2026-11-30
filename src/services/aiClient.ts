@@ -1,9 +1,10 @@
+import type { StructureReview } from '../features/designQuality/structureReview';
 import type { DesignStyle } from '../stores/appStore';
 import { gatewayIdentityHeaders } from './credits';
 import { reportMark } from './reportTiming';
 export type DesignMode = 'photo' | 'floorplan';
 export type PhotoGeneration = { type: 'photo'; imageUrl: string; analysis: string };
-export type RoomGeneration = { name: string; description: string; imageUrl: string; review?: { status: 'pass' | 'check' | 'unverified'; note: string } };
+export type RoomGeneration = { name: string; description: string; imageUrl: string; review?: StructureReview };
 export type IdentifiedRoom = {
   id?: string;
   name: string;
@@ -16,7 +17,7 @@ export type IdentifiedRoom = {
   bounds?: { x: number; y: number; width: number; height: number } | null;
 };
 export type FloorPlanAnalysis = { analysis: string; rooms: IdentifiedRoom[] };
-export type FloorPlanGeneration = { type: 'floorplan'; cover: string; analysis: string; rooms: RoomGeneration[] };
+export type FloorPlanGeneration = { type: 'floorplan'; cover: string; coverReview?: StructureReview; identifiedRooms?: IdentifiedRoom[]; selectedRooms?: string[]; analysis: string; rooms: RoomGeneration[] };
 export type GenerationResult = PhotoGeneration | FloorPlanGeneration;
 export type PlanSource = 'cad' | 'floorplan';
 export type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
@@ -32,6 +33,9 @@ export type GenerationJob = {
   coverReady?: boolean;
   completedRoomNames?: string[];
   cover?: string;
+  coverReview?: StructureReview;
+  identifiedRooms?: IdentifiedRoom[];
+  selectedRooms?: string[];
   analysis?: string;
   rooms?: RoomGeneration[];
   failedRooms?: string[];
@@ -71,12 +75,13 @@ export async function toSupportedImageDataUrl(image: string): Promise<string> {
   });
 }
 
-export async function editRoomImage(input: { image: string; mask: string; instruction: string; roomName: string; style: string }): Promise<{ imageUrl: string; model: string }> {
+export async function editRoomImage(input: { image: string; mask: string; instruction: string; roomName: string; style: string; floorPlan?: string; room?: IdentifiedRoom; roomCrop?: string }): Promise<{ imageUrl: string; model: string; review?: StructureReview }> {
   const image = await toSupportedImageDataUrl(input.image);
-  const response = await fetch('/api/ai/edit-room-image', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ ...input, image }) });
-  const payload = await response.json() as { imageUrl?: string; model?: string; error?: string };
+  const floorPlan = input.floorPlan ? await toSupportedImageDataUrl(input.floorPlan) : undefined;
+  const response = await fetch('/api/ai/edit-room-image', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ ...input, image, floorPlan }) });
+  const payload = await response.json() as { imageUrl?: string; model?: string; review?: StructureReview; error?: string };
   if (!response.ok || !payload.imageUrl) throw new Error(payload.error || '局部编辑失败，请稍后重试。');
-  return { imageUrl: payload.imageUrl, model: payload.model || 'configured-image-model' };
+  return { imageUrl: payload.imageUrl, model: payload.model || 'configured-image-model', review: payload.review };
 }
 export async function analyzeFloorPlan(floorPlan: string, source: PlanSource = 'floorplan', imageMeta?: PlanImageMeta): Promise<FloorPlanAnalysis> {
   const response = await fetch('/api/ai/analyze-floorplan', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ floorPlan, source, imageMeta }) });
@@ -99,14 +104,14 @@ export async function retryGenerationRooms(jobId: string, previous: FloorPlanGen
   const response = await fetch(`/api/ai/generation-jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST', headers: gatewayIdentityHeaders() });
   const payload = await response.json() as { error?: string };
   if (!response.ok) throw new Error(payload.error || '空间重试暂不可用。');
-  return pollGenerationJob(jobId, previous.analysis, onProgress, previous.rooms, previous.cover, waitForReconnect);
+  return pollGenerationJob(jobId, previous.analysis, onProgress, previous.rooms, previous.cover, waitForReconnect, previous);
 }
 
 export async function resumeGenerationJob(jobId: string, previous: Partial<FloorPlanGeneration> = {}, onProgress?: (job: GenerationJob) => void, waitForReconnect?: ReconnectWait) {
-  return pollGenerationJob(jobId, previous.analysis || '', onProgress, previous.rooms || [], previous.cover || '', waitForReconnect);
+  return pollGenerationJob(jobId, previous.analysis || '', onProgress, previous.rooms || [], previous.cover || '', waitForReconnect, previous);
 }
 
-async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgress?: (job: GenerationJob) => void, previousRooms: RoomGeneration[] = [], previousCover = '', waitForReconnect?: ReconnectWait): Promise<FloorPlanGeneration & { warning?: string; jobId: string }> {
+async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgress?: (job: GenerationJob) => void, previousRooms: RoomGeneration[] = [], previousCover = '', waitForReconnect?: ReconnectWait, previous: Partial<FloorPlanGeneration> = {}): Promise<FloorPlanGeneration & { warning?: string; jobId: string }> {
   const startedAt = Date.now();
   let reconnectNow = false;
   let consecutiveErrors = 0;
@@ -114,6 +119,9 @@ async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgr
   let receivedRooms = previousRooms.length;
   let includeCover = !previousCover;
   let cover = previousCover;
+  let coverReview = previous.coverReview;
+  let identifiedRooms = previous.identifiedRooms;
+  let selectedRooms = previous.selectedRooms;
   let analysis = initialAnalysis;
   const rooms: RoomGeneration[] = [...previousRooms];
   while (Date.now() - startedAt < 30 * 60 * 1000) {
@@ -145,14 +153,17 @@ async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgr
       continue;
     }
     if (job.cover) { cover = job.cover; includeCover = false; }
+    if (job.coverReview) coverReview = job.coverReview;
+    if (job.identifiedRooms) identifiedRooms = job.identifiedRooms;
+    if (job.selectedRooms) selectedRooms = job.selectedRooms;
     if (job.analysis) analysis = job.analysis;
     if (job.rooms?.length) { rooms.push(...job.rooms); receivedRooms += job.rooms.length; }
-    onProgress?.({ ...job, cover: cover || undefined, analysis, rooms: [...rooms] });
+    onProgress?.({ ...job, cover: cover || undefined, coverReview, identifiedRooms, selectedRooms, analysis, rooms: [...rooms] });
     if (job.status === 'completed' || job.status === 'partial' || job.status === 'failed') {
       if (cover && (job.status !== 'completed' || (rooms.length >= job.totalRooms && rooms.every(r => r.imageUrl)))) {
         if (job.updatedAt) reportMark(jobId, 'gateway-finished', Date.parse(job.updatedAt));
         reportMark(jobId, 'result-received');
-        return { type: 'floorplan', cover, analysis, rooms, jobId, warning: job.error ? `${job.error}（请求编号：${job.requestId}）` : undefined };
+        return { type: 'floorplan', cover, coverReview, identifiedRooms, selectedRooms, analysis, rooms, jobId, warning: job.error ? `${job.error}（请求编号：${job.requestId}）` : undefined };
       }
       throw new Error(`${job.error || '生成失败，请稍后重试。'}（任务编号：${job.requestId}）`);
     }

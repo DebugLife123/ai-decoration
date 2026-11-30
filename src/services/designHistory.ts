@@ -1,3 +1,4 @@
+import type { StructureReview } from '../features/designQuality/structureReview';
 import type { DesignStyle } from '../stores/appStore';
 import type { IdentifiedRoom, PlanSource } from './aiClient';
 import type { RoomImageVersion } from '../components/RoomImageEditor';
@@ -19,7 +20,7 @@ export interface DesignHistoryRecord {
   selectedRooms: string[];
   warning?: string;
   generationJobId?: string;
-  results: { name: string; imageUrl: string; review?: { status: 'pass' | 'check' | 'unverified'; note: string }; versions?: RoomImageVersion[]; currentVersionId?: string }[];
+  results: { name: string; imageUrl: string; review?: StructureReview; versions?: RoomImageVersion[]; currentVersionId?: string }[];
 }
 
 /**

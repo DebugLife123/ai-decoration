@@ -1,8 +1,10 @@
+import { hasStructureError, type StructureReview } from '../features/designQuality/structureReview';
+import StructureReviewPanel from './StructureReviewPanel';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { createId } from '../utils/id';
 import './RoomImageEditor.css';
 
-export type RoomImageVersion = { id: string; parentVersionId: string | null; imageUrl: string; instruction: string; createdAt: string; model: string };
+export type RoomImageVersion = { id: string; parentVersionId: string | null; imageUrl: string; instruction: string; createdAt: string; model: string; review?: StructureReview };
 type Stroke = { points: { x: number; y: number }[]; mode: 'paint' | 'erase'; size: number };
 type Props = {
   roomName: string;
@@ -10,7 +12,7 @@ type Props = {
   versions: RoomImageVersion[];
   currentVersionId: string;
   onClose: () => void;
-  onGenerate: (mask: string, instruction: string) => Promise<{ imageUrl: string; model: string }>;
+  onGenerate: (mask: string, instruction: string) => Promise<{ imageUrl: string; model: string; review?: StructureReview }>;
   onAdopt: (version: RoomImageVersion) => Promise<void>;
   onRestore: (version: RoomImageVersion) => Promise<void>;
 };
@@ -135,7 +137,7 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
     setBusy(true); setError(''); setCandidate(null);
     try {
       const result = await onGenerate(createMask(), instruction.trim());
-      setCandidate({ id: createId(), parentVersionId: currentVersionId, imageUrl: result.imageUrl, instruction: instruction.trim(), createdAt: new Date().toISOString(), model: result.model });
+      setCandidate({ id: createId(), parentVersionId: currentVersionId, imageUrl: result.imageUrl, instruction: instruction.trim(), createdAt: new Date().toISOString(), model: result.model, review: result.review });
       setComparison(50);
     } catch (cause) { setError(cause instanceof Error ? cause.message : '局部编辑失败，请保留原图后重试。'); }
     finally { setBusy(false); }
@@ -144,7 +146,7 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
   const handleAdopt = async () => {
     if (!candidate) return;
     setSaving(true); setError('');
-    try { await onAdopt(candidate); setCandidate(null); setStrokes([]); setInstruction(''); }
+    try { if (hasStructureError(candidate.review)) throw new Error("候选图存在明确结构错误，请继续修改。"); await onAdopt(candidate); setCandidate(null); setStrokes([]); setInstruction(''); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '保存版本失败，当前图片未更改。'); }
     finally { setSaving(false); }
   };
@@ -167,7 +169,8 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
           {!candidate && <div className="room-editor-tools"><div className="room-editor-tool-group"><button type="button" className={tool === 'paint' ? 'active' : ''} onClick={() => setTool('paint')} title="画笔">画笔</button><button type="button" className={tool === 'erase' ? 'active' : ''} onClick={() => setTool('erase')} title="橡皮擦">擦除</button></div><label>笔刷 <input type="range" min="12" max="96" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} /><output>{brushSize}px</output></label><div className="room-editor-tool-group"><button type="button" onClick={() => { if (strokes.length) { setRedo((items) => [strokes[strokes.length - 1], ...items]); setStrokes((current) => current.slice(0, -1)); } }} disabled={!strokes.length} title="撤销">撤销</button><button type="button" onClick={() => { if (redo.length) { setStrokes((items) => [...items, redo[0]]); setRedo((items) => items.slice(1)); } }} disabled={!redo.length} title="重做">重做</button><button type="button" onClick={() => { setStrokes([]); setRedo([]); }} disabled={!strokes.length}>清空</button></div></div>}
         </div>
         <aside className="room-editor-side">
-          {!candidate ? <><label className="room-editor-prompt" htmlFor="room-edit-instruction"><span>修改要求</span><textarea id="room-edit-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={600} placeholder="例如：仅将圈选墙面改为低饱和雾霾蓝乳胶漆，保留家具、灯光和拍摄视角。" /></label><small className="room-editor-guidance">仅编辑涂抹选区；模型可能对边缘与光照做少量融合，生成结果请对比确认。</small><button type="button" className="room-editor-generate" onClick={() => void generate()} disabled={busy || !instruction.trim()}>{busy ? <><i />正在生成候选…</> : '生成编辑候选'}</button></> : <><div className="room-editor-candidate-heading"><span>候选结果</span><strong>{candidate.instruction}</strong></div><div className="room-editor-candidate-actions"><button type="button" onClick={() => { setCandidate(null); setError(''); }} disabled={saving}>继续修改</button><button type="button" className="primary" onClick={() => void handleAdopt()} disabled={saving}>{saving ? '正在保存…' : '采用此版本'}</button></div></>}
+          {!candidate ? <><label className="room-editor-prompt" htmlFor="room-edit-instruction"><span>修改要求</span><textarea id="room-edit-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={600} placeholder="例如：仅将圈选墙面改为低饱和雾霾蓝乳胶漆，保留家具、灯光和拍摄视角。" /></label><small className="room-editor-guidance">仅编辑涂抹选区；模型可能对边缘与光照做少量融合，生成结果请对比确认。</small><button type="button" className="room-editor-generate" onClick={() => void generate()} disabled={busy || !instruction.trim()}>{busy ? <><i />正在生成候选…</> : '生成编辑候选'}</button></> : <><div className="room-editor-candidate-heading"><span>候选结果</span><strong>{candidate.instruction}</strong></div><div className="room-editor-candidate-actions"><button type="button" onClick={() => { setCandidate(null); setError(''); }} disabled={saving}>继续修改</button><button type="button" className="primary" onClick={() => void handleAdopt()} disabled={saving || hasStructureError(candidate.review)}>{saving ? '正在保存…' : '采用此版本'}</button></div></>}
+          {candidate && <StructureReviewPanel key={candidate.id} review={candidate.review} />}
           {error && <p className="room-editor-error" role="alert">{error}</p>}
           {versions.length > 0 && <div className="room-editor-history"><h3>版本记录 <span>{versions.length}</span></h3>{[...versions].reverse().map((version) => { const isCurrent = version.id === currentVersionId; return <article key={version.id}><div><strong>{isCurrent ? '当前采用版本' : '历史版本'}</strong><small>{new Date(version.createdAt).toLocaleString('zh-CN')}</small>{version.instruction && <p>{version.instruction}</p>}</div>{!isCurrent && <button type="button" onClick={() => { setSaving(true); setError(''); void onRestore(version).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '恢复版本失败。')).finally(() => setSaving(false)); }} disabled={saving || busy}>恢复</button>}</article>; })}</div>}
         </aside>

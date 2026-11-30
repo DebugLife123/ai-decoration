@@ -1,3 +1,5 @@
+import type { StructureReview } from '../features/designQuality/structureReview';
+import type { RoomImageVersion } from '../components/RoomImageEditor';
 export type DesignMode = 'photo' | 'floorplan';
 export type DesignStyle = 'mid-century' | 'italian-minimal' | 'modern' | 'minimal' | 'chinese' | 'cream' | 'european' | 'wabi' | 'song' | 'smallAmerican' | 'modernContemporary' | 'bauhaus' | 'frenchCream' | 'frenchNatural' | 'italianMinimal' | 'oldMoney' | 'vintage' | 'woodCream';
 
@@ -9,6 +11,9 @@ export interface DesignImage {
   title: string;
   imageUrl: string;
   description?: string;
+  review?: StructureReview;
+  versions?: RoomImageVersion[];
+  currentVersionId?: string;
 }
 
 export interface DesignVersion {
@@ -19,6 +24,7 @@ export interface DesignVersion {
   createdAt: string;
   analysis: string;
   coverImageUrl: string;
+  coverReview?: StructureReview;
   images: DesignImage[];
   taskId?: string;
   source?: PlanSource;

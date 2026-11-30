@@ -1,3 +1,5 @@
+import { normalizeReview, unknownReview, isReviewAccepted, type StructureReview } from '../src/features/designQuality/structureReview.ts';
+import { generateReviewedImage } from './qualityLoop.ts';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { catalogDirection } from '../src/features/styleLibrary/catalogDirections.ts';
@@ -18,7 +20,7 @@ type IdentifiedRoom = { id?: string; name: string; description: string; suggeste
 type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
 type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
 type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
-type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string };
+type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; room?: IdentifiedRoom; roomCrop?: string };
 type ImageResult = { imageUrl: string };
 type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; maxAttempts?: number };
 type GenerationJob = {
@@ -31,7 +33,10 @@ type GenerationJob = {
   totalRooms: number;
   analysis?: string;
   cover?: string;
-  rooms: (IdentifiedRoom & { imageUrl: string; review?: { status: 'pass' | 'check' | 'unverified'; note: string } })[];
+  coverReview?: StructureReview;
+  identifiedRooms?: IdentifiedRoom[];
+  selectedRooms?: string[];
+  rooms: (IdentifiedRoom & { imageUrl: string; review?: StructureReview })[];
   failedRooms?: string[];
   error?: string;
   updatedAt: string;
@@ -361,31 +366,30 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   form.append('response_format', 'b64_json');
   form.append('image', imageBlob(image), 'room-image.png');
   form.append('mask', imageBlob(mask), 'mask.png');
-  const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize });
-  const imageUrl = imageFrom(payload);
-  if (!imageUrl) throw new Error('图片编辑接口没有返回图片。');
-  return { imageUrl, model: config.imageModel };
+  const basePrompt = String(form.get('prompt'));
+  const result = await generateReviewedImage(async correction => {
+    form.set('prompt', [basePrompt, correction].filter(Boolean).join('\n'));
+    const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize });
+    const imageUrl = imageFrom(payload);
+    if (!imageUrl) throw new Error('图片编辑接口没有返回图片。');
+    return { imageUrl };
+  }, candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${roomName}。原始识别证据：${JSON.stringify(request.room || {})}`, context, request.roomCrop));
+  return { ...result, model: config.imageModel };
 }
 
-async function reviewRoomImage(config: GatewayConfig, image: string, room: IdentifiedRoom, references: { floorPlan?: string; roomCrop?: string } = {}, context: AiCallContext = {}) {
+export async function reviewStructureImage(config: GatewayConfig, image: string, floorPlan: string | undefined, subject: string, context: AiCallContext = {}, roomCrop?: string): Promise<StructureReview> {
+  if (!floorPlan) return unknownReview('缺少原始户型依据，需人工对照确认。');
   try {
-    const referenceImages = [
-      references.floorPlan ? { type: 'image_url', image_url: { url: references.floorPlan, detail: 'low' } } : null,
-      references.roomCrop ? { type: 'image_url', image_url: { url: references.roomCrop, detail: 'low' } } : null,
-    ].filter(Boolean);
     const payload = await callApi(config, '/chat/completions', { method: 'POST', body: JSON.stringify({
       model: config.visionModel, temperature: 0, messages: [{ role: 'user', content: [
-        { type: 'text', text: `核对最后一张生成的室内效果图是否与目标房间的结构依据一致。目标空间：${room.name}${room.suggestedName ? `（候选：${room.suggestedName}）` : ''}。户型依据：${room.description}。可见证据：${(room.evidence || []).map((item) => item.detail).join('；') || '无结构化证据'}。后续图片依次为：生成结果、完整户型图、目标空间原始裁剪图。只核对结构一致性，不评价审美。重点检查：是否只生成目标房间；是否出现多个独立房间、全屋俯视图、楼梯、夹层、台阶、挑空或错层；是否出现第二张床、额外门洞或额外窗户；房间长宽比例、墙体走向、门窗开口、固定设施位置是否明显改变；是否把相邻空间合并。被遮挡或原图没有证据的结构不要臆测。严格输出 JSON：{"status":"pass|check","note":"简短中文说明"}。` },
-        { type: 'image_url', image_url: { url: image, detail: 'low' } },
-        ...referenceImages,
+        { type: 'text', text: `你在核验概念设计的明显结构错误，不做施工精度验收，也不评价审美。图片1是待验收效果图；图片2是唯一原始户型结构依据；图片3（如果提供）是目标房间的原图裁剪。${subject}。逐项核对：space=目标空间、房间分隔是否明显错配或被合并；walls=可见墙体是否明显改变、是否凭空增加楼梯/夹层/高差；openings=可见门洞和门窗是否明显错位、增加或缺失；connections=主要空间连接是否明显与原图冲突（相邻不等于连通）。仅在原图有明确证据且效果图可见时判fail，必须指出两图的具体矛盾。视角外、遮挡、图纸模糊或证据不足判unknown，不能当作缺失或擅自判pass；轻微尺度、家具和装饰差异不判fail。只输出JSON：{"checks":[{"key":"space","status":"pass|fail|unknown","evidence":"原图和效果图对照依据"},{"key":"walls","status":"pass|fail|unknown","evidence":"依据"},{"key":"openings","status":"pass|fail|unknown","evidence":"依据"},{"key":"connections","status":"pass|fail|unknown","evidence":"依据"}],"note":"简短总结"}。` },
+        { type: 'image_url', image_url: { url: image, detail: 'high' } },
+        { type: 'image_url', image_url: { url: floorPlan, detail: 'high' } },
+        ...(roomCrop ? [{ type: 'image_url', image_url: { url: roomCrop, detail: 'high' } }] : []),
       ] }] }),
     }, { ...context, operation: context.operation || 'whole-home-generation', stage: 'room-review', model: config.visionModel });
-    const text = textFrom(payload).replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    const result = JSON.parse(text);
-    return { status: result.status === 'pass' ? 'pass' as const : 'check' as const, note: String(result.note || '建议人工核对房间功能与户型依据。') };
-  } catch {
-    return { status: 'unverified' as const, note: '自动复核暂不可用，请人工对照户型图确认。' };
-  }
+    return normalizeReview(JSON.parse(textFrom(payload).replace(/^```json\s*/i, '').replace(/```$/i, '').trim()));
+  } catch { return unknownReview(); }
 }
 
 async function photoFlow(config: GatewayConfig, request: GenerateRequest, context: AiCallContext = {}) {
@@ -422,6 +426,7 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
   const rooms: IdentifiedRoom[] = request.rooms?.length ? request.rooms.slice(0, 20) : roomsFrom(analysis);
   const selectedNames = request.selectedRooms?.length ? new Set(request.selectedRooms) : new Set(rooms.map((room) => room.name));
   const selectedRooms = rooms.filter((room) => selectedNames.has(room.name));
+  if (job && !job.identifiedRooms) { job.identifiedRooms = rooms; job.selectedRooms = selectedRooms.map(r => r.name); }
   if (selectedRooms.length === 0) throw new Error('请至少选择一个需要生成的空间。');
   if (selectedRooms.some((room) => /^(空间|房间|区域)\s*\d+$/.test(room.name.trim()))) throw new Error('当前方案包含无法对应到具体房间的编号空间，请先确认房间名称后再生成。');
   const stylePrompts: Record<string, string> = {
@@ -434,7 +439,13 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
   const styleReference = request.styleReferenceImage ? imageBlob(request.styleReferenceImage) : libraryStyle ? new Blob([await readFile(resolve(process.cwd(), 'public', `.${libraryStyle.reference.image}`))], { type: 'image/jpeg' }) : undefined;
   const common = `第一张输入图是完整户型结构依据，只用于确认全屋外轮廓、房间位置、方向、邻接关系、墙体、门窗和固定设施。若存在第二张输入图，它是目标空间的原始裁剪图，只用于确认该空间的局部墙体、门窗、固定设施和比例。${styleReference ? '最后一张输入图是风格参考图，只提取材质、配色、家具轮廓与光线，绝不能使用其户型结构。' : ''}所有结构输入图都必须服从原始户型图；若文字摘要与图片冲突，以图片中可见结构为准。识别结构摘要：${analysis}\n基于同一套住宅户型，保持${request.style}风格并统一材质色彩。${stylePrompt}\n用户补充偏好：${request.prompt || '无'}。${libraryStyle ? libraryStyle.negativePrompt : ''}不得移动、增删或合并墙体、门窗和房间，不得改变空间比例及房间连接；家具只放在对应房间可用区域内，不遮挡门窗和主要动线；不确定结构不要擅自补造。这是室内设计效果图，不是施工图；画面真实、完整、适合方案沟通。不要文字、水印或人物。`;
   if (!job?.cover) updateGenerationJobIfPresent(job, { analysis, totalRooms: selectedRooms.length, stage: 'cover-generation', message: '正在生成全屋总览。' });
-  const cover = job?.cover ? { imageUrl: job.cover } : await edit(config, request.floorPlan, `${common}基于第一张完整户型图生成一张严格对应原户型布局的全屋俯视轴测室内效果图。保持原图上下左右方位和各房间相对位置，完整呈现各房间分隔与连接，不要改成新的户型，不要裁掉边缘空间。`, { ...context, stage: 'cover-generation' }, styleReference);
+  const coverPrompt = `${common}基于第一张完整户型图生成严格对应原布局的全屋俯视轴测室内效果图，保持方位、房间分隔、门窗和主要连接，完整呈现所有房间，不裁掉边缘空间。`;
+  const cover = job?.cover ? { imageUrl: job.cover, review: job.coverReview } : await generateReviewedImage(
+    correction => edit(config, request.floorPlan!, [coverPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'cover-generation' }, styleReference),
+    candidate => reviewStructureImage(config, candidate, request.floorPlan, `这是全屋总览，重点检查房间分隔及主要连接。空间依据：${analysis}`, context),
+    stage => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'cover-correction' : 'cover-review', message: stage === 'correct' ? '全屋总览发现明确结构错误，正在自动纠正（1/1）。' : '正在复核全屋总览的房间分隔和主要连接。' }),
+  );
+  if (job) job.coverReview = cover.review;
   updateGenerationJobIfPresent(job, { cover: cover.imageUrl, stage: 'room-generation', message: `全屋总览已完成，正在生成空间效果图（${job?.completedRooms || 0}/${job?.totalRooms || selectedRooms.length}）。` });
   const failures: string[] = [];
   const generatedRooms = await mapConcurrent(selectedRooms, 2, async (room) => {
@@ -444,10 +455,12 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
     const evidence = [room.description, room.evidence?.map((item) => `${item.type}: ${item.detail}`).join('；'), room.adjacentTo?.length ? `相邻空间：${room.adjacentTo.join('、')}` : '', room.confidence !== null && room.confidence !== undefined ? `识别置信度：${Math.round(room.confidence * 100)}%` : ''].filter(Boolean).join('；');
     const roomPrompt = `${common}本张只生成“${room.name}”这一个明确空间${room.suggestedName ? `（识别候选为${room.suggestedName}，功能尚未确认，按可见布局保守表达）` : ''}。第一张图用于确认该空间在全屋中的位置、方向和相邻关系，第二张图（如有）用于确认该空间原始墙体、门窗、固定设施和空间比例。不得生成全屋图、户型图、拼图或其他房间。不得新增、删除、移动或合并墙体、门窗和房间；不得生成楼梯、夹层、台阶、挑空、错层或高差；不得出现第二个目标空间、第二张床位区域、额外门洞或额外窗户；不得改变房间长宽比例和门窗开口位置。家具只能放入目标房间可用区域，不得穿过墙体、门洞或窗户。房间证据包：${evidence}。镜头为人在房间内部的室内摄影视角，视线高度约 1.5 米，自然广角不过度变形；清楚表现目标房间的墙面、地面、门窗、固定设施及合适家具。不得把相邻客餐厅合并；客厅突出沙发与电视主墙，餐厅突出餐桌椅，卧室突出床及床头背景，厨房突出橱柜与操作台，卫生间突出洁具与淋浴区。不得臆造证据包没有支持的门窗和固定结构。`;
     try {
-      const generated = await edit(config, roomImages, roomPrompt, { ...context, stage: 'room-image' }, styleReference);
-      updateGenerationJobIfPresent(job, { stage: 'room-review', message: `正在复核${room.name}效果图。` });
-      const review = await reviewRoomImage(config, generated.imageUrl, room, { floorPlan: request.floorPlan, roomCrop: reference }, { ...context, stage: 'room-review' });
-      const result = { ...room, imageUrl: generated.imageUrl, review };
+      const generated = await generateReviewedImage(
+        correction => edit(config, roomImages, [roomPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'room-image' }, styleReference),
+        candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${room.name}。证据：${evidence}`, context, reference),
+        stage => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'room-correction' : 'room-review', message: stage === 'correct' ? `正在纠正${room.name}的明显结构错误（1/1）。` : `正在复核${room.name}效果图。` }),
+      );
+      const result = { ...room, ...generated };
       if (job) {
         job.rooms.push(result);
         updateGenerationJob(job, { completedRooms: job.rooms.length, message: `已完成 ${job.rooms.length}/${selectedRooms.length} 个空间效果图。` });
@@ -460,8 +473,11 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
     }
   });
   const successfulRooms = generatedRooms.filter((room): room is NonNullable<typeof room> => room !== null);
-  if (job) updateGenerationJob(job, { status: failures.length ? 'partial' : 'completed', stage: failures.length ? 'partial' : 'completed', message: failures.length ? `已完成 ${job.rooms.length}/${job.totalRooms} 个空间，部分空间失败。` : '全屋方案已生成完成。', error: failures.length ? `部分空间未完成：${failures.join('；')}` : undefined });
-  return { type: 'floorplan', analysis, cover: cover.imageUrl, rooms: successfulRooms, ...(failures.length ? { warnings: failures } : {}) };
+  const allRooms = job?.rooms || successfulRooms;
+  const pending = [...(!isReviewAccepted(cover.review) ? ['全屋总览'] : []), ...allRooms.filter(r => !isReviewAccepted(r.review)).map(r => r.name)];
+  const warnings = [...failures, ...(pending.length ? [`${pending.join('、')}未通过结构验收，请在工作台处理`] : [])];
+  if (job) updateGenerationJob(job, { status: warnings.length ? 'partial' : 'completed', stage: warnings.length ? 'partial' : 'completed', message: warnings.length ? '出图已结束，部分图片待确认或需修改。' : '全屋方案已通过结构复核。', error: warnings.length ? warnings.join('；') : undefined });
+  return { type: 'floorplan', analysis, cover: cover.imageUrl, coverReview: cover.review, rooms: successfulRooms, identifiedRooms: job?.identifiedRooms || rooms, selectedRooms: job?.selectedRooms || selectedRooms.map(r => r.name), ...(warnings.length ? { warnings } : {}) };
 }
 
 function updateGenerationJobIfPresent(job: GenerationJob | undefined, updates: Partial<GenerationJob>) {
@@ -595,7 +611,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
       const includeCover = query.get('includeCover') === '1';
       return sendJson(res, 200, {
         id: job.id, requestId: job.requestId, status: job.status, stage: job.stage, message: job.message,
-        completedRooms: job.completedRooms, totalRooms: job.totalRooms, coverReady: Boolean(job.cover),
+        completedRooms: job.completedRooms, totalRooms: job.totalRooms, coverReady: Boolean(job.cover), coverReview: job.coverReview, identifiedRooms: job.identifiedRooms, selectedRooms: job.selectedRooms,
         completedRoomNames: job.rooms.map((room) => room.name), failedRooms: job.failedRooms, cover: includeCover ? job.cover : undefined,
         rooms: job.rooms.slice(afterRooms), error: job.error, updatedAt: job.updatedAt,
       });

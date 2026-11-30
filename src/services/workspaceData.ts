@@ -44,7 +44,10 @@ function canonicalizeProject(project: Project): Project {
   if (stored.thumbnail) stored.thumbnail = canonicalAssetUrl(stored.thumbnail);
   for (const version of stored.versions) {
     version.coverImageUrl = canonicalAssetUrl(version.coverImageUrl);
-    for (const image of version.images) image.imageUrl = canonicalAssetUrl(image.imageUrl);
+    for (const image of version.images) {
+      image.imageUrl = canonicalAssetUrl(image.imageUrl);
+      for (const edit of image.versions || []) edit.imageUrl = canonicalAssetUrl(edit.imageUrl);
+    }
   }
   return stored;
 }
@@ -83,7 +86,10 @@ const projectApiAdapter: WorkspaceDataAdapter = {
       if (project.thumbnail) project.thumbnail = await materialize(project.thumbnail);
       for (const version of project.versions) {
         version.coverImageUrl = await materialize(version.coverImageUrl);
-        for (const image of version.images) image.imageUrl = await materialize(image.imageUrl);
+        for (const image of version.images) {
+          image.imageUrl = await materialize(image.imageUrl);
+          for (const edit of image.versions || []) edit.imageUrl = await materialize(edit.imageUrl);
+        }
       }
       return project;
     }));
@@ -146,8 +152,10 @@ export async function persistWorkspaceProject(project: Project): Promise<Project
   for (const version of stored.versions) {
     queueUpload(version.coverImageUrl, `version-${version.id}-cover.jpg`, (url) => { version.coverImageUrl = url; });
     version.images.forEach((image, index) => queueUpload(image.imageUrl, `version-${version.id}-room-${index + 1}.jpg`, (url) => { image.imageUrl = url; }));
+    for (const image of version.images) for (const edit of image.versions || []) queueUpload(edit.imageUrl, `edit-${edit.id}.jpg`, url => { edit.imageUrl = url; });
   }
-  if (pending.length) {
+  // Existing versions must survive an asset upload failure during local editing.
+  if (pending.length && !stored.versions.length) {
     const shell: Project = { ...stored, floorPlanUrl: undefined, thumbnail: undefined, versions: [] };
     await projectApiAdapter.saveProject!(shell);
   }
@@ -162,7 +170,12 @@ export async function persistWorkspaceProject(project: Project): Promise<Project
     });
     return `/api/v1/projects/${project.id}/assets/${result.id}/content`;
   };
-  for (const item of pending) item.target(await upload(item.value, item.name));
+  const uploaded = new Map<string, string>();
+  for (const item of pending) {
+    const url = uploaded.get(item.value) || await upload(item.value, item.name);
+    uploaded.set(item.value, url);
+    item.target(url);
+  }
   await projectApiAdapter.saveProject!(stored);
   return stored;
 }

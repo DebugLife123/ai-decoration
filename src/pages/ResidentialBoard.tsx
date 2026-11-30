@@ -1,3 +1,5 @@
+import { isReviewAccepted, reportQuality, reviewLabel, type StructureReview } from '../features/designQuality/structureReview';
+import StructureReviewPanel from '../components/StructureReviewPanel';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DesignStyle } from '../stores/appStore';
 import type { GenerationJob } from '../services/aiClient';
@@ -23,7 +25,7 @@ import './ResidentialBoard.css';
 import FloorPlanUploadGuide from '../components/FloorPlanUploadGuide';
 
 type Style = { key: DesignStyle; name: string; image: string; materials: string[]; note: string };
-type Plate = { name: string; imageUrl: string };
+type Plate = { name: string; imageUrl: string; review?: StructureReview };
 interface BoardProps {
   stage: 1 | 2 | 3;
   recognizing: boolean;
@@ -54,6 +56,8 @@ interface BoardProps {
   onReport: () => void;
   onReset: () => void;
   onEdit?: (index: number) => void;
+  onConfirmReview?: (index: number) => Promise<void>;
+  qualityBusy?: boolean;
   compare: (cover: string) => ReactNode;
 }
 const coverName = '全屋总览';
@@ -85,6 +89,8 @@ export default function ResidentialBoard(p: BoardProps) {
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
+  const quality = reportQuality(p.results, p.rooms);
+  const reviewOf = (name: string) => p.results.find(r => r.name === name)?.review || (name === coverName ? p.progress?.coverReview : p.progress?.rooms?.find(r => r.name === name)?.review);
   const setup = p.stage === 1,
     final = p.stage === 3;
   const images = new Map<string, string>();
@@ -138,7 +144,7 @@ export default function ResidentialBoard(p: BoardProps) {
     if (final && !p.busy)
       return failed.length
         ? `${done} 个空间已完成，${failed.join('、')}未生成。`
-        : '全屋方案已就绪，可以打开完整汇报。';
+        : quality.complete ? '全屋方案已通过结构验收，可以打开完整汇报。' : '出图已结束，部分图片待确认或需修改。';
     if (final && p.busy) return '正在重试未完成的空间，已有图纸可以继续查看。';
     if (phase === 'queued') return '任务已进入生成队列。';
     if (phase === 'plan-analysis') return '正在核对户型结构。';
@@ -159,7 +165,7 @@ export default function ResidentialBoard(p: BoardProps) {
   const roomIndex = p.results.findIndex((r) => r.name === name) - 1;
   const paused = Boolean(p.reconnect || p.recovery || (!setup && !final && !p.busy));
   const scan = p.recognizing && !paused;
-  const complete = final && !p.busy && !failed.length && !!cover && done >= total;
+  const complete = final && !p.busy && !failed.length && quality.complete;
   const identified = !setup && !scan && !p.submitting && (total > 0 || !!cover);
   const stages = [
     {
@@ -174,9 +180,9 @@ export default function ResidentialBoard(p: BoardProps) {
       note: total ? `${done} / ${total} 个空间已出图` : '按识别到的空间逐一出图',
     },
     {
-      title: '完成全屋方案',
+      title: '完成结构验收',
       done: complete,
-      note: complete ? '完整汇报已就绪' : failed.length ? '已保留成功出图的空间' : '整理总览与空间图纸',
+      note: complete ? '完整汇报已就绪' : final ? `${quality.rooms.length} / ${total} 个空间已通过验收` : '复核总览与空间图纸',
     },
   ];
   const active =
@@ -186,7 +192,7 @@ export default function ResidentialBoard(p: BoardProps) {
     : complete
       ? '方案完成'
       : final && !p.busy
-        ? '部分完成'
+        ? '待处理'
         : setup
           ? '准备设计'
           : p.submitting
@@ -195,9 +201,9 @@ export default function ResidentialBoard(p: BoardProps) {
               ? '识别中'
               : '生成中';
   const report = (
-    <button className="btn primary" onClick={p.onReport}>
+    <button className="btn primary" disabled={!quality.canReport || p.busy || p.qualityBusy} onClick={p.onReport}>
       <FileText />
-      查看完整汇报
+      {quality.complete ? '查看完整汇报' : '查看已验收汇报'}
     </button>
   );
   const start = (
@@ -396,6 +402,13 @@ export default function ResidentialBoard(p: BoardProps) {
               )}
             </div>
           </article>
+          {final && name && (() => {
+            const index = p.results.findIndex(r => r.name === name);
+            const result = p.results[index];
+            return result && <StructureReviewPanel key={`${result.name}-${result.imageUrl}`} review={result.review}
+              disabled={p.busy || p.qualityBusy} onConfirm={p.onConfirmReview ? () => p.onConfirmReview!(index) : undefined} />;
+          })()}
+          {final && !quality.canReport && <p className="structure-review-panel">正式汇报需要全屋总览和至少一个空间通过验收。已生成图片可继续在画板查看。</p>}
           <section className="card strip">
             <div className="striphead">
               <h2>方案预览</h2>
@@ -423,7 +436,7 @@ export default function ResidentialBoard(p: BoardProps) {
                     </div>
                     <span>
                       {n}
-                      {!images.has(n) && (failed.includes(n) ? ' · 未生成' : ' · 待返回')}
+                      {images.has(n) ? ` · ${reviewLabel(reviewOf(n))}` : failed.includes(n) ? ' · 未生成' : ' · 待返回'}
                     </span>
                   </button>
                 ))
@@ -495,9 +508,9 @@ export default function ResidentialBoard(p: BoardProps) {
                   {n}
                   <span>
                     <ProgressMark
-                      complete={images.has(n)}
+                      complete={images.has(n) && isReviewAccepted(reviewOf(n))}
                       label={
-                        failed.includes(n)
+                        images.has(n) ? reviewLabel(reviewOf(n)) : failed.includes(n)
                           ? '未生成'
                           : currentRoom === n
                             ? phase === 'room-review'

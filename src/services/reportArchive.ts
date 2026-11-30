@@ -23,7 +23,7 @@ export function reportArchive(project: Project, taskId: string, checkpoint?: Pic
         if (!stopped) await updatePersistentGenerationTask(taskId, {
           stage: job.stage, progress: 25 + Math.floor(70 * job.completedRooms / Math.max(1, job.totalRooms)),
           message: job.message, totalRooms: job.totalRooms, completedRooms: job.completedRooms,
-          partialResult: { analysis: job.analysis, cover, rooms, failedRooms: job.failedRooms },
+          partialResult: { analysis: job.analysis, cover, coverReview: job.coverReview, identifiedRooms: job.identifiedRooms, selectedRooms: job.selectedRooms, rooms, failedRooms: job.failedRooms },
         });
       }
     } catch (error) { last = ''; console.warn('进度暂未保存', error); }
@@ -40,9 +40,13 @@ export function reportArchive(project: Project, taskId: string, checkpoint?: Pic
       stopped = true; pending = undefined;
       const cover = await store(version.coverImageUrl, 'cover.jpg');
       const images = [];
-      for (const image of version.images) images.push({ ...image, imageUrl: await store(image.imageUrl, `room-${images.length + 1}.jpg`) });
+      for (const image of version.images) {
+        const versions = [];
+        for (const edit of image.versions || []) versions.push({ ...edit, imageUrl: await store(edit.imageUrl, `edit-${edit.id}.jpg`) });
+        images.push({ ...image, versions, imageUrl: await store(image.imageUrl, `room-${images.length + 1}.jpg`) });
+      }
       const durable = { ...version, coverImageUrl: cover, images };
-      const result = { cover, rooms: images, analysis: version.analysis, warning: version.warning, versionId: version.id };
+      const result = { cover, coverReview: version.coverReview, identifiedRooms: version.identifiedRooms, selectedRooms: version.selectedRooms, rooms: images, analysis: version.analysis, warning: version.warning, versionId: version.id };
       if (!finished && hasPersistentWorkspaceSession()) {
         try {
           if (version.warning) await failPersistentGenerationTask(taskId, version.warning, result, durable);

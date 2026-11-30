@@ -6,7 +6,7 @@ import { callApi, createAiGatewayPlugin, roomsFrom } from './aiGateway.ts';
 
 function jsonRequest(url, options = {}) {
   return new Promise((resolve, reject) => {
-    const request = httpRequest(url, options, (response) => {
+    const request = httpRequest(url, { ...options, headers: { Authorization: 'Bearer test-user', ...options.headers } }, (response) => {
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));
       response.on('end', () => resolve({ status: response.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }));
@@ -57,6 +57,8 @@ test('generation keeps a completed cover and retries only failed rooms', async (
   console.info = (line) => logs.push(JSON.parse(line));
   globalThis.fetch = async (url, init) => {
     const path = String(url);
+    if (path.endsWith('/auth/me')) return new Response(JSON.stringify({ data: { id: 'test-user', displayName: 'test', role: 'PERSONAL_USER' } }));
+    if (path.includes('/internal/wallet/')) return new Response(JSON.stringify({ data: { id: 'mock-hold' } }));
     if (path.endsWith('/images/edits')) {
       const name = String(init.body.get('prompt'));
       const stage = name.includes('本张只生成“卧室”') ? 'bedroom' : name.includes('本张只生成“客厅”') ? 'living' : 'cover';
@@ -65,10 +67,10 @@ test('generation keeps a completed cover and retries only failed rooms', async (
       if (stage === 'bedroom' && failBedroom) return new Response('', { status: 503 });
       return new Response(JSON.stringify({ data: [{ b64_json: 'iVBORw0KGgo=' }] }), { status: 200, headers: { 'x-request-id': 'mock-image-id' } });
     }
-    return new Response(JSON.stringify({ choices: [{ message: { content: '{"status":"pass","note":"ok"}' } }] }), { status: 200 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({checks: ['space','walls','openings','connections'].map(key => ({key,status:'pass',evidence:'visible plan evidence'})),note:'ok'}) } }] }), { status: 200 });
   };
   const routes = [];
-  createAiGatewayPlugin({ CODEX2API_API_KEY: 'mock-key', AI_BASE_URL: 'http://mock.invalid', AI_IMAGE_MODEL: 'mock-image', AI_VISION_MODEL: 'mock-vision' }).configureServer({ middlewares: { use(path, handler) { routes.push([path, handler]); } } });
+  createAiGatewayPlugin({ CREDIT_GATEWAY_SECRET: 'test-secret-at-least-32-characters', BACKEND_URL: 'http://mock-wallet.invalid', CODEX2API_API_KEY: 'mock-key', AI_BASE_URL: 'http://mock.invalid', AI_IMAGE_MODEL: 'mock-image', AI_VISION_MODEL: 'mock-vision' }).configureServer({ middlewares: { use(path, handler) { routes.push([path, handler]); } } });
   const server = createServer((request, response) => {
     const route = routes.find(([path]) => request.url === path || request.url.startsWith(`${path}/`));
     if (!route) { response.writeHead(404).end(); return; }
