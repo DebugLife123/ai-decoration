@@ -7,7 +7,7 @@ import { normalizeReview, unknownReview } from '../designQuality/structureReview
 const pass = normalizeReview({ checks: ['space','walls','openings','connections'].map(key=>({key,status:'pass',evidence:'原图对应结构'})) });
 const names=['客厅','餐厅','主卧','次卧1','次卧2','厨房','卫生间','玄关','阳台'];
 const rooms=names.map(name=>({name,description:'对应原始户型的房间',status:'identified',bounds:{x:.1,y:.1,width:.2,height:.2}}));
-const fixture=()=>({projectName:'滨江壹号·王先生新居',floorPlan:'plan',rooms,selectedRooms:defaultRenderRooms(rooms),results:[{name:'全屋总览',imageUrl:'cover',review:pass},...rooms.map(r=>({name:r.name,imageUrl:r.name,review:pass}))],style:{name:'现代自然',palette:['#F4F2ED','#C6A884'],materials:['浅橡木','亚麻'],analysis:'自然质感'}});
+const fixture=()=>({projectName:'滨江壹号·王先生新居',floorPlan:'plan',planAnnotationUrl:'annotated-plan',rooms,selectedRooms:defaultRenderRooms(rooms),results:[{name:'全屋总览',imageUrl:'cover',review:pass},...rooms.map(r=>({name:r.name,imageUrl:r.name,review:pass}))],style:{name:'现代自然',palette:['#F4F2ED','#C6A884'],materials:['浅橡木','亚麻'],analysis:'自然质感'}});
 test('默认客厅与卧室；不合并独立餐厅、不选玄关厨卫、不猜未知房间',()=>{
  assert.deepEqual(defaultRenderRooms(rooms),['客厅','主卧','次卧1','次卧2']);
  assert.deepEqual(defaultRenderRooms([{name:'客餐厅'},{name:'主卧'},{name:'客房'},{name:'未知卧室',status:'unknown'}]),['客餐厅','主卧','客房']);
@@ -37,7 +37,7 @@ test('没有卧室和公共区时给出说明，不伪造空间图',()=>{
 });
 test('没有可靠边界不造裁切，非法坐标忽略',()=>{
  assert.equal(normalizedBounds({x:-.2,y:0,width:1,height:1}),undefined);assert.equal(normalizedBounds({x:0,y:0,width:NaN,height:1}),undefined);assert.equal(normalizedBounds(null),undefined);
- const input=fixture();input.rooms=input.rooms.map(r=>({...r,bounds:null}));const doc=buildConceptDocument(input);assert.ok(doc.slides[2].elements.some(e=>e.kind==='text'&&e.text.replaceAll('\n','').includes('不自动补画动线')));
+ const input=fixture();input.rooms=input.rooms.map(r=>({...r,bounds:null}));const doc=buildConceptDocument(input);assert.ok(doc.slides[2].elements.some(e=>e.kind==='image'&&e.src==='annotated-plan'));assert.ok(!doc.slides[2].elements.some(e=>e.kind==='image'&&e.src==='plan'));
 });
 test('最大长度项目名称与常规内容不越出页面',()=>{
  const input=fixture();input.projectName='项目'.repeat(30);input.style.materials=['材料'.repeat(60)];
@@ -72,3 +72,5 @@ test('示意路径不能穿过封闭墙线，可经可见开口通行',()=>{
  assert.deepEqual(traceGridPath(blocked,7,7,22,26),[]);
  blocked[10]=0;const path=traceGridPath(blocked,7,7,22,26);assert.ok(path.length>0);assert.ok(path.includes(10));assert.ok(path.every(n=>blocked[n]===0));
 });
+
+test('缺少解析图时不能用原始黑白图冒充已标注图',()=>{const input=fixture();delete input.planAnnotationUrl;const slide=buildConceptDocument(input).slides[2];assert.ok(!slide.elements.some(e=>e.kind==='image'&&e.src==='plan'));assert.ok(slide.elements.some(e=>e.kind==='text'&&e.text.includes('自动准备')));});

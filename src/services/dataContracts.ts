@@ -29,6 +29,7 @@ export interface DesignVersion {
   taskId?: string;
   source?: PlanSource;
   floorPlanAnalysis?: string;
+  planAnnotationUrl?: string;
   identifiedRooms?: IdentifiedRoom[];
   selectedRooms?: string[];
   warning?: string;

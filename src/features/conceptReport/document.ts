@@ -6,13 +6,13 @@ import { roomKind } from './scope.ts';
 
 export type ReportStyle = { name: string; palette: string[]; paletteColors?: string[]; materials: string[]; analysis?: string; note?: string; image?: string; details?: { principles: { title: string; body: string }[] } };
 export type ReportInput = {
-  projectName: string; floorPlan: string; rooms: IdentifiedRoom[]; selectedRooms: string[];
+  projectName: string; floorPlan: string; planAnnotationUrl?: string; rooms: IdentifiedRoom[]; selectedRooms: string[];
   results: { name: string; imageUrl: string; review?: StructureReview }[]; style: ReportStyle;
 };
 export type Box = { x: number; y: number; w: number; h: number };
 export type Element = Box & ({ kind: 'text'; text: string; size: number; color: string; bold?: boolean } | { kind: 'rect'; color: string; opacity?: number } | { kind: 'image'; src: string; fit?: 'contain' | 'cover'; crop?: NonNullable<IdentifiedRoom['bounds']>; alt: string });
 export type ReportSlide = { title: string; elements: Element[]; notes: string };
-export type ConceptDocument = { projectName: string; slides: ReportSlide[]; complete: boolean; missing: string[]; accepted: string[]; omitted: string[]; warnings: string[]; planAnnotation?: { zoneCount: number; routeCount: number; missingRooms: string[] } };
+export type ConceptDocument = { projectName: string; slides: ReportSlide[]; complete: boolean; missing: string[]; accepted: string[]; omitted: string[]; warnings: string[] };
 const C = { paper: '#F4F2ED', hero: '#E9E8DF', ink: '#292B28', muted: '#65685F', green: '#68775E', dark: '#292D29' };
 export const disclaimer = '概念示意，非施工依据';
 const short = (s: string, max = 100) => s.length > max ? s.slice(0, max - 1) + '…' : s;
@@ -41,7 +41,7 @@ export function normalizedBounds(bounds?: IdentifiedRoom['bounds']): NonNullable
   return bounds;
 }
 export function buildConceptDocument(input: ReportInput): ConceptDocument {
-  const { floorPlan, rooms, selectedRooms, style } = input;
+  const { floorPlan, planAnnotationUrl, rooms, selectedRooms, style } = input;
   const projectName = input.projectName.trim() || '未命名项目';
   const q = reportAvailability(input.results, selectedRooms);
   if (!q.canReport) throw new Error('尚未生成图片，请返回工作台重试。');
@@ -80,8 +80,9 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   text(s, reviewLabel(q.cover?.review), 1150, 798, 370, 18, C.muted);
   const contents = page('汇报目录');
   s = page('平面图解析');
-  image(s, floorPlan, 64, 190, 840, 620, '原始平面 · 功能分区与示意动线');
-  s.notes += '分区色基于识别位置叠加原图，保留墙体门窗；图面上下左右不代表地理朝向。动线按识别连接与图面空白区域示意，非施工定位。';
+  if (planAnnotationUrl) image(s, planAnnotationUrl, 64, 190, 840, 620, '原图标注 · 功能分区与示意动线');
+  else text(s, '平面解析图正在自动准备', 180, 450, 650, 28, C.muted);
+  s.notes += '图像模型在原始户型图上绘制分区色和动线，自动检查结构与标注后纳入汇报；图面上下左右不代表地理朝向，非施工定位。';
   const zones = [['公共区', 'public'], ['卧室区', 'bedroom'], ['厨卫区', 'service']] as const;
   zones.forEach(([label, kind], i) => {
     const y = 207 + i * 124;
@@ -97,7 +98,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
     text(s, route.label, 1001, y, 76, 23, C.ink, true);
     text(s, short(route.text, 28), 1092, y, 438, 21, C.muted);
   });
-  text(s, '原图叠加功能分区与示意动线；连接或图面依据不足时不自动补画动线。', 64, 812, 1450, 17, C.muted);
+  text(s, '基于原始户型图自动绘制功能分区与日常动线；墙体、门窗及尺寸以原始图纸为准。', 64, 812, 1450, 17, C.muted);
   s = page('设计理念与风格定调');
   if (style.image) { image(s, style.image, 64, 205, 695, 535, '风格参考，非本户型效果图'); text(s, '风格意向参考 · 非本户型效果图', 64, 761, 695, 19, C.muted); }
   else { text(s, style.name, 85, 260, 640, 54, C.green); text(s, short(style.analysis || style.note || '沿用所选风格的材质与配色方向。', 150), 85, 385, 640, 29, C.muted); }

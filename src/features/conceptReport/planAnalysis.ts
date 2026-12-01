@@ -1,4 +1,5 @@
-import type { IdentifiedRoom } from '../../services/aiClient';
+// Shared geometry/route input; keep this module usable by the server without browser imports.
+type IdentifiedRoom = { id?: string; name: string; status?: 'confirmed' | 'identified' | 'unknown'; adjacentTo?: string[]; bounds?: { x: number; y: number; width: number; height: number } | null };
 import { roomKind } from './scope.ts';
 
 export const zoneColors = { public: '#E9DCC8', bedroom: '#D5DFD2', service: '#D1DFE0' };

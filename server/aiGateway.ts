@@ -1,3 +1,5 @@
+import { planRoutes } from '../src/features/conceptReport/planAnalysis.ts';
+import { createHash } from 'node:crypto';
 import { defaultRenderRooms } from '../src/features/conceptReport/scope.ts';
 import { normalizeReview, unknownReview, isReviewAccepted, type StructureReview } from '../src/features/designQuality/structureReview.ts';
 import { generateReviewedImage } from './qualityLoop.ts';
@@ -20,7 +22,7 @@ type RoomEvidence = { type: string; detail: string };
 type IdentifiedRoom = { id?: string; name: string; description: string; suggestedName?: string; confidence?: number | null; status?: 'confirmed' | 'identified' | 'unknown'; evidence?: RoomEvidence[]; adjacentTo?: string[]; bounds?: RoomBounds | null };
 type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
 type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
-type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan'; localizeRooms?: IdentifiedRoom[] };
+type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
 type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; room?: IdentifiedRoom; roomCrop?: string };
 type ImageResult = { imageUrl: string };
 type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; maxAttempts?: number };
@@ -270,27 +272,6 @@ export function normalizedRoomBounds(raw: unknown): RoomBounds | null {
   return Object.values(b).every(Number.isFinite) && b.x >= 0 && b.y >= 0 && b.width > 0 && b.height > 0 && b.x + b.width <= 1.001 && b.y + b.height <= 1.001 ? b : null;
 }
 
-/** A bounded geometry pass: keep recognition identities and never invent fallback boxes. */
-export async function localizePlanRooms(config: GatewayConfig, image: string, rooms: IdentifiedRoom[], context: AiCallContext = {}): Promise<IdentifiedRoom[]> {
-  const references = rooms.map((room, index) => ({ id: `loc_${index}`, name: room.name, description: room.description, bounds: room.bounds }));
-  const prompt = `只做原始户型图的空间定位，不设计、不重命名、不新增房间。待定位列表：${JSON.stringify(references)}。逐一根据原图墙体、门洞、文字位置返回相对于整张图片的归一化包围框，左上为原点，x/y/width/height 在0到1，宽高必须大于0且不越界。开放区域按可见功能范围定位。这里是图上坐标而不是实际尺寸，允许像素级近似，不可套用示例坐标或按列表顺序排列矩形；确实无法定位才用null并说明原因。adjacentTo只列通过可见门洞/开放通道直接连通的列表id。只输出JSON：{"rooms":[{"id":"loc_0","bounds":{"x":0.1,"y":0.2,"width":0.3,"height":0.4},"adjacentTo":["loc_1"]}],"uncertainties":[]}。必须使用列表中的id。`;
-  const payload = await callApi({ ...config, analysisTimeoutMs: Math.min(config.analysisTimeoutMs || 60_000, 60_000) }, '/chat/completions', {
-    method: 'POST', body: JSON.stringify({ model: config.visionModel, temperature: 0, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] }] }),
-  }, { ...context, operation: 'floorplan-localization', stage: 'floorplan-localization', model: config.visionModel, maxAttempts: 1 });
-  const parsed = JSON.parse(textFrom(payload).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
-  if (!Array.isArray(parsed.rooms)) throw new Error('模型未返回有效的平面定位数据。');
-  return rooms.map((room, index) => {
-    const matches = parsed.rooms.filter((r: { id?: string }) => r?.id === `loc_${index}`);
-    if (matches.length !== 1) return room;
-    const geometry = matches[0];
-    const adjacentTo = Array.isArray(geometry.adjacentTo) ? geometry.adjacentTo.flatMap((ref: unknown) => {
-      const target = references.findIndex(r => r.id === ref);
-      return target >= 0 && target !== index ? [rooms[target].id || rooms[target].name] : [];
-    }) : room.adjacentTo;
-    return { ...room, bounds: normalizedRoomBounds(room.bounds) || normalizedRoomBounds(geometry.bounds), adjacentTo };
-  });
-}
-
 export function roomsFrom(text: string): IdentifiedRoom[] {
   let parsed: any;
   try {
@@ -372,6 +353,36 @@ async function edit(config: GatewayConfig, images: string | string[], prompt: st
   const imageUrl = imageFrom(payload);
   if (!imageUrl) throw new Error('图片编辑接口没有返回图片。');
   return { imageUrl };
+}
+
+/** The report drawing is an image edit of the uploaded plan, independent of optional room bounds. */
+export async function generatePlanAnnotation(config: GatewayConfig, floorPlan: string, rooms: IdentifiedRoom[], context: AiCallContext = {}): Promise<ImageResult> {
+  if (!/^data:image\/(png|jpeg|webp);base64,/.test(floorPlan) || imageByteLength(floorPlan) > 24 * 1024 * 1024) throw new Error('平面解析需要有效的原始户型图片（不超过24MB）。');
+  const labels = rooms.slice(0, 20).map(r => ({ name: r.name, description: r.description, adjacentTo: r.adjacentTo }));
+  const routes = planRoutes(rooms).filter(route => route.rooms.length > 1).map(route => ({ label: route.label, path: route.text }));
+  const prompt = `在提供的原始住宅户型图上直接制作“功能分区与日常动线”分析图。只做二维平面标注，禁止生成鸟瞰、透视、装修效果图或更换户型。完整保留原图墙体轮廓、门窗开口、房间布局、文字尺寸与图片比例，不新增、不删除、不移动结构。原图是定位依据，不依赖外部坐标。可见空间参考：${JSON.stringify(labels)}。公共区（客厅、餐厅、玄关、过道、阳台）填半透明浅米色#E9DCC8；卧室填浅灰绿#D5DFD2；厨房、卫生间填浅蓝灰#D1DFE0，按照真实墙内边缘填色，不使用覆盖室外或跨墙的粗略矩形。保留黑色线稿可读。绘制清晰带箭头的日常通行动线：起居棕色#956C49、归寝绿色#687C64、备餐蓝灰色#4E7A83，分别连接实际可见的公共区、卧室、厨房，沿门洞和开放通道走，不穿墙。已有连接信息支持的动线必须与汇报文字一致：${JSON.stringify(routes)}；没有连接信息时仅依据原图可见通道绘制。未出现的空间不虚构。不在图外添加标题、说明栏、图例、水印，输出完整高质量原图标注图，供汇报左侧大图使用。`;
+  let feedback = '', lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result = await edit(config, floorPlan, prompt + feedback, { ...context, operation: 'plan-annotation', stage: 'plan-annotation-image', maxAttempts: 1 });
+      if (result.imageUrl === floorPlan) throw new Error('图像模型返回了未标注的原图。');
+      const review = await callApi({ ...config, analysisTimeoutMs: config.reviewTimeoutMs || 60_000 }, '/chat/completions', {
+        method: 'POST', body: JSON.stringify({ model: config.visionModel, temperature: 0, messages: [{ role: 'user', content: [
+          { type: 'text', text: `检查第二张平面标注图对比第一张原图：墙体/门窗/空间布局是否保留；是否有清楚可见且不覆盖室外的功能分区填色；是否有沿门洞或开放通道连接空间的箭头且不穿墙。不是要求施工级精度，但错误户型、空白图、只有原图或箭头明显穿墙都不通过。只返回JSON：{"structurePreserved":true,"zonesVisible":true,"routesValid":true,"reason":"简短具体理由"}。不确定用false。若给出了汇报动线，箭头连接的房间与方向也应一致：${JSON.stringify(routes)}。` },
+          { type: 'image_url', image_url: { url: floorPlan, detail: 'high' } }, { type: 'image_url', image_url: { url: result.imageUrl, detail: 'high' } },
+        ] }] }),
+      }, { ...context, operation: 'plan-annotation', stage: 'plan-annotation-review', maxAttempts: 1 });
+      const checked = JSON.parse(textFrom(review).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+      if (checked.structurePreserved === true && checked.zonesVisible === true && checked.routesValid === true) return result;
+      feedback = ` 上一张未通过检查：${String(checked.reason || '结构、分区或动线不完整').slice(0, 400)}。重新依据原图纠正，必须画出分区色和可通行箭头。`;
+      lastError = new Error('平面解析图未通过结构与标注检查。');
+    } catch (error) {
+      lastError = error;
+      if (error instanceof UpstreamError && [400, 401, 403].includes(error.status)) throw error;
+    }
+    if (attempt === 0) logAiEvent({ event: 'plan_annotation_retry', requestId: context.requestId, operation: 'plan-annotation', attempt: 2 });
+  }
+  throw lastError instanceof Error ? lastError : new Error('平面解析暂未完成，已保留效果图。');
 }
 
 async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEditRequest, context: AiCallContext = {}) {
@@ -510,19 +521,9 @@ function updateGenerationJobIfPresent(job: GenerationJob | undefined, updates: P
 
 export async function analyzeFloorPlanRequest(config: GatewayConfig, request: AnalyzeRequest, requestId?: string) {
   if (!request.floorPlan) throw new Error('请先上传户型图。');
-  if (request.localizeRooms !== undefined) {
-    if (!Array.isArray(request.localizeRooms) || !request.localizeRooms.length || request.localizeRooms.length > 20 || request.localizeRooms.some(r => !r || typeof r.name !== 'string' || typeof r.description !== 'string')) throw new Error('待定位空间列表无效。');
-    const rooms = await localizePlanRooms(config, request.floorPlan, request.localizeRooms, { requestId });
-    if (!rooms.some((r, i) => normalizedRoomBounds(r.bounds) && !normalizedRoomBounds(request.localizeRooms![i].bounds)) && JSON.stringify(rooms.map(r => r.adjacentTo)) === JSON.stringify(request.localizeRooms.map(r => r.adjacentTo))) throw new Error('本次未获得新的有效定位或通路信息，已退回识别积分。请使用更清晰的原始图纸。');
-    return { analysis: '', rooms };
-  }
   const analysis = await analyze(config, request.floorPlan, request.source === 'cad' ? 'cad' : 'floorplan', { requestId, operation: 'floorplan-analysis' });
-  let rooms = roomsFrom(analysis);
-  if (rooms.some(r => !normalizedRoomBounds(r.bounds))) {
-    try { rooms = await localizePlanRooms(config, request.floorPlan, rooms, { requestId }); }
-    catch { logAiEvent({ event: 'floorplan_localization_incomplete', requestId, operation: 'floorplan-analysis' }); }
-  }
-  // Persist the completed geometry in both representations, including resume paths.
+  const rooms = roomsFrom(analysis);
+  // Keep normalized identities in both representations, including resume paths.
   const parsed = JSON.parse(analysis.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
   return { analysis: JSON.stringify({ ...parsed, rooms }), rooms };
 }
@@ -670,6 +671,31 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
       sendJson(res, 502, { error: error instanceof Error ? error.message : '局部编辑失败，请稍后重试。' });
     }
   };
+  // Coalesce duplicate tabs and reconnects by account + original image + room context.
+  const annotationJobs = new Map<string, { promise: Promise<ImageResult>; expires: number; settled: boolean }>();
+  const annotationMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (req.method !== 'POST') return next();
+    const identity = await resolveIdentity(req);
+    if (!identity) return sendJson(res, 401, { error: '请先登录后再使用平面解析。' });
+    if (!config.apiKey) return sendJson(res, 503, { error: '平面解析服务未配置。' });
+    const request = await readBody(req) as { floorPlan?: string; rooms?: IdentifiedRoom[] };
+    if (typeof request.floorPlan !== 'string' || !Array.isArray(request.rooms) || request.rooms.length > 20 || request.rooms.some(r => !r || typeof r.name !== 'string' || typeof r.description !== 'string')) return sendJson(res, 400, { error: '平面解析输入无效。' });
+    const key = createHash('sha256').update(JSON.stringify([identity.userId, request.floorPlan, request.rooms, config.imageModel])).digest('hex');
+    for (const [id, job] of annotationJobs) if (job.settled && job.expires < Date.now()) annotationJobs.delete(id);
+    let job = annotationJobs.get(key);
+    if (!job) {
+      if (annotationJobs.size >= 12) {
+        const oldest = [...annotationJobs].find(([, entry]) => entry.settled);
+        if (oldest) annotationJobs.delete(oldest[0]);
+        else return sendJson(res, 503, { error: '平面解析服务繁忙，效果图已保留。' });
+      }
+      const entry = { promise: Promise.resolve({ imageUrl: '' }), expires: Date.now() + 30 * 60_000, settled: false };
+      entry.promise = generatePlanAnnotation(config, request.floorPlan, request.rooms, { requestId: crypto.randomUUID() }).then(result => { entry.settled = true; entry.expires = Date.now() + 30 * 60_000; return result; }, error => { annotationJobs.delete(key); throw error; });
+      annotationJobs.set(key, entry); job = entry;
+    }
+    try { sendJson(res, 200, await job.promise); }
+    catch (error) { sendJson(res, 502, { error: error instanceof Error ? error.message : '平面解析暂未完成，效果图已保留。' }); }
+  };
   const analyzeMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     if (req.method !== 'POST') return next();
     if (!config.apiKey) return sendJson(res, 500, { error: '未检测到 CODEX2API_API_KEY 或 AI_API_KEY。' });
@@ -727,6 +753,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     server.middlewares.use('/api/ai/generation-jobs', safe(jobMiddleware));
     server.middlewares.use('/api/ai/edit-room-image', safe(roomEditMiddleware));
     server.middlewares.use('/api/ai/analyze-floorplan', safe(analyzeMiddleware));
+    server.middlewares.use('/api/ai/annotate-floorplan', safe(annotationMiddleware));
     server.middlewares.use('/api/ai/validate-showcase', safe(validateShowcaseMiddleware));
     server.middlewares.use('/api/credits', safe(creditsMiddleware));
   };

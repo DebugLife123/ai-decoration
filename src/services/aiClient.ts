@@ -89,13 +89,13 @@ export async function analyzeFloorPlan(floorPlan: string, source: PlanSource = '
   if (!response.ok) throw new Error([payload.error || '户型识别失败，请检查接口配置。', payload.requestId ? `请求编号：${payload.requestId}` : ''].filter(Boolean).join(' '));
   return payload;
 }
-/** Explicit, billed geometry-only repair. Never starts generation or renames rooms. */
-export async function localizeFloorPlan(floorPlan: string, rooms: IdentifiedRoom[]): Promise<IdentifiedRoom[]> {
+/** Included report preparation: the gateway automatically edits/reviews the original plan. */
+export async function annotateFloorPlan(floorPlan: string, rooms: IdentifiedRoom[]): Promise<string> {
   const image = await toSupportedImageDataUrl(floorPlan);
-  const response = await fetch('/api/ai/analyze-floorplan', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ floorPlan: image, localizeRooms: rooms }) });
-  const payload = await response.json() as FloorPlanAnalysis & { error?: string };
-  if (!response.ok || !Array.isArray(payload.rooms) || payload.rooms.length !== rooms.length) throw new Error(payload.error || '平面标注补全失败，请重试。');
-  return payload.rooms;
+  const response = await fetch('/api/ai/annotate-floorplan', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ floorPlan: image, rooms }) });
+  const payload = await response.json() as { imageUrl?: string; error?: string };
+  if (!response.ok || !payload.imageUrl) throw new Error(payload.error || '平面解析暂未完成，效果图已保留。');
+  return toSupportedImageDataUrl(payload.imageUrl);
 }
 type ReconnectWait = () => Promise<void>;
 class JobUnavailable extends Error {}

@@ -44,6 +44,7 @@ function canonicalizeProject(project: Project): Project {
   if (stored.thumbnail) stored.thumbnail = canonicalAssetUrl(stored.thumbnail);
   for (const version of stored.versions) {
     version.coverImageUrl = canonicalAssetUrl(version.coverImageUrl);
+    if (version.planAnnotationUrl) version.planAnnotationUrl = canonicalAssetUrl(version.planAnnotationUrl);
     for (const image of version.images) {
       image.imageUrl = canonicalAssetUrl(image.imageUrl);
       for (const edit of image.versions || []) edit.imageUrl = canonicalAssetUrl(edit.imageUrl);
@@ -150,6 +151,7 @@ export async function persistWorkspaceProject(project: Project): Promise<Project
   if (stored.floorPlanUrl) queueUpload(stored.floorPlanUrl, 'floor-plan.jpg', (url) => { stored.floorPlanUrl = url; });
   if (stored.thumbnail) queueUpload(stored.thumbnail, 'project-cover.jpg', (url) => { stored.thumbnail = url; });
   for (const version of stored.versions) {
+    if (version.planAnnotationUrl) queueUpload(version.planAnnotationUrl, `version-${version.id}-plan-analysis.png`, url => { version.planAnnotationUrl = url; });
     queueUpload(version.coverImageUrl, `version-${version.id}-cover.jpg`, (url) => { version.coverImageUrl = url; });
     version.images.forEach((image, index) => queueUpload(image.imageUrl, `version-${version.id}-room-${index + 1}.jpg`, (url) => { image.imageUrl = url; }));
     for (const image of version.images) for (const edit of image.versions || []) queueUpload(edit.imageUrl, `edit-${edit.id}.jpg`, url => { edit.imageUrl = url; });

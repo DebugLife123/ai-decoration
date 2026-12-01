@@ -12,6 +12,7 @@
   color: #172239;
   box-shadow: 0 24px 90px #15243b33;
   overflow-y: auto;
+  overflow-x: hidden;
   font: 14px/1.6 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
 }
 .floorplan-upload-guide::backdrop { background: #18263d70; backdrop-filter: blur(4px); }
