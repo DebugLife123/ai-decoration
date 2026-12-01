@@ -7,6 +7,7 @@ export type CanvasMaskRefinementRequest = {
     positiveMaskDataUrl: string;
     negativeMaskDataUrl: string;
 };
+
 export type CanvasMaskRefinementResult = {
     maskDataUrl: string;
     bounds?: CanvasMaskRefinementBounds;

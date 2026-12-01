@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import i18n from "../../i18n";
 import { dataUrlToFile } from "../../lib/image-utils";
 import { CanvasNodeType, type CanvasNodeData } from "../../types/canvas";
 import { canvasAssetMetadata } from "./asset-import";
@@ -63,4 +64,64 @@ export function buildMaskBinary(selectionCanvas: HTMLCanvasElement) {
     }
     context.putImageData(output, 0, 0);
     return canvas.toDataURL("image/png");
+}
+
+export async function compositeCanvasMaskEdit(sourceUrl: string, editedUrl: string, maskUrl: string, signal: AbortSignal) {
+    const decode = async (url: string) => {
+        const image = new Image();
+        image.crossOrigin = "anonymous";
+        image.src = url;
+        await image.decode();
+        return image;
+    };
+    signal.throwIfAborted();
+    const [source, edited, mask] = await Promise.all([decode(sourceUrl), decode(editedUrl), decode(maskUrl)]);
+    signal.throwIfAborted();
+    const { naturalWidth: width, naturalHeight: height } = source;
+    if (mask.naturalWidth !== width || mask.naturalHeight !== height) {
+        throw new Error(i18n.t("canvas.editors.maskSourceSizeMismatch"));
+    }
+    const scaledEditHeight = edited.naturalHeight * width / edited.naturalWidth;
+    if (Math.abs(scaledEditHeight - height) > 1) {
+        throw new Error(i18n.t("canvas.editors.maskResultRatioMismatch"));
+    }
+    const createLayer = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error(i18n.t("canvas.projectPage.maskFailed"));
+        return { canvas, context };
+    };
+    const selection = createLayer();
+    selection.context.fillRect(0, 0, width, height);
+    selection.context.globalCompositeOperation = "destination-out";
+    selection.context.drawImage(mask, 0, 0);
+
+    const feather = createLayer();
+    feather.context.filter = "blur(3px)";
+    feather.context.drawImage(selection.canvas, 0, 0);
+    feather.context.filter = "none";
+    // Keep the feather within the selection so pixels beyond it receive no contribution.
+    feather.context.globalCompositeOperation = "destination-in";
+    feather.context.drawImage(selection.canvas, 0, 0);
+
+    const patch = createLayer();
+    patch.context.drawImage(edited, 0, 0, width, height);
+    patch.context.globalCompositeOperation = "destination-in";
+    patch.context.drawImage(feather.canvas, 0, 0);
+
+    const result = createLayer();
+    result.context.drawImage(source, 0, 0);
+    result.context.globalCompositeOperation = "destination-out";
+    result.context.drawImage(feather.canvas, 0, 0);
+    result.context.globalCompositeOperation = "lighter";
+    result.context.drawImage(patch.canvas, 0, 0);
+
+    const blob = await new Promise<Blob>((resolve, reject) => result.canvas.toBlob((value) => {
+        if (value) resolve(value);
+        else reject(new Error(i18n.t("canvas.projectPage.maskFailed")));
+    }, "image/png"));
+    signal.throwIfAborted();
+    return blob;
 }

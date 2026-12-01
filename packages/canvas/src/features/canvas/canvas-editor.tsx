@@ -1598,7 +1598,9 @@ function InfiniteCanvasPage() {
                 return;
             }
             const childId = nanoid();
-            const plan = createCanvasMaskEditPlan({ source: node, maskDataUrl: payload.maskDataUrl, childId, title: userPrompt.slice(0, 32) || t("canvas.projectPage.maskResult"), prompt, buildGenerationMetadata: (references) => buildImageGenerationMetadata("edit", generationConfig, 1, references), generate: true });
+            const plan = createCanvasMaskEditPlan({ source: node, maskDataUrl: payload.maskDataUrl, reference: payload.reference,
+                keepOutsideMask: payload.keepOutsideMask, childId, title: userPrompt.slice(0, 32) || t("canvas.projectPage.maskResult"),
+                prompt, buildGenerationMetadata: (references) => buildImageGenerationMetadata("edit", generationConfig, 1, references), generate: true });
             if (!plan) return;
             setMaskEditNodeId(null);
             const generationMetadata = plan.generationMetadata;
@@ -1617,6 +1619,7 @@ function InfiniteCanvasPage() {
                 settings: generationConfig,
                 references: plan.references,
                 mask: plan.mask,
+                keepOutsideMask: payload.keepOutsideMask,
                 sourceVersionId: node.metadata?.versionId,
                 fallbackMessage: t("canvas.projectPage.maskFailed"),
                 onSuccess: (uploaded) => {
@@ -2780,6 +2783,7 @@ function InfiniteCanvasPage() {
                         open
                         saving={maskSaving}
                         canGenerate={hostMode !== "mock" || Boolean(taskExecution)}
+                        library={assetLibrary}
                         onClose={() => setMaskEditNodeId(null)}
                         onConfirm={(payload) => void maskEditImageNode(maskEditNode, payload)}
                         onRefine={maskRefinement ? async (mask, signal) => {

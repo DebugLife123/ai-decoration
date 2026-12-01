@@ -28,11 +28,16 @@ export function createCanvasHttpImageGeneration(options: CanvasHttpImageGenerati
                     body,
                     signal,
                 });
-                responseText = await response.text();
             } catch (error) {
                 if (signal.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
                 if (error instanceof TypeError) throw new Error("无法连接生图网关，请检查网络连接或稍后重试。", { cause: error });
                 throw error;
+            }
+            try {
+                responseText = await response.text();
+            } catch (error) {
+                signal.throwIfAborted();
+                throw new Error(`已收到网关 HTTP ${response.status} 响应，但未能读完响应内容。`, { cause: error });
             }
             signal.throwIfAborted();
             let payload: CanvasImageResponse = {};
@@ -57,7 +62,11 @@ export function createCanvasHttpImageGeneration(options: CanvasHttpImageGenerati
 function defaultBody(request: CanvasImageRequest) {
     const references = request.references;
     const additionalReferences = references.slice(1).map(({ name, dataUrl }) => ({ name, dataUrl }));
+    const referenceGuidance = {
+        ...(request.referenceDescriptionsIncluded ? { referenceDescriptionsIncluded: true } : {}),
+        ...(request.requestId ? { requestId: request.requestId } : {}),
+    };
     return request.operation === "edit"
-        ? { image: references[0]?.dataUrl, mask: request.mask?.dataUrl, references: additionalReferences, instruction: request.prompt, intent: request.editIntent || "edit", roomName: "画布空间", style: "modern" }
-        : { mode: "photo", style: "modern", prompt: request.prompt, photo: references[0]?.dataUrl, references: additionalReferences };
+        ? { image: references[0]?.dataUrl, mask: request.mask?.dataUrl, references: additionalReferences, instruction: request.prompt, intent: request.editIntent || "edit", roomName: "画布空间", style: "modern", ...referenceGuidance }
+        : { mode: "photo", style: "modern", prompt: request.prompt, photo: references[0]?.dataUrl, references: additionalReferences, ...referenceGuidance };
 }

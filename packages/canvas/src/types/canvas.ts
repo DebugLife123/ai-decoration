@@ -80,7 +80,7 @@ export type CanvasNodeMetadata = {
     audioSpeed?: string;
     audioInstructions?: string;
     references?: string[];
-    imageEditInputs?: { source: ReferenceImage; mask: ReferenceImage };
+    imageEditInputs?: { source: ReferenceImage; mask: ReferenceImage; reference?: ReferenceImage; keepOutsideMask?: boolean };
     naturalWidth?: number;
     naturalHeight?: number;
     freeResize?: boolean;

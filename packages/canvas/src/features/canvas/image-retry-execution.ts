@@ -5,6 +5,7 @@ import type { CanvasGenerationConfig } from "./generation-preferences";
 import type { CanvasImportedImage } from "./contracts";
 import type { ReferenceImage } from "../../types/image";
 import { resolveCanvasRetryImageMetadata, type CanvasRetryImageResult } from "./generation-result";
+import { compositeCanvasMaskEdit } from "./mask-image";
 
 export async function executeCanvasImageRetry({
     projectId,
@@ -33,15 +34,19 @@ export async function executeCanvasImageRetry({
     signal: AbortSignal;
     defaultImageSize: { width: number; height: number };
 }): Promise<CanvasRetryImageResult> {
+    const editInputs = useReferenceImages ? savedMetadata?.imageEditInputs : undefined;
     const image = await generateCanvasImage(generation, {
         projectId,
         operation: useReferenceImages ? "edit" : "generate",
         prompt,
         settings,
         references,
-        ...(useReferenceImages && savedMetadata?.imageEditInputs ? { mask: savedMetadata.imageEditInputs.mask } : {}),
+        ...(editInputs ? { mask: editInputs.mask } : {}),
     }, signal);
-    const uploadedImage = await saveResultImage(image.dataUrl, `canvas-${imageId || node.id}.png`, signal);
+    const result = editInputs?.keepOutsideMask
+        ? await compositeCanvasMaskEdit(references[0].dataUrl, image.dataUrl, editInputs.mask.dataUrl, signal)
+        : image.dataUrl;
+    const uploadedImage = await saveResultImage(result, `canvas-${imageId || node.id}.png`, signal);
     const retryImage: CanvasNodeImage = {
         id: imageId || node.metadata?.primaryImageId || nanoid(),
         assetId: uploadedImage.assetId,
