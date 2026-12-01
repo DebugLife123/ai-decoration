@@ -357,7 +357,7 @@ async function edit(config: GatewayConfig, images: string | string[], prompt: st
 
 export async function generatePublicSpaceAnalysis(config: GatewayConfig, image: string, roomName: string, style: string, context: AiCallContext = {}): Promise<ImageResult> {
   if (!/^data:image\/(png|jpeg|webp);base64,/.test(image) || imageByteLength(image) > 24 * 1024 * 1024) throw new Error('公共区分析需要有效的空间效果图（不超过24MB）。');
-  const prompt = `分析输入的住宅公共区效果图，生成一份住宅空间家居搭配分析图，以3D立体轴测角度的爆炸图展示，清晰标注每件家具的名称，同时给出配色参考。每个材质的纹理缩略图排列在右侧，各部分均配有清晰中英文标注，注明结构名称与功能说明，整体布局兼具专业性与视觉逻辑性，呈现清晰、整洁且具有科技感的解析示意图。纯白色背景。空间：${roomName}；风格：${style}。必须以输入效果图为唯一设计依据，保留其家具种类、数量、形态、相对位置、材质、颜色及可见墙窗关系，禁止换成其他房间或添加输入图不可见的家具。仅为分析展示适度拆开天花、墙面及家具层次，使用细引线连接标注；不可把拆解示意当作实际拆墙方案。右侧材质缩略图应来自图中可见材质，底部为配色色卡及简短搭配说明。中英文文字清晰、避免遮挡主体，所有标注和色卡完整保留在画面内。未能判断的材质用“参考”措辞，不编造品牌、型号、精确尺寸或施工参数。`;
+  const prompt = `分析输入的住宅公共区效果图，生成一份住宅空间家居搭配分析图，以3D立体轴测角度的爆炸图展示，清晰标注每件家具的名称，同时给出配色参考。每个材质的纹理缩略图排列在右侧，各部分均配有清晰中英文标注，注明结构名称与功能说明，整体布局兼具专业性与视觉逻辑性，呈现清晰、整洁且具有科技感的解析示意图。纯白色背景。语言硬性要求：所有标题、家具名、材质名和功能说明仅使用简体中文与英文双语，简体中文在上、英文在下；禁止俄文、西里尔字母及其他语言，不要把中文翻译成俄文。标题使用“公共区空间爆炸分析 / Living Space Exploded Analysis”，固定标签使用“沙发 / Sofa”“茶几 / Coffee Table”“电视柜 / TV Cabinet”“吊顶 / Ceiling”“材质参考 / Material Reference”“配色参考 / Color Palette”。输出前逐项检查所有中文标签确实为简体汉字。空间：${roomName}；风格：${style}。必须以输入效果图为唯一设计依据，保留其家具种类、数量、形态、相对位置、材质、颜色及可见墙窗关系，禁止换成其他房间或添加输入图不可见的家具。仅为分析展示适度拆开天花、墙面及家具层次，使用细引线连接标注；不可把拆解示意当作实际拆墙方案。右侧材质缩略图应来自图中可见材质，底部为配色色卡及简短搭配说明。中英文文字清晰、避免遮挡主体，所有标注和色卡完整保留在画面内。未能判断的材质用“参考”措辞，不编造品牌、型号、精确尺寸或施工参数。`;
   return edit(config, image, prompt, { ...context, operation: 'public-space-analysis', stage: 'public-space-analysis' });
 }
 
