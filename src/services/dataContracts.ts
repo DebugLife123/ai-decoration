@@ -30,6 +30,7 @@ export interface DesignVersion {
   source?: PlanSource;
   floorPlanAnalysis?: string;
   planAnnotationUrl?: string;
+  publicAnalysis?: { imageUrl: string; sourceImage: string; roomName: string };
   identifiedRooms?: IdentifiedRoom[];
   selectedRooms?: string[];
   warning?: string;

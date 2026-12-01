@@ -152,8 +152,8 @@ export default function ResidentialBoard(p: BoardProps) {
     return () => window.clearTimeout(timer);
   }, [watching, done, phase, images.size]);
   function feedback() {
-    if (p.reportPreparing) return '效果图已保存，正在自动绘制分区与动线并检查原图结构。';
-    if (p.reportError) return '效果图已保存，平面解析暂未完成，完整汇报尚未就绪。';
+    if (p.reportPreparing) return '效果图已保存，正在制作分区动线与公共区爆炸分析。';
+    if (p.reportError) return '效果图已保存，汇报分析图暂未完成，完整汇报尚未就绪。';
     if (p.reconnect) return `暂时无法更新进度，已返回 ${images.size} 张图。`;
     if (p.submitting) return '正在提交图纸…';
     if (p.recovery) return '任务需要处理，请查看任务记录。';
@@ -199,12 +199,12 @@ export default function ResidentialBoard(p: BoardProps) {
     {
       title: '生成概念汇报',
       done: complete,
-      note: p.reportPreparing ? '自动制作平面解析并检查结构' : p.reportError ? '平面解析暂未完成' : complete ? '完整汇报已就绪' : final ? `${quality.rooms.length} / ${total} 个空间已生成` : '复核总览与空间图纸',
+      note: p.reportPreparing ? '制作平面解析与公共区爆炸分析' : p.reportError ? '汇报分析图暂未完成' : complete ? '完整汇报已就绪' : final ? `${quality.rooms.length} / ${total} 个空间已生成` : '复核总览与空间图纸',
     },
   ];
   const active =
     p.reportPreparing ? 3 : paused || setup || !p.busy ? -1 : !identified ? 0 : !cover && !done ? 1 : done < total ? 2 : !cover ? 1 : 3;
-  const stateLabel = p.reportPreparing ? '平面解析中' : paused
+  const stateLabel = p.reportPreparing ? '汇报分析中' : paused
     ? '等待处理'
     : complete
       ? '方案完成'
@@ -586,8 +586,8 @@ export default function ResidentialBoard(p: BoardProps) {
             </>
           )}
           {final && !p.busy && quality.canReport && <div className="desk-report-ready" role="status">
-            <CircleCheck size={22} /><div><strong>{p.reportPreparing ? '效果图已生成，正在自动制作平面解析' : p.reportError ? '平面解析暂未完成' : quality.complete ? '方案已生成，汇报已就绪' : '已有图片可汇报'}</strong>
-              <p>{p.reportPreparing ? '系统正在原图上添加分区色与动线，并检查结构。完成后可查看汇报，无需额外操作或扣分。' : p.reportError ? `${p.reportError} 效果图已保存，重新打开方案时系统会自动继续。` : quality.complete ? '可以先查看效果图，再点击下方按钮进入汇报。无需逐张勾选。' : '部分空间尚未完成，可先查看概念汇报，或重试未完成空间。'}</p></div>
+            <CircleCheck size={22} /><div><strong>{p.reportPreparing ? '效果图已生成，正在准备汇报分析图' : p.reportError ? '汇报分析图暂未完成' : quality.complete ? '方案已生成，汇报已就绪' : '已有图片可汇报'}</strong>
+              <p>{p.reportPreparing ? '系统正在制作平面解析与公共区家具、材质、配色拆解图。完成后可查看汇报，无需额外操作或扣分。' : p.reportError ? `${p.reportError} 效果图已保存，重新打开方案时系统会自动继续。` : quality.complete ? '可以先查看效果图，再点击下方按钮进入汇报。无需逐张勾选。' : '部分空间尚未完成，可先查看概念汇报，或重试未完成空间。'}</p></div>
           </div>}
           <div className="aside-action">{final ? report : setup ? start : null}</div>
           {p.archive}

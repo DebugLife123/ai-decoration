@@ -17,6 +17,7 @@ export interface DesignHistoryRecord {
   floorPlan: string;
   analysis: string;
   planAnnotationUrl?: string;
+  publicAnalysis?: { imageUrl: string; sourceImage: string; roomName: string };
   rooms: IdentifiedRoom[];
   selectedRooms: string[];
   warning?: string;

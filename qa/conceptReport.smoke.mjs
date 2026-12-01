@@ -10,6 +10,7 @@ await writeFile(resolve(out,'index.html'),'<html lang="zh-CN"><head><meta charse
 await writeFile(resolve(out,'entry.tsx'),`import '../../src/index.css';import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import WorkspacePage from '../../src/pages/WorkspacePage';import{useAppStore}from'../../src/stores/appStore';await useAppStore.getState().loadProjects();createRoot(document.getElementById('root')!).render(<React.StrictMode><MemoryRouter initialEntries={[sessionStorage.getItem('qa-route')||'/workspace']}><WorkspacePage/></MemoryRouter></React.StrictMode>);`);
 const vite=await createServer({configFile:false,root:process.cwd(),plugins:[react()],define:{'import.meta.env.VITE_BUSINESS_API_URL':JSON.stringify('/mock-backend')},server:{host:'127.0.0.1',port:0}});await vite.listen();
 const url=`http://127.0.0.1:${vite.httpServer.address().port}/test-output/concept-report/index.html`;
+let publicAnalysisCalls=0, failPublicAnalysis=false;
 let annotationCalls=0, failAnnotation=false, releaseAnnotation;
 let annotationGate=new Promise(resolve=>{releaseAnnotation=resolve});
 let browser,project,analysisCalls=0,generationCalls=0,request,remoteTask,taskCreates=0,failAsset=false;const errors=[],assets=new Map();const checks=normalizeReview({checks:['space','walls','openings','connections'].map(key=>({key,status:'pass',evidence:'测试结构证据'}))});
@@ -50,6 +51,7 @@ async function newPage(route='/workspace'){
   return r.fulfill({json:{data:{}}});
  });
  await context.route('**/api/ai/analyze-floorplan',r=>{analysisCalls++;assert.equal(r.request().postDataJSON().localizeRooms,undefined);return r.fulfill({json:{analysis:'原图三间卧室、客餐厅及厨卫。',rooms}})});
+ await context.route('**/api/ai/public-space-analysis',async r=>{publicAnalysisCalls++;const input=r.request().postDataJSON();assert.ok(input.image.startsWith('data:image/'));assert.equal(input.roomName,'客厅');return failPublicAnalysis?r.fulfill({status:502,json:{error:'公共区分析服务暂不可用'}}):r.fulfill({json:{imageUrl:annotatedPlan}})});
  await context.route('**/api/ai/annotate-floorplan',async r=>{annotationCalls++;assert.ok(r.request().postDataJSON().floorPlan.startsWith('data:image/'));await annotationGate;return failAnnotation?r.fulfill({status:502,json:{error:'平面解析模型暂不可用'}}):r.fulfill({json:{imageUrl:annotatedPlan}})});
  await context.route('**/api/ai/generate',r=>{generationCalls++;request=r.request().postDataJSON();return r.fulfill({json:{type:'floorplan',analysis:'全屋概念',cover,coverReview:checks,identifiedRooms:rooms,selectedRooms:request.selectedRooms,rooms:request.selectedRooms.map(name=>({name,description:'概念效果',imageUrl:imageByRoom[name]||imageByRoom['客厅'],review:checks}))}})});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(20000);return page;
@@ -75,7 +77,7 @@ try{
  await start.click();
  assert.equal(await page.getByRole('checkbox').count(),0);
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
- await page.getByText('效果图已生成，正在自动制作平面解析',{exact:true}).waitFor();
+ await page.getByText('效果图已生成，正在准备汇报分析图',{exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:/查看.*汇报/}).first().isEnabled(),false);
  assert.equal(await page.getByRole('button',{name:/补充.*动线/}).count(),0);
  await expect.poll(()=>annotationCalls,{timeout:20000}).toBe(1);releaseAnnotation();annotationGate=Promise.resolve();
@@ -91,12 +93,16 @@ try{
  assert.equal(await page.getByRole('textbox',{name:'项目名称',exact:true}).inputValue(),'滨江壹号·王先生新居');
  await page.getByRole('textbox',{name:'项目名称',exact:true}).fill('滨江壹号·评审定稿');await page.getByRole('button',{name:'保存项目名称',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('input[aria-label="项目名称"]').disabled);assert.equal(project.name,'滨江壹号·评审定稿');
  await page.getByRole('button',{name:/查看.*汇报/}).first().click();await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='导出 PPT')?.disabled);
- assert.equal(await page.locator('.concept-pages article').count(),9);
- const planText=await page.locator('#concept-page-3').textContent();assert.ok(planText.includes('日常动线'));assert.ok(planText.includes('厨卫区'));assert.ok(planText.includes('起居'));assert.ok(!/\br\d+\b/.test(planText));
- assert.ok(!(await page.locator('#concept-page-7').textContent()).includes('暂无色卡'));
- assert.ok((await page.locator('#concept-page-7').textContent()).includes('浅木色'));
+ assert.equal(await page.locator('.concept-pages article').count(),10);
+ assert.equal(await page.getByText('本页文字与说明',{exact:true}).count(),0);assert.equal(publicAnalysisCalls,1);assert.ok(project.versions[0].publicAnalysis.imageUrl.startsWith('/api/v1/projects/'));
+ const slideText=async n=>page.locator(`#concept-page-${n} img`).evaluate(im=>{const svg=new DOMParser().parseFromString(decodeURIComponent(im.src.split(',').slice(1).join(',')),'image/svg+xml');return [...svg.querySelectorAll('text')].map(e=>e.textContent).join(' ')});
+ assert.ok((await slideText(6)).includes('公共区空间爆炸分析'));assert.ok(!(await slideText(6)).includes('简易装 / 全屋概念设计'));
+ const planText=await slideText(3);assert.ok(planText.includes('日常动线'));assert.ok(planText.includes('厨卫区'));assert.ok(planText.includes('起居'));assert.ok(!/\br\d+\b/.test(planText));
+ assert.ok(!(await slideText(8)).includes('暂无色卡'));
+ assert.ok((await slideText(8)).includes('浅木色'));
  await page.locator('#concept-page-3').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-plan.png')});
- await page.locator('#concept-page-6').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-bedrooms.png')});
+ await page.locator('#concept-page-6').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-public-analysis.png')});
+ await page.locator('#concept-page-7').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-bedrooms.png')});
  for(const [button,ext] of [['导出 PPT','pptx'],['导出 PDF','pdf']]){
   const download=page.waitForEvent('download',{timeout:90000});await page.getByRole('button',{name:button,exact:true}).click();const d=await download;assert.ok(d.suggestedFilename().startsWith('滨江壹号·评审定稿'));await d.saveAs(resolve(out,'workflow-report.'+ext));
  }
@@ -119,11 +125,20 @@ try{
  await page.getByRole('button',{name:'返回工作台',exact:true}).click();await page.context().close();
  page=await newPage('/workspace?projectId='+id);await page.goto(url);await page.getByRole('textbox',{name:'项目名称',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'项目名称',exact:true}).inputValue(),'滨江壹号·评审定稿');assert.equal(analysisCalls,1);assert.equal(generationCalls,1);
  await page.context().close();
+ // Failure/retry preserves existing images, then reopen reuses the saved analysis.
+ project={...project,versions:project.versions.map(v=>({...v,publicAnalysis:undefined}))};failPublicAnalysis=true;
+ page=await newPage('/workspace?projectId='+id);await page.goto(url);
+ await page.getByRole('button',{name:'重试公共区分析',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:/查看.*汇报/}).first().isEnabled(),false);assert.equal(publicAnalysisCalls,2);
+ failPublicAnalysis=false;await page.getByRole('button',{name:'重试公共区分析',exact:true}).click();
+ await page.getByText('方案已生成，汇报已就绪',{exact:true}).waitFor();assert.equal(publicAnalysisCalls,3);assert.ok(project.versions[0].publicAnalysis);
+ await page.context().close();page=await newPage('/workspace?projectId='+id);await page.goto(url);
+ await page.getByText('方案已生成，汇报已就绪',{exact:true}).waitFor();assert.equal(publicAnalysisCalls,3);await page.context().close();
  // Legacy versions have no annotated image: automatically prepare even when every bounds is null.
  project={...project,versions:project.versions.map(v=>({...v,planAnnotationUrl:undefined,identifiedRooms:rooms.map(r=>({...r,bounds:null}))}))};
  failAnnotation=true;
  page=await newPage('/workspace?projectId='+id);await page.goto(url);
- await page.getByText('平面解析暂未完成',{exact:true}).first().waitFor();
+ await page.getByText('汇报分析图暂未完成',{exact:true}).first().waitFor();
  assert.equal(await page.getByRole('button',{name:/查看.*汇报/}).first().isEnabled(),false);
  assert.equal(await page.getByRole('button',{name:/补充.*动线/}).count(),0);
  assert.equal(project.versions[0].planAnnotationUrl,undefined);assert.equal(generationCalls,1);assert.equal(analysisCalls,1);
@@ -168,6 +183,6 @@ try{
  await page.getByRole('textbox',{name:'本次方案名称',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'确认并分析户型',exact:true}).isEnabled(),false);
  assert.equal(analysisCalls,2);assert.equal(generationCalls,3);
- assert.deepEqual(errors,[]);console.log('PASS: centered upload/setup wizard, explicit confirmation, no auto-navigation, automatic image-model plan annotation with null bounds, pending/failure gates, persistence and no separate charge or manual repair, name required, automatic public/bedroom scope, no room selection or image approval, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, nine pages, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
+ assert.deepEqual(errors,[]);console.log('PASS: centered upload/setup wizard, explicit confirmation, no auto-navigation, automatic image-model plan annotation with null bounds, pending/failure gates, persistence and no separate charge or manual repair, name required, automatic public/bedroom scope, no room selection or image approval, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, ten pages, public-space analysis input/persistence/retry/cache, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
 }finally{await browser?.close();await vite.close()}
 

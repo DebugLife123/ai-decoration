@@ -97,6 +97,13 @@ export async function annotateFloorPlan(floorPlan: string, rooms: IdentifiedRoom
   if (!response.ok || !payload.imageUrl) throw new Error(payload.error || '平面解析暂未完成，效果图已保留。');
   return toSupportedImageDataUrl(payload.imageUrl);
 }
+export async function generatePublicAnalysis(source: string, roomName: string, style: string): Promise<string> {
+  const image = await toSupportedImageDataUrl(source);
+  const response = await fetch('/api/ai/public-space-analysis', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ image, roomName, style }) });
+  const payload = await response.json() as { imageUrl?: string; error?: string };
+  if (!response.ok || !payload.imageUrl) throw new Error(payload.error || '公共区爆炸分析暂未完成。');
+  return toSupportedImageDataUrl(payload.imageUrl);
+}
 type ReconnectWait = () => Promise<void>;
 class JobUnavailable extends Error {}
 

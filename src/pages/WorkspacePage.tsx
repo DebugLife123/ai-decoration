@@ -1,8 +1,9 @@
+import { prepareAutomaticPublicAnalysis } from '../features/conceptReport/automaticPublicAnalysis';
 import { prepareAutomaticPlanAnnotation } from '../features/conceptReport/automaticPlanAnnotation';
 import { reportAvailability } from '../features/conceptReport/availability';
 import { scopeDraftKey, loadScopeDraft, saveScopeDraft, clearScopeDraft } from '../features/conceptReport/scopeDraft';
 import ConceptReport from '../features/conceptReport/ConceptReport';
-import { defaultRenderRooms, validProjectName } from '../features/conceptReport/scope';
+import { defaultRenderRooms, validProjectName, roomKind } from '../features/conceptReport/scope';
 import { hasStructureError, reportQuality, type StructureReview } from '../features/designQuality/structureReview';
 import { catalogDirections } from '../features/styleLibrary/catalogDirections';
 import { readImage, takeInspirationPlan, type PlanImageMeta } from '../services/inspirationPlan';
@@ -14,7 +15,7 @@ import { clearRunningSnapshot, deleteDesignHistory, listDesignHistory, loadRunni
 import { loadBudgetSnapshot } from '../services/budgetSnapshot';
 import RoomImageEditor, { type RoomImageVersion } from '../components/RoomImageEditor';
 import { templates } from '../features/styleLibrary/inspirationTemplates';
-import { createPersistentGenerationTask, failPersistentGenerationTask, generationAssetStore, readGenerationImage, getPersistentGenerationTask, hasPersistentWorkspaceSession, persistWorkspaceProject, startPersistentGenerationTask, updatePersistentGenerationTask } from '../services/workspaceData';
+import { canonicalAssetUrl, createPersistentGenerationTask, failPersistentGenerationTask, generationAssetStore, readGenerationImage, getPersistentGenerationTask, hasPersistentWorkspaceSession, persistWorkspaceProject, startPersistentGenerationTask, updatePersistentGenerationTask } from '../services/workspaceData';
 import { reportArchive } from '../services/reportArchive';
 import { reportMark } from '../services/reportTiming';
 import { clearActiveGeneration, isActiveGenerationFresh, patchActiveGeneration, readActiveGeneration, writeActiveGeneration } from '../services/generationTracker';
@@ -148,6 +149,8 @@ export default function WorkspacePage() {
   const [results, setResults] = useState<ReportResult[]>([]);
   const [history, setHistory] = useState<DesignHistoryRecord[]>([]);
   const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
+  const [publicAnalysis, setPublicAnalysis] = useState<{ key: string; url?: string; error?: string }>({ key: '' });
+  const [analysisRetry, setAnalysisRetry] = useState(0);
   const [planAnnotation, setPlanAnnotation] = useState<{ key: string; url?: string; error?: string }>({ key: '' });
   const [editingRoomIndex, setEditingRoomIndex] = useState<number | null>(null);
   const [qualitySaving, setQualitySaving] = useState(false);
@@ -277,7 +280,7 @@ export default function WorkspacePage() {
     openedVersion.current = `${project.id}:${version.id}`;
     const record: DesignHistoryRecord = {
       id: version.id, name: project.name, createdAt: version.createdAt,
-      style: version.style, source: version.source || 'floorplan', floorPlan: project.floorPlanUrl || '', analysis: version.floorPlanAnalysis || version.analysis, planAnnotationUrl: version.planAnnotationUrl,
+      style: version.style, source: version.source || 'floorplan', floorPlan: project.floorPlanUrl || '', analysis: version.floorPlanAnalysis || version.analysis, planAnnotationUrl: version.planAnnotationUrl, publicAnalysis: version.publicAnalysis,
       rooms: version.identifiedRooms || [], selectedRooms: version.selectedRooms || [], warning: version.warning,
       generationJobId: version.taskId,
       results: [{ name: '全屋总览', imageUrl: version.coverImageUrl, review: version.coverReview }, ...version.images.map((image) => ({ name: image.title, imageUrl: image.imageUrl, review: image.review, versions: image.versions, currentVersionId: image.currentVersionId }))],
@@ -910,13 +913,13 @@ export default function WorkspacePage() {
       if (!latest.versions.some(v => v.id === versionId)) throw new Error('方案版本已变更，平面解析未写入。');
       await persistWorkspaceProject({ ...latest, updatedAt: new Date().toISOString(), versions: latest.versions.map(v => v.id === versionId ? { ...v, planAnnotationUrl: durable } : v) });
     } else if (hasPersistentWorkspaceSession()) throw new Error('项目暂不可用，平面解析未保存。');
+    if (latest) await loadProjects();
     const record = history.find(r => r.id === versionId);
     if (record) {
       try { await saveDesignHistory({ ...record, planAnnotationUrl: durable }); }
       catch (error) { if (!latest) throw error; setHistoryMessage('平面解析已保存到项目，本地缓存暂未更新。'); }
       setHistory(items => items.map(r => r.id === versionId ? { ...r, planAnnotationUrl: durable } : r));
     }
-    if (latest) await loadProjects();
     return durable;
   });
   useEffect(() => {
@@ -929,35 +932,72 @@ export default function WorkspacePage() {
       .catch(error => { if (active) setPlanAnnotation({ key: annotationKey, error: error instanceof Error ? error.message : '平面解析暂未完成。' }); });
     return () => { active = false; };
   }, [canPrepareAnnotation, savedAnnotation, annotationKey, activeHistoryId, imageData, rooms, authUserId, projectId]);
-  const reportReady = () => { if (!quality.canReport || isWorking || qualitySaving || nameSaving || !annotationUrl) return; setStage(4); window.scrollTo(0, 0); };
+  const publicRoom = quality.rooms.find(r => roomKind(r.name) === 'public');
+  const publicSource = publicRoom ? canonicalAssetUrl(publicRoom.imageUrl) : '';
+  const analysisKey = `${annotationKey}:${publicSource}`;
+  const savedPublicAnalysis = annotationVersion?.publicAnalysis || annotationRecord?.publicAnalysis;
+  const savedAnalysisUrl = savedPublicAnalysis?.sourceImage === publicSource ? savedPublicAnalysis.imageUrl : undefined;
+  const publicAnalysisUrl = savedAnalysisUrl || (publicAnalysis.key === analysisKey ? publicAnalysis.url : undefined);
+  const publicAnalysisError = publicAnalysis.key === analysisKey ? publicAnalysis.error : undefined;
+  const publicAnalysisPending = stage >= 3 && !!publicRoom && !publicAnalysisUrl && !publicAnalysisError;
+  const savePublicAnalysis = useEffectEvent(async (image: string, owner: string, targetProjectId: string | null, versionId: string, sourceImage: string, roomName: string) => {
+    if (authUserId !== owner) throw new Error('账号已切换，公共区分析未写入。');
+    const durable = targetProjectId ? await generationAssetStore(targetProjectId)(image, 'public-space-analysis.png') : image;
+    const latest = useAppStore.getState().projects.find(p => p.id === targetProjectId);
+    const asset = { imageUrl: durable, sourceImage, roomName };
+    if (latest) {
+      const version = latest.versions.find(v => v.id === versionId);
+      if (!version || !version.images.some(r => r.title === roomName && canonicalAssetUrl(r.imageUrl) === sourceImage)) throw new Error('公共区效果图已变更，请重试分析。');
+      await persistWorkspaceProject({ ...latest, updatedAt: new Date().toISOString(), versions: latest.versions.map(v => v.id === versionId ? { ...v, publicAnalysis: asset } : v) });
+    } else if (hasPersistentWorkspaceSession()) throw new Error('项目暂不可用，公共区分析未保存。');
+    if (latest) await loadProjects();
+    const record = history.find(r => r.id === versionId);
+    if (record) {
+      try { await saveDesignHistory({ ...record, publicAnalysis: asset }); }
+      catch (error) { if (!latest) throw error; setHistoryMessage('公共区分析已保存到项目，本地缓存暂未更新。'); }
+      setHistory(items => items.map(r => r.id === versionId ? { ...r, publicAnalysis: asset } : r));
+    }
+    return durable;
+  });
+  useEffect(() => {
+    if (!canPrepareAnnotation || !annotationUrl || !publicRoom || !activeHistoryId || savedAnalysisUrl) return;
+    let active = true;
+    const owner = authUserId, targetProjectId = projectId, versionId = activeHistoryId;
+    setPublicAnalysis({ key: analysisKey });
+    prepareAutomaticPublicAnalysis(analysisKey, publicSource, publicRoom.name, activeStyle.name, image => savePublicAnalysis(image, owner, targetProjectId, versionId, publicSource, publicRoom.name))
+      .then(url => { if (active) setPublicAnalysis({ key: analysisKey, url }); })
+      .catch(error => { if (active) setPublicAnalysis({ key: analysisKey, error: error instanceof Error ? error.message : '公共区爆炸分析暂未完成。' }); });
+    return () => { active = false; };
+  }, [canPrepareAnnotation, annotationUrl, publicSource, publicRoom?.name, activeStyle.name, activeHistoryId, savedAnalysisUrl, analysisKey, authUserId, projectId, analysisRetry]);
+  const reportReady = () => { if (!quality.canReport || isWorking || qualitySaving || nameSaving || !annotationUrl || (publicRoom && !publicAnalysisUrl)) return; setStage(4); window.scrollTo(0, 0); };
   return <div className="workspace-page"><div className="workspace-main">
     {!draftLoaded && stage === 1 && <p role="status">正在恢复本地草稿…</p>}
     {stage < 4 && (stage !== 1 || draftLoaded) && <ResidentialBoard key={stage === 1 ? 'upload' : projectId || 'current'}
-      canImport={draftLoaded && !isWorking && !qualitySaving && !annotationPending && (stage === 1 || (stage === 3 && (!archivingThis || archiveStatus === 'saved')))}
+      canImport={draftLoaded && !isWorking && !qualitySaving && !annotationPending && !publicAnalysisPending && (stage === 1 || (stage === 3 && (!archivingThis || archiveStatus === 'saved')))}
       stage={stage as 1|2|3} busy={isWorking || !draftLoaded} submitting={workKind === 'submitting'} reconnect={reconnect} recoverable={Boolean(project?.tasks.some(t => t.status === 'generating') && hasPersistentWorkspaceSession())} recognizing={workKind === 'recognizing'}
       projectName={projectName}
-      onProjectName={setProjectName} onSaveProjectName={stage === 3 ? renameProject : undefined} nameSaving={nameSaving || qualitySaving || annotationPending || (archivingThis && archiveStatus !== 'saved')}
+      onProjectName={setProjectName} onSaveProjectName={stage === 3 ? renameProject : undefined} nameSaving={nameSaving || qualitySaving || annotationPending || publicAnalysisPending || (archivingThis && archiveStatus !== 'saved')}
       identifiedRooms={rooms}
       floorPlan={imageData} fileLabel={file && `${file.name} · ${file.size}` || undefined}
       style={activeStyle} options={styleOptions} matched={matched} reference={matchedReference}
-      reportPreparing={annotationPending} reportError={annotationError}
+      reportPreparing={annotationPending || publicAnalysisPending} reportError={annotationError || publicAnalysisError}
       results={results} progress={generationProgress} rooms={selectedRooms} issue={taskRecoveryError || message} recovery={Boolean(taskRecoveryError)}
       onFile={selectFile} onStyle={key => { setStyleOverride({ route: requestedStyle, value: key }); setSelectedStyle(key); setMatchedReference(undefined); setMatched(false); }}
       onGenerate={() => void prepareGeneration()} onReport={reportReady} onReset={reset}
-      onEdit={stage === 3 && !isWorking && !qualitySaving && !nameSaving && !annotationPending && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
-      qualityBusy={qualitySaving || nameSaving || annotationPending || !annotationUrl || (archivingThis && archiveStatus !== 'saved')}
+      onEdit={stage === 3 && !isWorking && !qualitySaving && !nameSaving && !annotationPending && !publicAnalysisPending && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
+      qualityBusy={qualitySaving || nameSaving || annotationPending || publicAnalysisPending || !!publicAnalysisError || !annotationUrl || (archivingThis && archiveStatus !== 'saved')}
       compare={cover => <PlanComparison original={imageData} render={cover} title="全屋"/>}
       resume={pendingResume && !isWorking ? resumeWithRecognition : undefined}
-      retryRooms={stage === 3 && retryAvailable && !annotationPending ? retryFailedRooms : undefined}
+      retryRooms={stage === 3 && retryAvailable && !annotationPending && !publicAnalysisPending ? retryFailedRooms : undefined}
       archive={archiveNotice || (stage === 3 && project?.versions.some(v=>v.id === activeHistoryId) ? <div className="desk-save">已保存到我的项目</div> : null)}
-      extras={<>{stage === 1 && !hasRouteTemplate && budgetSnapshot && <details><summary>已带入预算参考 · {budgetSnapshot.area}㎡</summary><p>{budgetSnapshot.finishLabel}档 · ¥{budgetSnapshot.lowWan.toFixed(1)}–{budgetSnapshot.highWan.toFixed(1)} 万　<Link to="/budget">重新试算</Link></p></details>}
+      extras={<>{stage >= 3 && publicAnalysisError && <p role="alert">{publicAnalysisError} <button onClick={() => setAnalysisRetry(n => n + 1)}>重试公共区分析</button></p>}{stage === 1 && !hasRouteTemplate && budgetSnapshot && <details><summary>已带入预算参考 · {budgetSnapshot.area}㎡</summary><p>{budgetSnapshot.finishLabel}档 · ¥{budgetSnapshot.lowWan.toFixed(1)}–{budgetSnapshot.highWan.toFixed(1)} 万　<Link to="/budget">重新试算</Link></p></details>}
         {historyMessage && <p role="status">{historyMessage}</p>}
         {stage === 1 && history.length > 0 && <details><summary>最近生成 · {history.length} 份本地方案</summary><div className="design-history-list">{history.map(record => <article key={record.id} className="design-history-item"><button className="history-open" onClick={()=>openHistoryRecord(record)}><img src={record.results[0]?.imageUrl} alt=""/><span>{record.name}</span></button><button className="history-delete" aria-label={`删除${record.name}`} onClick={()=>void removeHistoryRecord(record.id)}>×</button></article>)}</div></details>}</>}
     />}
     {stage === 4 && archiveNotice}
     {stage === 4 && quality.canReport && <ConceptReport
       projectName={project?.name || projectName || history.find(r => r.id === activeHistoryId)?.name || '未命名项目'}
-      floorPlan={imageData} planAnnotationUrl={annotationUrl} rooms={rooms} selectedRooms={selectedRooms} results={results}
+      floorPlan={imageData} planAnnotationUrl={annotationUrl} publicAnalysisUrl={publicAnalysisUrl} rooms={rooms} selectedRooms={selectedRooms} results={results}
       style={activeStyle} onBack={() => setStage(3)} />}
     {editingRoomIndex !== null && results[editingRoomIndex + 1] && (() => { const item = results[editingRoomIndex + 1]; const versions = roomVersions(item, editingRoomIndex); const currentVersionId = item.currentVersionId || versions[versions.length - 1].id; return <RoomImageEditor key={`${activeHistoryId}-${editingRoomIndex}`} roomName={item.name} imageUrl={item.imageUrl} versions={versions} currentVersionId={currentVersionId} onClose={() => setEditingRoomIndex(null)} onGenerate={async (mask, instruction) => { const room = rooms.find(r => r.name === item.name); const roomCrop = room?.bounds ? await makeRoomReferenceCrop(imageData, room.bounds) : undefined; return editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name, floorPlan: imageData, room, roomCrop }); }} onAdopt={(version) => saveRoomVersion(version, editingRoomIndex)} onRestore={(version) => saveRoomVersion(version, editingRoomIndex, true)} />; })()}
   </div></div>;

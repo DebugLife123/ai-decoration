@@ -6,7 +6,7 @@ import { roomKind } from './scope.ts';
 
 export type ReportStyle = { name: string; palette: string[]; paletteColors?: string[]; materials: string[]; analysis?: string; note?: string; image?: string; details?: { principles: { title: string; body: string }[] } };
 export type ReportInput = {
-  projectName: string; floorPlan: string; planAnnotationUrl?: string; rooms: IdentifiedRoom[]; selectedRooms: string[];
+  projectName: string; floorPlan: string; planAnnotationUrl?: string; publicAnalysisUrl?: string; rooms: IdentifiedRoom[]; selectedRooms: string[];
   results: { name: string; imageUrl: string; review?: StructureReview }[]; style: ReportStyle;
 };
 export type Box = { x: number; y: number; w: number; h: number };
@@ -61,7 +61,6 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   const page = (title: string, dark = false) => {
     const s: ReportSlide = { title, elements: [], notes: `${projectName} / ${style.name}。${disclaimer}。未出图空间：${omitted.join('、') || '无'}。待补齐：${missing.join('、') || '无'}。` };
     rect(s, 0, 0, 1600, 900, dark ? C.dark : C.paper);
-    text(s, '简易装 / 全屋概念设计', 64, 35, 1100, 19, dark ? '#D5DFD2' : C.green);
     if (title) text(s, title, 64, 94, 1465, 46, dark ? '#FFFFFF' : C.ink);
     text(s, `${missing.length ? '部分空间汇报 · ' : ''}${disclaimer}`, 64, 850, 1300, 17, dark ? '#D5DFD2' : C.muted);
     slides.push(s); return s;
@@ -118,6 +117,17 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
     text(s, short(room?.description || '空间功能与位置以原图为准。', 92), 1130, 602, 400, 23, C.muted);
     text(s, reviewLabel(r.review), 1130, 790, 400, 18, C.green);
   });
+  const analysisRoom = publicRooms.find(r => roomKind(r.name) === 'public');
+  if (analysisRoom && input.publicAnalysisUrl) {
+    s = page('公共区空间爆炸分析');
+    rect(s, 600, 184, 936, 642, '#FFFFFF');
+    image(s, input.publicAnalysisUrl, 616, 192, 904, 626, `${analysisRoom.name}家具、材质与配色爆炸分析`);
+    text(s, analysisRoom.name, 64, 208, 480, 32, C.green, true);
+    image(s, analysisRoom.imageUrl, 64, 275, 480, 325, `${analysisRoom.name}原效果图对照`);
+    text(s, '从空间效果到家居搭配', 64, 634, 480, 26, C.ink, true);
+    text(s, '家具与功能 · 中英文标注\n材质纹理 · 右侧缩略图\n空间配色 · 色卡参考', 64, 687, 480, 23, C.muted);
+    s.notes += '基于本版本公共区效果图生成的搭配拆解示意；材质与颜色为视觉参考。';
+  }
   const bedPages = Math.max(1, Math.ceil(bedrooms.length / 3));
   for (let k = 0; k < bedPages; k++) {
     s = page(k ? '卧室区｜续页' : '卧室区｜平面与效果对照');

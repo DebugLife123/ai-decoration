@@ -8,12 +8,12 @@ export default function ConceptReport({ onBack, ...input }: ReportInput & { onBa
   const [busy, setBusy] = useState<'ppt' | 'pdf' | null>(null);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
-  const { projectName, floorPlan, planAnnotationUrl, rooms, selectedRooms, results, style } = input;
+  const { projectName, floorPlan, planAnnotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style } = input;
   useEffect(() => {
     let cancelled = false; setState({});
-    prepareDocument({ projectName, floorPlan, planAnnotationUrl, rooms, selectedRooms, results, style }).then(doc => { if (!cancelled) setState({ doc }); }).catch(e => { if (!cancelled) setState({ error: e instanceof Error ? e.message : '汇报准备失败' }); });
+    prepareDocument({ projectName, floorPlan, planAnnotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style }).then(doc => { if (!cancelled) setState({ doc }); }).catch(e => { if (!cancelled) setState({ error: e instanceof Error ? e.message : '汇报准备失败' }); });
     return () => { cancelled = true; };
-  }, [projectName, floorPlan, planAnnotationUrl, rooms, selectedRooms, results, style, retry]);
+  }, [projectName, floorPlan, planAnnotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style, retry]);
   const doc = state.doc;
   async function download(type: 'ppt' | 'pdf') {
     if (!doc || busy) return;
@@ -29,14 +29,13 @@ export default function ConceptReport({ onBack, ...input }: ReportInput & { onBa
       <button disabled={!doc || !!busy} onClick={() => void download('pdf')}>{busy === 'pdf' ? '正在导出…' : '导出 PDF'}</button>
     </header>
     {state.error ? <div className="concept-notice" role="alert">{state.error}<button onClick={() => setRetry(n => n + 1)}>重新加载素材</button></div> : !doc ? <p className="concept-notice" role="status">正在准备图纸与效果图，不会重新调用生图模型。</p> : <>
-      <div className="concept-notice"><h1>{doc.complete ? '精选空间概念方案' : '部分空间概念方案'}</h1><p>本次生成：{selectedRooms.join('、')}。其他空间仅作平面与功能说明，不代表已生成效果图。</p>
+      <div className="concept-notice"><h1>{doc.complete ? '精选空间概念方案' : '部分空间概念方案'}</h1>
         {!!doc.missing.length && <p role="status">尚未生成图片：{doc.missing.join('、')}。当前展示已返回的效果图，可返回工作台补生成。</p>}
         {!!doc.warnings.length && <details><summary>查看自动复核意见（不影响浏览与导出）</summary>{doc.warnings.map((warning, i) => <p key={i}>{warning}</p>)}</details>}
       </div>
       <nav className="concept-chapters" aria-label="汇报章节">{doc.slides.map((s, i) => <a key={i} href={`#concept-page-${i + 1}`}>{String(i + 1).padStart(2, '0')} {s.title || '封面'}</a>)}</nav>
       <div className="concept-pages">{doc.slides.map((slide, i) => <article key={i} id={`concept-page-${i + 1}`} aria-label={`第${i + 1}页 ${slide.title || '封面'}`}>
         <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(slideSvg(slide))}`} alt={`${projectName} · ${slide.title || '封面'}。概念示意，非施工依据`} width="1600" height="900" />
-        <details><summary>本页文字与说明</summary>{slide.elements.filter(e => e.kind === 'text').map((e, j) => e.kind === 'text' && <p key={j}>{e.text}</p>)}</details>
       </article>)}</div>
     </>}
     {error && <p className="concept-notice" role="alert">{error}</p>}

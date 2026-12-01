@@ -355,6 +355,12 @@ async function edit(config: GatewayConfig, images: string | string[], prompt: st
   return { imageUrl };
 }
 
+export async function generatePublicSpaceAnalysis(config: GatewayConfig, image: string, roomName: string, style: string, context: AiCallContext = {}): Promise<ImageResult> {
+  if (!/^data:image\/(png|jpeg|webp);base64,/.test(image) || imageByteLength(image) > 24 * 1024 * 1024) throw new Error('公共区分析需要有效的空间效果图（不超过24MB）。');
+  const prompt = `分析输入的住宅公共区效果图，生成一份住宅空间家居搭配分析图，以3D立体轴测角度的爆炸图展示，清晰标注每件家具的名称，同时给出配色参考。每个材质的纹理缩略图排列在右侧，各部分均配有清晰中英文标注，注明结构名称与功能说明，整体布局兼具专业性与视觉逻辑性，呈现清晰、整洁且具有科技感的解析示意图。纯白色背景。空间：${roomName}；风格：${style}。必须以输入效果图为唯一设计依据，保留其家具种类、数量、形态、相对位置、材质、颜色及可见墙窗关系，禁止换成其他房间或添加输入图不可见的家具。仅为分析展示适度拆开天花、墙面及家具层次，使用细引线连接标注；不可把拆解示意当作实际拆墙方案。右侧材质缩略图应来自图中可见材质，底部为配色色卡及简短搭配说明。中英文文字清晰、避免遮挡主体，所有标注和色卡完整保留在画面内。未能判断的材质用“参考”措辞，不编造品牌、型号、精确尺寸或施工参数。`;
+  return edit(config, image, prompt, { ...context, operation: 'public-space-analysis', stage: 'public-space-analysis' });
+}
+
 /** The report drawing is an image edit of the uploaded plan, independent of optional room bounds. */
 export async function generatePlanAnnotation(config: GatewayConfig, floorPlan: string, rooms: IdentifiedRoom[], context: AiCallContext = {}): Promise<ImageResult> {
   if (!/^data:image\/(png|jpeg|webp);base64,/.test(floorPlan) || imageByteLength(floorPlan) > 24 * 1024 * 1024) throw new Error('平面解析需要有效的原始户型图片（不超过24MB）。');
@@ -696,6 +702,31 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     try { sendJson(res, 200, await job.promise); }
     catch (error) { sendJson(res, 502, { error: error instanceof Error ? error.message : '平面解析暂未完成，效果图已保留。' }); }
   };
+  // Coalesce duplicate tabs and reconnects by account + original image + room context.
+  const publicAnalysisJobs = new Map<string, { promise: Promise<ImageResult>; expires: number; settled: boolean }>();
+  const publicAnalysisMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (req.method !== 'POST') return next();
+    const identity = await resolveIdentity(req);
+    if (!identity) return sendJson(res, 401, { error: '请先登录后再使用公共区爆炸分析。' });
+    if (!config.apiKey) return sendJson(res, 503, { error: '公共区爆炸分析服务未配置。' });
+    const request = await readBody(req) as { image?: string; roomName?: string; style?: string };
+    if (typeof request.image !== 'string' || typeof request.roomName !== 'string' || !request.roomName.trim() || request.roomName.length > 100 || typeof request.style !== 'string' || request.style.length > 200) return sendJson(res, 400, { error: '公共区分析输入无效。' });
+    const key = createHash('sha256').update(JSON.stringify([identity.userId, request.image, request.roomName, request.style, config.imageModel])).digest('hex');
+    for (const [id, job] of publicAnalysisJobs) if (job.settled && job.expires < Date.now()) publicAnalysisJobs.delete(id);
+    let job = publicAnalysisJobs.get(key);
+    if (!job) {
+      if (publicAnalysisJobs.size >= 12) {
+        const oldest = [...publicAnalysisJobs].find(([, entry]) => entry.settled);
+        if (oldest) publicAnalysisJobs.delete(oldest[0]);
+        else return sendJson(res, 503, { error: '公共区爆炸分析服务繁忙，效果图已保留。' });
+      }
+      const entry = { promise: Promise.resolve({ imageUrl: '' }), expires: Date.now() + 30 * 60_000, settled: false };
+      entry.promise = generatePublicSpaceAnalysis(config, request.image, request.roomName, request.style, { requestId: crypto.randomUUID() }).then(result => { entry.settled = true; entry.expires = Date.now() + 30 * 60_000; return result; }, error => { publicAnalysisJobs.delete(key); throw error; });
+      publicAnalysisJobs.set(key, entry); job = entry;
+    }
+    try { sendJson(res, 200, await job.promise); }
+    catch (error) { sendJson(res, 502, { error: error instanceof Error ? error.message : '公共区爆炸分析暂未完成，效果图已保留。' }); }
+  };
   const analyzeMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     if (req.method !== 'POST') return next();
     if (!config.apiKey) return sendJson(res, 500, { error: '未检测到 CODEX2API_API_KEY 或 AI_API_KEY。' });
@@ -754,6 +785,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     server.middlewares.use('/api/ai/edit-room-image', safe(roomEditMiddleware));
     server.middlewares.use('/api/ai/analyze-floorplan', safe(analyzeMiddleware));
     server.middlewares.use('/api/ai/annotate-floorplan', safe(annotationMiddleware));
+    server.middlewares.use('/api/ai/public-space-analysis', safe(publicAnalysisMiddleware));
     server.middlewares.use('/api/ai/validate-showcase', safe(validateShowcaseMiddleware));
     server.middlewares.use('/api/credits', safe(creditsMiddleware));
   };

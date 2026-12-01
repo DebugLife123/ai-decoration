@@ -27,14 +27,16 @@ export function generationAssetStore(projectId: string) {
       const body = new FormData();
       body.append('file', await (await fetch(value)).blob(), name);
       const { id } = await projectApiRequest<{ id: string }>(`/api/v1/projects/${projectId}/assets`, { method: 'POST', body });
-      return `/api/v1/projects/${projectId}/assets/${id}/content`;
+      const url = `/api/v1/projects/${projectId}/assets/${id}/content`;
+      canonicalAssetUrls.set(value, url);
+      return url;
     })().catch(error => { saved.delete(value); throw error; });
     saved.set(value, pending);
     return pending;
   };
 }
 
-function canonicalAssetUrl(value: string): string {
+export function canonicalAssetUrl(value: string): string {
   return canonicalAssetUrls.get(value) || value;
 }
 
@@ -45,6 +47,7 @@ function canonicalizeProject(project: Project): Project {
   for (const version of stored.versions) {
     version.coverImageUrl = canonicalAssetUrl(version.coverImageUrl);
     if (version.planAnnotationUrl) version.planAnnotationUrl = canonicalAssetUrl(version.planAnnotationUrl);
+    if (version.publicAnalysis) version.publicAnalysis = { ...version.publicAnalysis, imageUrl: canonicalAssetUrl(version.publicAnalysis.imageUrl), sourceImage: canonicalAssetUrl(version.publicAnalysis.sourceImage) };
     for (const image of version.images) {
       image.imageUrl = canonicalAssetUrl(image.imageUrl);
       for (const edit of image.versions || []) edit.imageUrl = canonicalAssetUrl(edit.imageUrl);
@@ -152,6 +155,7 @@ export async function persistWorkspaceProject(project: Project): Promise<Project
   if (stored.thumbnail) queueUpload(stored.thumbnail, 'project-cover.jpg', (url) => { stored.thumbnail = url; });
   for (const version of stored.versions) {
     if (version.planAnnotationUrl) queueUpload(version.planAnnotationUrl, `version-${version.id}-plan-analysis.png`, url => { version.planAnnotationUrl = url; });
+    if (version.publicAnalysis) queueUpload(version.publicAnalysis.imageUrl, `version-${version.id}-public-analysis.png`, url => { version.publicAnalysis!.imageUrl = url; });
     queueUpload(version.coverImageUrl, `version-${version.id}-cover.jpg`, (url) => { version.coverImageUrl = url; });
     version.images.forEach((image, index) => queueUpload(image.imageUrl, `version-${version.id}-room-${index + 1}.jpg`, (url) => { image.imageUrl = url; }));
     for (const image of version.images) for (const edit of image.versions || []) queueUpload(edit.imageUrl, `edit-${edit.id}.jpg`, url => { edit.imageUrl = url; });
@@ -176,6 +180,7 @@ export async function persistWorkspaceProject(project: Project): Promise<Project
   for (const item of pending) {
     const url = uploaded.get(item.value) || await upload(item.value, item.name);
     uploaded.set(item.value, url);
+    canonicalAssetUrls.set(item.value, url);
     item.target(url);
   }
   await projectApiAdapter.saveProject!(stored);

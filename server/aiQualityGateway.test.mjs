@@ -79,3 +79,14 @@ test('explicit empty scope generates only overview and never falls back to kitch
   assert.equal(job.status,'completed');assert.deepEqual(job.selectedRooms,[]);assert.deepEqual(job.rooms,[]);assert.equal(calls.length,1);assert.equal(calls[0].kind,'cover');
  });
 });
+
+test('public analysis edits the supplied room, deduplicates requests and does not bill twice',async()=>{
+ await scenario({},async({base,calls,settlements})=>{
+  const body={image,roomName:'客厅',style:'现代简约'};
+  const responses=await Promise.all([json(base+'/api/ai/public-space-analysis',body),json(base+'/api/ai/public-space-analysis',body)]);
+  assert.deepEqual(responses.map(r=>r.status),[200,200]);assert.equal(calls.length,1);assert.equal(settlements.length,0);
+  assert.match(calls[0].prompt,/3D立体轴测/);assert.match(calls[0].prompt,/中英文标注/);assert.match(calls[0].prompt,/唯一设计依据/);
+  assert.equal((await json(base+'/api/ai/public-space-analysis',{...body,image:'bad'})).status,502);
+  assert.equal((await json(base+'/api/ai/public-space-analysis',{...body,roomName:null})).status,400);
+ });
+});

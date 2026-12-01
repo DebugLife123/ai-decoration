@@ -28,6 +28,7 @@ async function newPage(){
   if(path.endsWith('/projects'))return route.fulfill({json:{data:[project]}});
   return route.fulfill({json:{data:[]}});
  });
+ await context.route('**/api/ai/public-space-analysis',route=>route.fulfill({json:{imageUrl:'data:image/png;base64,'+Buffer.concat([png,Buffer.from('analysis')]).toString('base64')}}));
  await context.route('**/api/ai/annotate-floorplan',route=>route.fulfill({json:{imageUrl:candidateImage}}));
  await context.route('**/api/ai/edit-room-image',async route=>{const body=route.request().postDataJSON();assert.ok(body.floorPlan?.startsWith('data:image/'),'edit includes original floorplan');assert.equal(body.room.name,'客厅');return route.fulfill({json:{imageUrl:candidateImage,model:'mock',review:editReview}});});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));return page;
@@ -48,7 +49,7 @@ try {
  await selectRoom(page,'厨房');assert.equal(await page.getByRole('button',{name:'确认并允许纳入汇报'}).count(),0);
  assert.equal(await page.getByRole('checkbox',{name:'我已对照原图核对以上问题，确认没有明显结构错误'}).count(),0);
  await page.getByRole('button',{name:'查看完整汇报'}).first().click();await page.getByRole('heading',{name:'精选空间概念方案',exact:true}).waitFor();
- await page.waitForFunction(()=>document.querySelectorAll('.concept-pages article').length>0);assert.equal(await page.locator('.concept-pages article').count(),10);
+ await page.waitForFunction(()=>document.querySelectorAll('.concept-pages article').length>0);assert.equal(await page.locator('.concept-pages article').count(),11);
  assert.ok((await page.locator('.concept-notice').first().textContent()).includes('卧室：结构不合格'));
  assert.equal(project.versions[0].images.find(i=>i.title==='厨房').review.confirmedAt,undefined);
  await page.getByRole('button',{name:'返回工作台'}).click();

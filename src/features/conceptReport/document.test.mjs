@@ -7,7 +7,7 @@ import { normalizeReview, unknownReview } from '../designQuality/structureReview
 const pass = normalizeReview({ checks: ['space','walls','openings','connections'].map(key=>({key,status:'pass',evidence:'原图对应结构'})) });
 const names=['客厅','餐厅','主卧','次卧1','次卧2','厨房','卫生间','玄关','阳台'];
 const rooms=names.map(name=>({name,description:'对应原始户型的房间',status:'identified',bounds:{x:.1,y:.1,width:.2,height:.2}}));
-const fixture=()=>({projectName:'滨江壹号·王先生新居',floorPlan:'plan',planAnnotationUrl:'annotated-plan',rooms,selectedRooms:defaultRenderRooms(rooms),results:[{name:'全屋总览',imageUrl:'cover',review:pass},...rooms.map(r=>({name:r.name,imageUrl:r.name,review:pass}))],style:{name:'现代自然',palette:['#F4F2ED','#C6A884'],materials:['浅橡木','亚麻'],analysis:'自然质感'}});
+const fixture=()=>({projectName:'滨江壹号·王先生新居',floorPlan:'plan',planAnnotationUrl:'annotated-plan',rooms:rooms.map(r=>({...r})),selectedRooms:defaultRenderRooms(rooms),results:[{name:'全屋总览',imageUrl:'cover',review:pass},...rooms.map(r=>({name:r.name,imageUrl:r.name,review:pass}))],style:{name:'现代自然',palette:['#F4F2ED','#C6A884'],materials:['浅橡木','亚麻'],analysis:'自然质感'}});
 test('默认客厅与卧室；不合并独立餐厅、不选玄关厨卫、不猜未知房间',()=>{
  assert.deepEqual(defaultRenderRooms(rooms),['客厅','主卧','次卧1','次卧2']);
  assert.deepEqual(defaultRenderRooms([{name:'客餐厅'},{name:'主卧'},{name:'客房'},{name:'未知卧室',status:'unknown'}]),['客餐厅','主卧','客房']);
@@ -74,3 +74,13 @@ test('示意路径不能穿过封闭墙线，可经可见开口通行',()=>{
 });
 
 test('缺少解析图时不能用原始黑白图冒充已标注图',()=>{const input=fixture();delete input.planAnnotationUrl;const slide=buildConceptDocument(input).slides[2];assert.ok(!slide.elements.some(e=>e.kind==='image'&&e.src==='plan'));assert.ok(slide.elements.some(e=>e.kind==='text'&&e.text.includes('自动准备')));});
+
+test('公共区爆炸分析紧跟效果页，目录和页码自动更新，不改变原图',()=>{
+ const input=fixture();input.publicAnalysisUrl='exploded-public';const doc=buildConceptDocument(input);
+ assert.equal(doc.slides.length,10);assert.equal(doc.slides[5].title,'公共区空间爆炸分析');assert.match(doc.slides[6].title,/卧室/);
+ assert.ok(doc.slides[5].elements.some(e=>e.kind==='image'&&e.src==='exploded-public'));
+ assert.ok(doc.slides[1].elements.some(e=>e.kind==='text'&&e.text.includes('公共区空间爆炸分析')));
+ assert.ok(!doc.slides.some(s=>s.elements.some(e=>e.kind==='text'&&e.text==='简易装 / 全屋概念设计')));
+ input.results=input.results.filter(r=>!['客厅','餐厅'].includes(r.name));
+ assert.ok(!buildConceptDocument(input).slides.some(s=>s.title==='公共区空间爆炸分析'));
+});
