@@ -8,6 +8,9 @@ const backendKeys = /^(CREDIT_GATEWAY_SECRET|APP_DEMO_LOGIN_ENABLED|APP_DEMO_PAS
 const backendEnv = Object.fromEntries(Object.entries(config).filter(([key]) => backendKeys.test(key)));
 const env = {
   ...process.env,
+  // Maven status files include Chinese workspace paths; use one encoding across restarts.
+  JAVA_HOME: config.BACKEND_JAVA_HOME || process.env.JAVA_HOME,
+  MAVEN_OPTS: `${process.env.MAVEN_OPTS || ''} -Dfile.encoding=UTF-8`.trim(),
   SERVER_PORT: '8091',
   DATABASE_URL: 'jdbc:postgresql://localhost:55432/decoration',
   ...backendEnv,
@@ -21,6 +24,7 @@ const child = spawn(process.platform === 'win32' ? 'mvn.cmd' : 'mvn', ['spring-b
   cwd: fileURLToPath(new URL('../backend/', import.meta.url)),
   env,
   stdio: 'inherit',
+  windowsHide: true,
   shell: process.platform === 'win32',
 });
 child.on('error', error => { console.error(`Backend launch failed: ${error.message}`); process.exitCode = 1; });
