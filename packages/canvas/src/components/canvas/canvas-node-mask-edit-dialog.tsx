@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { Button, Input, Modal, Slider, Tooltip } from "antd";
-import { Brush, Eraser, ImagePlus, Redo2, RotateCcw, Undo2, WandSparkles, ZoomIn, ZoomOut } from "lucide-react";
+import { Button, Checkbox, Input, Modal, Slider, Tooltip } from "antd";
+import { Brush, Eraser, ImagePlus, Redo2, RotateCcw, Undo2, WandSparkles, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { readImageMeta } from "../../lib/image-utils";
@@ -9,12 +9,17 @@ import { buildMaskBinary, maskOverlayAlpha, maskOverlayColor } from "../../featu
 import type { CanvasMaskRefinementRequest, CanvasMaskRefinementResult } from "../../features/canvas/mask-refinement";
 import { commitCanvasMaskStroke, redoCanvasMaskStroke, resetCanvasMaskStrokeHistory, undoCanvasMaskStroke, type CanvasMaskStroke, type CanvasMaskDrawMode, type CanvasMaskPoint } from "../../features/canvas/mask-stroke-history";
 import { useImageEditorViewport } from "./use-image-editor-viewport";
+import { AssetPickerModal } from "./asset-picker-modal";
+import type { CanvasAssetLibrary } from "../../features/canvas/asset-library";
+import type { ReferenceImage } from "../../types/image";
 
 export type CanvasImageMaskEditPayload = {
     prompt: string;
     maskDataUrl: string;
     action: "export" | "generate";
     intent: "edit";
+    reference?: ReferenceImage;
+    keepOutsideMask?: boolean;
 };
 
 type BrushPreview = { x: number; y: number; size: number; adjusting: boolean };
@@ -23,7 +28,7 @@ type RefineMask = (mask: Pick<CanvasMaskRefinementRequest, "maskDataUrl" | "posi
 
 const defaultBrushSize = 100;
 
-export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGenerate = true, onClose, onConfirm, onRefine }: { dataUrl: string; open: boolean; saving?: boolean; canGenerate?: boolean; onClose: () => void; onConfirm: (payload: CanvasImageMaskEditPayload) => void; onRefine?: RefineMask }) {
+export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGenerate = true, library, onClose, onConfirm, onRefine }: { dataUrl: string; open: boolean; saving?: boolean; canGenerate?: boolean; library?: CanvasAssetLibrary; onClose: () => void; onConfirm: (payload: CanvasImageMaskEditPayload) => void; onRefine?: RefineMask }) {
     const { t } = useTranslation();
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -35,6 +40,9 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     const editingLocked = saving || refining;
     const [image, setImage] = useState<{ width: number; height: number } | null>(null);
     const [prompt, setPrompt] = useState("");
+    const [reference, setReference] = useState<ReferenceImage>();
+    const [referencePickerOpen, setReferencePickerOpen] = useState(false);
+    const [keepOutsideMask, setKeepOutsideMask] = useState(false);
     const [brushSize, setBrushSize] = useState(defaultBrushSize);
     const [mode, setMode] = useState<CanvasMaskDrawMode>("paint");
     const [error, setError] = useState("");
@@ -46,6 +54,9 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     useEffect(() => {
         if (!open) return;
         setPrompt("");
+        setReference(undefined);
+        setReferencePickerOpen(false);
+        setKeepOutsideMask(false);
         setBrushSize(defaultBrushSize);
         setMode("paint");
         setError("");
@@ -223,6 +234,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     useEffect(() => {
         if (!open) return;
         const handleKeyDown = (event: KeyboardEvent) => {
+            if (referencePickerOpen) return;
             const target = event.target instanceof Element ? event.target : null;
             if (target?.closest("input,textarea,[contenteditable='true']")) return;
             const key = event.key.toLowerCase();
@@ -238,7 +250,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
         };
         window.addEventListener("keydown", handleKeyDown, true);
         return () => window.removeEventListener("keydown", handleKeyDown, true);
-    }, [open, redoMask, undoMask]);
+    }, [open, redoMask, undoMask, referencePickerOpen]);
 
     const submit = (action: CanvasImageMaskEditPayload["action"]) => {
         if (saving || refinementRef.current || (action === "generate" && !canGenerate)) return;
@@ -248,13 +260,15 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
         if (!canvas) return;
         try {
             if (!canvasHasPaint(canvas)) return setError(t("canvas.editors.maskRequired"));
-            onConfirm({ prompt: nextPrompt, maskDataUrl: buildMaskBinary(canvas), action, intent: "edit" });
+            onConfirm({ prompt: nextPrompt, maskDataUrl: buildMaskBinary(canvas), action, intent: "edit",
+                ...(action === "generate" ? { reference, keepOutsideMask } : {}),
+            });
         } catch (error) {
             setError(error instanceof Error ? error.message : t("canvas.projectPage.maskFailed"));
         }
     };
 
-    return (
+    return <>
         <Modal className="canvas-overlay-modal" title={null} open={open && Boolean(dataUrl)} onCancel={() => { if (!saving) onClose(); }} closable={!saving} keyboard={!saving} footer={null} width={980} centered destroyOnHidden transitionName="" maskTransitionName="">
             <div className="grid gap-5 lg:grid-cols-[minmax(360px,1fr)_320px]" data-canvas-no-zoom>
                 <div
@@ -366,6 +380,16 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
                         {error ? <div role="alert" className="text-xs font-medium text-[#ef4444]">{error}</div> : null}
                     </div>
 
+                    {canGenerate ? <div className="space-y-2">
+                        {library ? reference ? <div className="flex min-w-0 items-center gap-2 text-xs">
+                            <img src={reference.dataUrl} alt="" className="size-9 shrink-0 rounded object-contain" />
+                            <span className="min-w-0 flex-1 truncate" title={reference.name}>{reference.name}</span>
+                            <Button type="text" size="small" disabled={editingLocked} aria-label={t("canvas.editors.maskRemoveReference")} icon={<X className="size-4" />} onClick={() => setReference(undefined)} />
+                        </div> : <Button type="text" size="small" disabled={editingLocked} icon={<ImagePlus className="size-4" />} onClick={() => setReferencePickerOpen(true)}>{t("canvas.editors.maskAddReference")}</Button> : null}
+                        <Checkbox checked={keepOutsideMask} disabled={editingLocked} onChange={(event) => setKeepOutsideMask(event.target.checked)}>{t("canvas.editors.maskKeepOutside")}</Checkbox>
+                        {keepOutsideMask ? <p className="text-xs opacity-60">{t("canvas.editors.maskKeepOutsideHint")}</p> : null}
+                    </div> : null}
+
                     <div className="mt-auto flex items-center justify-between gap-2">
                         <Button disabled={editingLocked} icon={<RotateCcw className="size-4" />} onClick={resetMask}>
                             {t("canvas.editors.reset")}
@@ -382,7 +406,13 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
                 </div>
             </div>
         </Modal>
-    );
+        {library ? <AssetPickerModal open={referencePickerOpen} library={library} defaultTab="project" imageOnly onClose={() => setReferencePickerOpen(false)} onInsert={(item) => {
+            if (item.kind !== "image") return;
+            setReference({ id: item.asset?.assetId ?? "mask-edit-reference", assetId: item.asset?.assetId, name: item.title,
+                type: item.asset?.mimeType || "image/png", dataUrl: item.dataUrl, storageKey: item.storageKey ?? item.asset?.storageRef?.key });
+            setReferencePickerOpen(false);
+        }} /> : null}
+    </>;
 }
 
 function readCanvasPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number): CanvasMaskPoint {

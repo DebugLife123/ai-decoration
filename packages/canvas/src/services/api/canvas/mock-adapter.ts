@@ -51,6 +51,9 @@ export type MockCanvasAdapter = {
     uploadBinary(ticket: CanvasUploadTicket, file: File): Promise<void>;
     advanceTask(taskId: string, status: Exclude<CanvasTask["status"], "QUEUED">): CanvasTask;
     listTasks(projectId: string): CanvasTask[];
+    flushPersistence(): Promise<void>;
+    exportProjectData(projectId: string): Promise<{ project: CanvasProject; assets: Array<{ asset: CanvasProjectAsset; blob: Blob }>; versions: CanvasVersion[]; tasks: MockTask[] }>;
+    importProjectData(input: { project: CanvasProject; assets: Array<{ asset: Omit<CanvasProjectAsset, "projectId">; blob: Blob }>; versions: Array<Omit<CanvasVersion, "projectId">>; tasks: Array<Omit<MockTask, "projectId">> }): Promise<string>;
     failNextDocumentSave(): void;
     ready: Promise<void>;
 };
@@ -281,6 +284,74 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
     };
     const listTasks = (projectId: string) => [...tasks.values()].filter((task) => task.projectId === projectId).map(taskInfo);
 
+    const exportProjectData = async (projectId: string) => {
+        await persistQueue;
+        const project = projects.getState().openProject(projectId);
+        if (!project) fail("PROJECT_NOT_FOUND", `项目不存在：${projectId}`);
+        const projectAssets = [...assets.values()].filter((asset) => asset.projectId === projectId);
+        const assetData = await Promise.all(projectAssets.map(async (asset) => {
+            const blob = await api.readAssetContent(projectId, asset.assetId);
+            return { asset: structuredClone(asset), blob };
+        }));
+        return {
+            project: structuredClone(project),
+            assets: assetData,
+            versions: [...versions.values()].filter((version) => version.projectId === projectId).map((version) => structuredClone(version)),
+            tasks: [...tasks.values()].filter((task) => task.projectId === projectId).map((task) => structuredClone(task)),
+        };
+    };
+
+    const importProjectData = async (input: Parameters<MockCanvasAdapter["importProjectData"]>[0]) => {
+        const projectId = input.project.id;
+        const now = new Date().toISOString();
+        const project = { ...structuredClone(input.project), id: projectId, createdAt: now, updatedAt: now } as CanvasProject;
+        const importedAssets = input.assets.map(({ asset, blob }) => {
+            const copy = { ...structuredClone(asset), projectId } as CanvasProjectAsset;
+            return { asset: copy, blob };
+        });
+        const importedVersions = input.versions.map((version) => ({ ...structuredClone(version), projectId } as CanvasVersion));
+        const importedTasks = input.tasks.map((task) => ({ ...structuredClone(task), projectId } as MockTask));
+        const currentProjects = projects.getState().projects;
+        const currentDeleted = projects.getState().deletedProjects;
+        const nextAssets = [...assets.values(), ...importedAssets.map(({ asset }) => asset)];
+        const nextAssetContents = [...assetContent.entries(), ...importedAssets.map(({ asset, blob }) => [asset.assetId, blob] as [string, Blob])];
+        const nextVersions = [...versions.values(), ...importedVersions];
+        const nextTasks = [...tasks.values(), ...importedTasks];
+        await options.persistence?.save({
+            projects: [project, ...structuredClone(currentProjects)],
+            deletedProjects: structuredClone(currentDeleted),
+            assets: structuredClone(nextAssets),
+            assetContents: nextAssetContents.map(([assetId, blob]) => ({ assetId, blob })),
+            versions: structuredClone(nextVersions),
+            tasks: structuredClone(nextTasks),
+        });
+        for (const { asset, blob } of importedAssets) {
+            const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : undefined;
+            asset.url = url || `data:${asset.mimeType};base64,`;
+            assets.set(asset.assetId, asset);
+            assetContent.set(asset.assetId, blob);
+            if (url) assetObjectUrls.set(asset.assetId, url);
+        }
+        for (const version of importedVersions) versions.set(version.versionId, version);
+        for (const task of importedTasks) tasks.set(task.taskId, task);
+        const urls = new Map(importedAssets.map(({ asset }) => [asset.assetId, asset.url]));
+        const restoreNodes = (nodes: CanvasNodeData[]) => nodes.map((node) => {
+            const assetId = node.metadata?.assetId;
+            const url = assetId ? urls.get(assetId) : undefined;
+            const images = node.metadata?.images?.map((image) => {
+                const imageUrl = image.assetId ? urls.get(image.assetId) : undefined;
+                return imageUrl ? { ...image, content: imageUrl } : image;
+            });
+            return url || images?.some((image, index) => image !== node.metadata?.images?.[index])
+                ? { ...node, metadata: { ...node.metadata, ...(url ? { content: url } : {}), ...(images ? { images } : {}) } }
+                : node;
+        });
+        const restored = { ...project, nodes: restoreNodes(project.nodes), versions: project.versions.map((version) => ({ ...version, nodes: restoreNodes(version.nodes) })) };
+        projects.getState().replaceProjects([restored, ...currentProjects], currentDeleted);
+        schedulePersist();
+        return projectId;
+    };
+
     const api: MockCanvasAdapter["api"] = {
         async createProject(name) {
             const projectId = projects.getState().createProject(name.trim() || "未命名项目");
@@ -308,6 +379,7 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
             });
             [...versions.entries()].forEach(([versionId, version]) => { if (version.projectId === projectId) versions.delete(versionId); });
             projects.getState().deleteProjects([projectId]);
+            schedulePersist();
         },
         async getProjectDocument(projectId, signal) {
             signal?.throwIfAborted();
@@ -526,6 +598,14 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
         uploadBinary,
         advanceTask,
         listTasks,
+        flushPersistence() {
+            return persistQueue.catch(() => {
+                schedulePersist();
+                return persistQueue;
+            });
+        },
+        exportProjectData,
+        importProjectData,
         failNextDocumentSave() { failNextDocumentSave = true; },
         media,
     };
