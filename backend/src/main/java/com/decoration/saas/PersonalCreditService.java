@@ -60,7 +60,7 @@ public class PersonalCreditService {
         if (existing != null) return existing;
         if (account.balance() < units) {
             throw new BusinessApiException(HttpStatus.CONFLICT, "INSUFFICIENT_CREDITS",
-                    "积分余额不足，本次生成需要 " + units + " 积分，当前余额为 " + account.balance() + " 积分");
+                    "积分余额不足，本次生成需要 " + java.math.BigDecimal.valueOf(units, 2).stripTrailingZeros().toPlainString() + " 积分，当前余额为 " + java.math.BigDecimal.valueOf(account.balance(), 2).stripTrailingZeros().toPlainString() + " 积分");
         }
         var operationId = UUID.randomUUID();
         var now = Timestamp.from(Instant.now());

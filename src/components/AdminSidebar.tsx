@@ -18,6 +18,7 @@ const navItems: AdminNavItem[] = [
   { section: '业务管理', path: '/admin/accounts', paths: ['/admin/accounts', '/admin/credits'], label: '账号管理', description: '个人用户与企业账号', icon: 'partner' },
   { section: '业务管理', path: '/admin/certifications', label: '企业认证', description: '准入审核队列', icon: 'building' },
   { section: '业务管理', path: '/admin/marketplace', paths: ['/admin/marketplace', '/admin/assets', '/admin/style-materials'], label: '企业内容', description: '企业资料、报价与图片', icon: 'building' },
+  { section: '内容运营', path: '/admin/ai-studio', label: 'AI创作配置', description: '模型、模板与生成积分', icon: 'spark' },
   { section: '内容运营', path: '/admin/inspiration', label: '灵感投稿', description: '用户方案与企业模板审核', icon: 'spark' },
   { section: '内容运营', path: '/admin/budget-settings', label: '风格与预算', description: '生图提示词与预算规则', icon: 'budget' },
   { section: '商业化运营', path: '/admin/resellers', paths: ['/admin/resellers', '/admin/subscription-orders'], label: 'SaaS运营', description: '代理账号与订阅订单', icon: 'partner' },

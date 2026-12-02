@@ -7,7 +7,7 @@ import AdminStyleMaterialsPage from './pages/AdminStyleMaterialsPage';
 import AdminInspirationPage from './pages/AdminInspirationPage';
 import AdminUserOperationsPage from './pages/AdminUserOperationsPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
-import { useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import BrandTransition from './components/BrandTransition';
@@ -31,6 +31,9 @@ import AdminMarketplacePage from './pages/AdminMarketplacePage';
 import AdminCompanyDetailPage from './pages/AdminCompanyDetailPage';
 import CompanyPage from './pages/CompanyPage';
 import BusinessStylesPage from './pages/BusinessStylesPage';
+
+import AdminAiStudioPage from './pages/AdminAiStudioPage';
+const StudioPreview = lazy(() => import('./features/aiStudio/StudioPreview'));
 
 import CanvasPage from './pages/CanvasPage';
 import NotificationsPage from './pages/NotificationsPage';
@@ -107,6 +110,9 @@ function App() {
           <Route path="/admin/login" element={isAuthenticated ? <Navigate to={role === 'admin' ? '/admin' : role === 'business' ? '/business' : '/'} replace /> : <AdminLoginPage />} />
           <Route path="/" element={isAuthenticated ? <RoleRoute role="consumer"><LandingPage /></RoleRoute> : <LandingPage />} />
           <Route path="/inspiration" element={<PublicDisplayRoute><InspirationPage /></PublicDisplayRoute>} />
+          <Route path="/ai-studio/library" element={<RoleRoute role="consumer"><Suspense fallback={<p role="status">正在读取创作记录…</p>}><StudioPreview archive /></Suspense></RoleRoute>} />
+          <Route path="/ai-studio/*" element={<RoleRoute role="consumer"><Suspense fallback={<p role="status">正在打开创作台…</p>}><StudioPreview /></Suspense></RoleRoute>} />
+          <Route path="/admin/ai-studio" element={<AdminRoute><AdminAiStudioPage /></AdminRoute>} />
           <Route path="/workspace" element={<RoleRoute role="consumer"><WorkspacePage /></RoleRoute>} />
           <Route path="/cad-workflow" element={<Navigate to="/workspace?source=cad" replace />} />
           <Route path="/canvas" element={<CanvasRoute><CanvasPage /></CanvasRoute>} />

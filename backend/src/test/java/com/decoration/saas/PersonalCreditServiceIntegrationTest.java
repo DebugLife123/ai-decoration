@@ -158,7 +158,7 @@ class PersonalCreditServiceIntegrationTest {
         var owner=auth.get("user").get("id").asText();
         var read=java.net.http.HttpRequest.newBuilder(java.net.URI.create(base+"/internal/wallet/"+owner));
         assertEquals(403,client.send(read.header("X-Wallet-Key","invalid").GET().build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
-        var budget=java.net.http.HttpRequest.newBuilder(java.net.URI.create(base+"/api/v1/budgets/estimate")).header("Content-Type","application/json")
+        var budget=java.net.http.HttpRequest.newBuilder(java.net.URI.create(base+"/api/v1/budgets/estimate")).header("Content-Type","application/json").header("Authorization", "Bearer " + auth.get("accessToken").asText())
             .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"area\":90,\"finishLevel\":\"STANDARD\",\"pricingMode\":\"LIST\"}")).build();
         var estimate=client.send(budget,java.net.http.HttpResponse.BodyHandlers.ofString());
         assertEquals(200,estimate.statusCode());

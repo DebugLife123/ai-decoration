@@ -23,6 +23,9 @@ server:
   shutdown: graceful
 
 app:
+  ai-studio:
+    enabled: ${APP_AI_STUDIO_ENABLED:false}
+    encryption-key: ${APP_AI_STUDIO_ENCRYPTION_KEY:}
   storage:
     local-dir: ${APP_UPLOAD_DIR:./var/uploads}
   security:
