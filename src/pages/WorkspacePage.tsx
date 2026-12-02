@@ -301,7 +301,7 @@ export default function WorkspacePage() {
     setActiveHistoryId(record.id);
     setHistory((current) => [record, ...current.filter((item) => item.id !== record.id)]);
     setStage(3);
-    setMessage(record.warning || '');
+    setMessage('');
   }, [searchParams, savedProjects, requestedStyle, routeSourceType, setSelectedStyle]);
 
   const recoverPersistentTask = useCallback(async (project: Project, task: GenerationTask, isActive: () => boolean) => {
@@ -441,7 +441,7 @@ export default function WorkspacePage() {
         }, ...current.filter(record => record.id !== existingVersion.id)]);
         setStage(3);
         setWorkKind(null);
-        setMessage(existingVersion.warning || '');
+        setMessage('');
         clearActiveGeneration(task.id);
         void clearRunningSnapshot(task.id).catch(() => undefined);
         return;
@@ -465,7 +465,7 @@ export default function WorkspacePage() {
       setSelectedRooms(recoveredSelection);
       setResults(generatedResults);
       setStage(3);
-      setMessage(warning ? `部分效果图未完成：${warning}` : '');
+      setMessage('');
       setWorkKind(null);
       saveReport(task.id, () => archive.save(version, nextTask));
       const record: DesignHistoryRecord = {
@@ -709,7 +709,7 @@ export default function WorkspacePage() {
         return { name: room.name, imageUrl: room.imageUrl, review: room.review, versions: [originalVersion], currentVersionId: originalVersion.id };
       })];
       setResults(generatedResults);
-      setMessage(result.warning ? `部分效果图未完成：${result.warning}` : '');
+      setMessage('');
       setStage(3);
       setWorkKind(null);
       const completedAt = new Date().toISOString();
@@ -774,7 +774,7 @@ export default function WorkspacePage() {
       const nextResults = [{ ...results[0], review: updated.coverReview || results[0].review }, ...results.slice(1), ...additions];
       setResults(nextResults);
       setStage(3);
-      setMessage(updated.warning ? `部分效果图未完成：${updated.warning}` : '');
+      setMessage('');
       if (record) {
         const nextRecord = { ...record, results: nextResults, warning: updated.warning };
         try {
@@ -815,7 +815,7 @@ export default function WorkspacePage() {
     setResults(record.results);
     setGenerationJobId(record.generationJobId || null);
     setStage(3);
-    setMessage(record.warning || '');
+    setMessage('');
   };
   const roomVersions = (item: ReportResult, index: number): RoomImageVersion[] => item.versions?.length ? item.versions : [{ id: `${activeHistoryId || 'legacy'}-${index}-original`, parentVersionId: null, imageUrl: item.imageUrl, instruction: '', createdAt: history.find((record) => record.id === activeHistoryId)?.createdAt || '1970-01-01T00:00:00.000Z', model: 'original-generation', review: item.review }];
   const saveUpdatedRecord = async (record: DesignHistoryRecord) => {
@@ -838,7 +838,7 @@ export default function WorkspacePage() {
     setResults(nextRecord.results);
     setStage(3);
     setHistory(current => current.map(item => item.id === record.id ? nextRecord : item));
-    setMessage(warning || '');
+    setMessage('');
   };
   const saveRoomVersion = async (version: RoomImageVersion, index: number, restore = false) => {
     if (hasStructureError(version.review)) throw new Error('该版本存在明确结构错误，请修改后重新复核。');

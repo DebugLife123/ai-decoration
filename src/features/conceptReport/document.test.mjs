@@ -84,3 +84,15 @@ test('公共区爆炸分析紧跟效果页，目录和页码自动更新，不�
  input.results=input.results.filter(r=>!['客厅','餐厅'].includes(r.name));
  assert.ok(!buildConceptDocument(input).slides.some(s=>s.title==='公共区空间爆炸分析'));
 });
+
+
+test('汇报页面不展示复核状态和待确认文案，但保留内部复核记录',()=>{
+ for (const review of [pass, unknownReview('待确认：内部复核长文'), normalizeReview({checks:['space','walls','openings','connections'].map(key=>({key,status:'fail',evidence:'结构复核失败'}))})]) {
+  const input=fixture();input.style.materials=[];input.results.forEach(r=>{r.review=review;});
+  const doc=buildConceptDocument(input);
+  const text=doc.slides.flatMap(s=>s.elements).filter(e=>e.kind==='text').map(e=>e.text).join('\n');
+  assert.doesNotMatch(text,/待确认|结构复核|结构不合格|已人工确认|内部复核长文/);
+  assert.equal(input.results[0].review,review);
+  assert.equal(input.results[0].review.confirmedAt,undefined);
+ }
+});

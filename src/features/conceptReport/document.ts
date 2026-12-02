@@ -1,7 +1,7 @@
 import { planRoutes, zoneColors, zoneDescription } from './planAnalysis.ts';
 import { reportAvailability } from './availability.ts';
 import type { IdentifiedRoom } from '../../services/aiClient';
-import { reviewLabel, type StructureReview } from '../designQuality/structureReview.ts';
+import type { StructureReview } from '../designQuality/structureReview.ts';
 import { roomKind } from './scope.ts';
 
 export type ReportStyle = { name: string; palette: string[]; paletteColors?: string[]; materials: string[]; analysis?: string; note?: string; image?: string; details?: { principles: { title: string; body: string }[] } };
@@ -70,13 +70,12 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   text(s, '全屋概念设计方案', 64, 158, 440, 25, C.green);
   text(s, projectName, 64, 225, 430, projectName.length > 24 ? 34 : projectName.length > 12 ? 46 : 66);
   text(s, style.name, 64, 493, 430, 30, C.green);
-  text(s, short(style.materials.join(' · ') || style.note || '材质方向待确认', 55), 64, 552, 430, 23, C.muted);
+  text(s, short(style.materials.join(' · ') || style.note || '材质方向', 55), 64, 552, 430, 23, C.muted);
   image(s, floorPlan, 64, 664, 190, 147, '原始户型缩略图');
   text(s, `重点空间 ${selectedRooms.length} 个\n${missing.length ? `${missing.length} 个待补齐` : '本次范围已完成'}`, 285, 694, 220, 23, C.green);
   if (!q.cover) text(s, '鸟瞰暂未生成，可返回工作台重试', 700, 430, 700, 28, C.muted);
   image(s, q.cover?.imageUrl || '', 602, 170, 930, 615, '全屋鸟瞰总览');
   text(s, '全屋鸟瞰总览', 602, 105, 900, 26, C.green);
-  text(s, reviewLabel(q.cover?.review), 1150, 798, 370, 18, C.muted);
   const contents = page('汇报目录');
   s = page('平面图解析');
   if (planAnnotationUrl) image(s, planAnnotationUrl, 64, 190, 840, 620, '原图标注 · 功能分区与示意动线');
@@ -115,7 +114,6 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
     const room = rooms.find(room => room.name === r.name);
     image(s, floorPlan, 1130, 277, 400, 300, `${r.name}平面依据`, room?.bounds);
     text(s, short(room?.description || '空间功能与位置以原图为准。', 92), 1130, 602, 400, 23, C.muted);
-    text(s, reviewLabel(r.review), 1130, 790, 400, 18, C.green);
   });
   const analysisRoom = publicRooms.find(r => roomKind(r.name) === 'public');
   if (analysisRoom && input.publicAnalysisUrl) {
@@ -141,7 +139,6 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
       image(s, floorPlan, x, 587, 175, 200, `${r.name}平面依据`, room?.bounds);
       text(s, '平面布置', x + 195, 588, width - 195, 23, C.green, true);
       text(s, short(room?.description || '沿用原图房间位置；用材延续全屋风格。', batch.length > 2 ? 53 : 90), x + 195, 640, width - 195, 21, C.muted);
-      text(s, reviewLabel(r.review), x, 807, width, 17, C.green);
     });
   }
   s = page('材质与家具｜延续全屋的统一感');
@@ -150,7 +147,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   if (!palette.length) text(s, '所选风格暂无色卡，待补充。', 64, 290, 680, 25, C.muted);
   palette.forEach(({ color: c, label }, i) => { const x = 64 + i % 3 * 230, y = 280 + Math.floor(i / 3) * 190; rect(s, x, y, 205, 110, c); text(s, short(label, 16), x, y + 128, 210, 20, C.muted); });
   text(s, '材质方向', 64, 693, 680, 28, C.green, true);
-  text(s, short(style.materials.join(' · ') || '材质待确认', 60), 64, 742, 680, 23, C.muted);
+  text(s, short(style.materials.join(' · ') || '材质搭配', 60), 64, 742, 680, 23, C.muted);
   const advice = [['公共区', '家具体量需结合实际通行；不因减少视图而改变原有隔墙。'], ['卧室', '床具、衣柜与门扇开启空间一并核对，延续全屋材质。'], ['玄关与厨卫', '提供收纳、用材方向；不默认生成独立效果图。'], ['选型边界', '色卡以实物样板为准；未确认尺寸、品牌、型号与报价。']];
   advice.forEach(([a, b], i) => { text(s, a, 840, 220 + i * 145, 680, 28, C.green, true); text(s, b, 840, 270 + i * 145, 680, 24, C.muted); });
   s = page('全屋回顾｜平面与鸟瞰对照');

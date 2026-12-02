@@ -1,6 +1,5 @@
 import { reportAvailability } from '../features/conceptReport/availability';
-import { isReviewAccepted, reviewLabel, type StructureReview } from '../features/designQuality/structureReview';
-import StructureReviewPanel from '../components/StructureReviewPanel';
+import type { StructureReview } from '../features/designQuality/structureReview';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DesignStyle } from '../stores/appStore';
 import type { IdentifiedRoom, GenerationJob } from '../services/aiClient';
@@ -105,7 +104,6 @@ export default function ResidentialBoard(p: BoardProps) {
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
   const quality = reportAvailability(p.results, p.rooms);
-  const reviewOf = (name: string) => p.results.find(r => r.name === name)?.review || (name === coverName ? p.progress?.coverReview : p.progress?.rooms?.find(r => r.name === name)?.review);
   const setup = p.stage === 1,
     final = p.stage === 3;
   const images = new Map<string, string>();
@@ -164,8 +162,8 @@ export default function ResidentialBoard(p: BoardProps) {
         : quality.complete ? '本次概念方案已完成，可打开汇报；未选空间未生成独立效果图。' : '出图已结束，可直接查看概念汇报。';
     if (final && p.busy) return '正在重试未完成的空间，已有图纸可以继续查看。';
     if (phase === 'queued') return '任务已进入生成队列。';
-    if (phase === 'plan-analysis') return '正在核对户型结构。';
-    if (phase === 'room-review' && currentRoom) return `正在复核${currentRoom}效果图 · 已完成 ${done}/${total} 个空间`;
+    if (phase === 'plan-analysis') return '正在分析户型。';
+    if (phase === 'room-review' && currentRoom) return `正在整理${currentRoom}效果图 · 已完成 ${done}/${total} 个空间`;
     if (phase === 'cover-generation') return `自动确定 ${total} 个重点空间，正在生成全屋总览。`;
     if (images.size) return `${latest || arrived.at(-1)}已出图 · 已完成 ${done}/${total} 个空间`;
     return total ? `自动确定 ${total} 个重点空间，正在准备出图。` : '正在读取生成任务。';
@@ -199,7 +197,7 @@ export default function ResidentialBoard(p: BoardProps) {
     {
       title: '生成概念汇报',
       done: complete,
-      note: p.reportPreparing ? '制作平面解析与公共区爆炸分析' : p.reportError ? '汇报分析图暂未完成' : complete ? '完整汇报已就绪' : final ? `${quality.rooms.length} / ${total} 个空间已生成` : '复核总览与空间图纸',
+      note: p.reportPreparing ? '制作平面解析与公共区爆炸分析' : p.reportError ? '汇报分析图暂未完成' : complete ? '完整汇报已就绪' : final ? `${quality.rooms.length} / ${total} 个空间已生成` : '整理总览与空间图纸',
     },
   ];
   const active =
@@ -420,12 +418,6 @@ export default function ResidentialBoard(p: BoardProps) {
               )}
             </div>
           </article>
-          {final && name && (() => {
-            const index = p.results.findIndex(r => r.name === name);
-            const result = p.results[index];
-            return result && <StructureReviewPanel key={`${result.name}-${result.imageUrl}`} review={result.review}
-              conceptOnly />;
-          })()}
           {final && !quality.canReport && <p className="structure-review-panel">尚无可展示的效果图，请重试生成。</p>}
           <section className="card strip">
             <div className="striphead">
@@ -454,7 +446,7 @@ export default function ResidentialBoard(p: BoardProps) {
                     </div>
                     <span>
                       {n}
-                      {images.has(n) ? ` · ${reviewLabel(reviewOf(n))}` : failed.includes(n) ? ' · 未生成' : ' · 待返回'}
+                      {!images.has(n) && (failed.includes(n) ? ' · 未生成' : ' · 待返回')}
                     </span>
                   </button>
                 ))
@@ -536,14 +528,12 @@ export default function ResidentialBoard(p: BoardProps) {
                   {n}
                   <span>
                     <ProgressMark
-                      complete={images.has(n) && isReviewAccepted(reviewOf(n))}
+                      complete={images.has(n)}
                       label={
-                        images.has(n) ? reviewLabel(reviewOf(n)) : failed.includes(n)
+                        failed.includes(n)
                           ? '未生成'
                           : currentRoom === n
-                            ? phase === 'room-review'
-                              ? '复核中'
-                              : '生成中'
+                            ? '生成中'
                             : paused
                               ? '已暂停'
                               : '待返回'
