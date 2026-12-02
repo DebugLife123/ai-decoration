@@ -7,7 +7,7 @@ import { listBusinessStyleSubmissions, uploadBusinessStyleSubmission, updateBusi
 import './BusinessStyleSubmissionsPage.css';
 import './InspirationSubmissionsPage.css';
 
-const statusLabels = { PENDING: '审核中', APPROVED: '已发布', REJECTED: '已驳回' } as const;
+const statusLabels = { DRAFT: '草稿', PENDING: '审核中', APPROVED: '已发布', REJECTED: '已驳回' } as const;
 
 export default function BusinessStyleSubmissionsPage() {
   const [items, setItems] = useState<InspirationSubmission[]>([]);

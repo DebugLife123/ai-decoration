@@ -9,7 +9,7 @@ import java.util.UUID;
 public final class AdminAccountDtos {
     private AdminAccountDtos() { }
 
-    public record Account(UUID id, String email, String displayName, String accountType, String status,
+    public record Account(UUID id, String email, String phone, String displayName, String accountType, String status,
                           UUID companyId, String companyName, String certificationStatus, long materialCount,
                           long caseCount, long balance, Instant createdAt, Instant lastLoginAt) { }
     public record AccountPage(List<Account> items, int page, int size, long total, int totalPages) { }
@@ -20,7 +20,7 @@ public final class AdminAccountDtos {
                                 @NotBlank @Size(max = 120) String displayName,
                                 @NotBlank @Pattern(regexp = "PERSONAL|BUSINESS") String accountType,
                                 @Size(max = 160) String companyName) { }
-    public record UpdateRequest(@NotBlank @Email @Size(max = 320) String email,
+    public record UpdateRequest(@Email @Size(max = 320) String email,
                                 @NotBlank @Size(max = 120) String displayName,
                                 @Size(max = 160) String companyName) { }
     public record StatusRequest(@NotBlank @Pattern(regexp = "ACTIVE|DISABLED") String status) { }

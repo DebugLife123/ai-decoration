@@ -34,11 +34,11 @@ public class PersonalCreditService {
     public List<AdminCreditUser> listUsers(String query) {
         var keyword = query == null ? "" : query.trim().toLowerCase();
         return jdbc.query("""
-                select u.id, u.email, u.display_name, coalesce(a.balance, 0) as balance,
+                select u.id, coalesce(u.email,u.phone) email, u.display_name, coalesce(a.balance, 0) as balance,
                        coalesce(a.updated_at, u.created_at) as updated_at
                 from auth_users u left join personal_credit_accounts a on a.user_id = u.id
                 where u.role = 'PERSONAL_USER' and u.account_status <> 'DELETED'
-                  and (? = '' or lower(u.email) like ? or lower(u.display_name) like ?)
+                  and (? = '' or lower(coalesce(u.email,'') || ' ' || coalesce(u.phone,'')) like ? or lower(u.display_name) like ?)
                 order by coalesce(a.updated_at, u.created_at) desc, u.id
                 limit 200
                 """, (rs, row) -> new AdminCreditUser(rs.getObject("id", UUID.class), rs.getString("email"),

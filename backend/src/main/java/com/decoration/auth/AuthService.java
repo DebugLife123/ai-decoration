@@ -35,13 +35,15 @@ public class AuthService {
 
     private final JdbcTemplate jdbc;
     private final PlatformContactService platformContact;
+    private final CaptchaService captcha;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final byte[] jwtSecret;
 
-    public AuthService(JdbcTemplate jdbc, PlatformContactService platformContact,
+    public AuthService(JdbcTemplate jdbc, PlatformContactService platformContact, CaptchaService captcha,
                        @Value("${app.security.jwt-secret}") String jwtSecret) {
         this.jdbc = jdbc;
         this.platformContact = platformContact;
+        this.captcha = captcha;
         this.jwtSecret = jwtSecret.getBytes(StandardCharsets.UTF_8);
         if (this.jwtSecret.length < 32) {
             throw new IllegalArgumentException("JWT secret must contain at least 32 bytes");
@@ -53,10 +55,14 @@ public class AuthService {
         if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "密码不能超过 72 个 UTF-8 字节");
         }
-        var email = normalizeEmail(request.email());
+        var phoneLogin = isPhone(request.identifierType());
+        var email = phoneLogin ? null : normalizeEmail(request.email());
+        var phone = phoneLogin ? normalizePhone(request.phone()) : null;
+        if (phoneLogin) captcha.verify(request.captchaId(), request.captchaCode());
+        else validateEmail(email);
         var accountType = normalizeAccountType(request.accountType());
-        if (exists(email)) {
-            throw new BusinessApiException(HttpStatus.CONFLICT, "ACCOUNT_EXISTS", "该邮箱已注册");
+        if (phoneLogin ? existsPhone(phone) : exists(email)) {
+            throw new BusinessApiException(HttpStatus.CONFLICT, "ACCOUNT_EXISTS", phoneLogin ? "该手机号已注册" : "该邮箱已注册");
         }
         var userId = UUID.randomUUID();
         var createdAt = Instant.now();
@@ -78,14 +84,14 @@ public class AuthService {
         }
         try {
             jdbc.update("""
-                    insert into auth_users(id, email, password_hash, display_name, account_type, company_id, role, created_at)
-                    values (?, ?, ?, ?, ?, ?, ?, ?)
-                    """, userId, email, passwordEncoder.encode(request.password()), request.displayName().trim(),
+                    insert into auth_users(id, email, phone, password_hash, display_name, account_type, company_id, role, created_at)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, userId, email, phone, passwordEncoder.encode(request.password()), request.displayName().trim(),
                     accountType, companyId, role, Timestamp.from(createdAt));
         } catch (DuplicateKeyException exception) {
-            throw new BusinessApiException(HttpStatus.CONFLICT, "ACCOUNT_EXISTS", "该邮箱已注册");
+            throw new BusinessApiException(HttpStatus.CONFLICT, "ACCOUNT_EXISTS", phoneLogin ? "该手机号已注册" : "该邮箱已注册");
         }
-        return issue(userId, email, request.displayName().trim(), accountType, companyId, role,
+        return issue(userId, email, phone, request.displayName().trim(), accountType, companyId, role,
                 createdAt, null, null, userAgent, ipAddress);
     }
 
@@ -100,18 +106,24 @@ public class AuthService {
     }
 
     private AuthResponse login(LoginRequest request, boolean adminOnly, String userAgent, String ipAddress) {
+        var phoneLogin = isPhone(request.identifierType());
+        if (adminOnly && phoneLogin) throw new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "管理员请使用邮箱登录");
+        var email = phoneLogin ? null : normalizeEmail(request.email());
+        var phone = phoneLogin ? normalizePhone(request.phone()) : null;
+        if (phoneLogin) captcha.verify(request.captchaId(), request.captchaCode());
+        else validateEmail(email);
         var rows = jdbc.query("""
-                select id, email, password_hash, display_name, account_type, company_id, role,
+                select id, email, phone, password_hash, display_name, account_type, company_id, role,
                        created_at, last_login_at, avatar_id, account_status
-                from auth_users where lower(email) = ? for update
-                """, (rs, row) -> new Account(rs.getObject("id", UUID.class), rs.getString("email"),
+from auth_users where """ + (phoneLogin ? " regexp_replace(phone, '[^0-9+]', '', 'g') = ?" : " lower(email) = ?") + " for update",
+                (rs, row) -> new Account(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("phone"),
                 rs.getString("password_hash"), rs.getString("display_name"), rs.getString("account_type"),
                 rs.getObject("company_id", UUID.class), rs.getString("role"),
                 rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("last_login_at") == null ? null : rs.getTimestamp("last_login_at").toInstant(),
-                rs.getObject("avatar_id", UUID.class), rs.getString("account_status")), normalizeEmail(request.email()));
+                rs.getObject("avatar_id", UUID.class), rs.getString("account_status")), phoneLogin ? phone : email);
         if (rows.isEmpty() || !passwordEncoder.matches(request.password(), rows.getFirst().passwordHash())) {
-            throw new BusinessApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "邮箱或密码不正确");
+            throw new BusinessApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", phoneLogin ? "手机号或密码不正确" : "邮箱或密码不正确");
         }
         var account = rows.getFirst();
         if (!"ACTIVE".equals(account.status())) {
@@ -127,17 +139,17 @@ public class AuthService {
         }
         var lastLoginAt = Instant.now();
         jdbc.update("update auth_users set last_login_at = ? where id = ?", Timestamp.from(lastLoginAt), account.id());
-        return issue(account.id(), account.email(), account.displayName(), account.accountType(), account.companyId(),
+        return issue(account.id(), account.email(), account.phone(), account.displayName(), account.accountType(), account.companyId(),
                 account.role(), account.createdAt(), lastLoginAt, account.avatarId(), userAgent, ipAddress);
     }
 
     public User currentUser(UUID userId) {
         var rows = jdbc.query("""
-                        select id, email, display_name, account_type, company_id, role,
+                        select id, email, phone, display_name, account_type, company_id, role,
                                created_at, last_login_at, avatar_id
                         from auth_users where id = ? and account_status = 'ACTIVE'
                         """,
-                (rs, row) -> new User(rs.getObject("id", UUID.class), rs.getString("email"),
+                (rs, row) -> new User(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("phone"),
                         rs.getString("display_name"), rs.getString("account_type").toLowerCase(Locale.ROOT),
                         rs.getObject("company_id", UUID.class), rs.getString("role"),
                         rs.getTimestamp("created_at").toInstant(),
@@ -204,7 +216,7 @@ public class AuthService {
                 userId, currentSessionId);
     }
 
-    private AuthResponse issue(UUID id, String email, String displayName, String accountType, UUID companyId, String role,
+    private AuthResponse issue(UUID id, String email, String phone, String displayName, String accountType, UUID companyId, String role,
                                Instant createdAt, Instant lastLoginAt, UUID avatarId, String userAgent, String ipAddress) {
         var issuedAt = Instant.now();
         var sessionId = UUID.randomUUID();
@@ -227,7 +239,7 @@ public class AuthService {
             var signed = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
             signed.sign(new MACSigner(jwtSecret));
             return new AuthResponse(signed.serialize(), TOKEN_LIFETIME_SECONDS,
-                    new User(id, email, displayName, accountType.toLowerCase(Locale.ROOT), companyId, role,
+                    new User(id, email, phone, displayName, accountType.toLowerCase(Locale.ROOT), companyId, role,
                             createdAt, lastLoginAt, avatarId));
         } catch (JOSEException exception) {
             throw new IllegalStateException("Unable to issue access token", exception);
@@ -254,8 +266,32 @@ public class AuthService {
         return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from auth_users where lower(email) = ?)", Boolean.class, email));
     }
 
+    private boolean existsPhone(String phone) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from auth_users where regexp_replace(phone, '[^0-9+]', '', 'g') = ?)", Boolean.class, phone));
+    }
+
     private static String normalizeEmail(String email) {
-        return email.trim().toLowerCase(Locale.ROOT);
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isPhone(String identifierType) {
+        if (identifierType == null || identifierType.isBlank() || identifierType.equalsIgnoreCase("EMAIL")) return false;
+        if (identifierType.equalsIgnoreCase("PHONE")) return true;
+        throw new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "登录方式不正确");
+    }
+
+    private static String normalizePhone(String rawPhone) {
+        var phone = rawPhone == null ? "" : rawPhone.trim().replaceAll("[\\s()-]", "");
+        if (!phone.matches("\\+?[0-9]{7,15}")) {
+            throw new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "手机号格式不正确");
+        }
+        return phone;
+    }
+
+    private static void validateEmail(String email) {
+        if (email == null || !email.matches("(?i)^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+$")) {
+            throw new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "邮箱格式不正确");
+        }
     }
 
     private static String normalizeAccountType(String value) {
@@ -266,7 +302,7 @@ public class AuthService {
         return normalized;
     }
 
-    private record Account(UUID id, String email, String passwordHash, String displayName, String accountType,
+    private record Account(UUID id, String email, String phone, String passwordHash, String displayName, String accountType,
                            UUID companyId, String role, Instant createdAt, Instant lastLoginAt, UUID avatarId, String status) {
     }
 }

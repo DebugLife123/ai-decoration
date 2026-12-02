@@ -157,6 +157,7 @@ export interface SavedBudget {
   totalHigh: number;
   dataQuality: string;
   result: EstimateResult;
+  input?: Partial<EstimateInput> | null;
   createdAt: string;
 }
 
@@ -192,22 +193,18 @@ function authHeaders(): Record<string, string> {
   };
 }
 
-/** 展示参考价格公开；执行预算试算需要真实用户会话。 */
-export async function estimateBudget(input: EstimateInput): Promise<EstimateResult | null> {
-  const session = readAuthSession();
-  if (!businessApiConfig.enabled || !session) return null;
-  try {
-    const response = await fetch(`${businessApiConfig.baseUrl}/api/v1/budgets/estimate`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${session.accessToken}` },
-      body: JSON.stringify(input),
-    });
-    if (!response.ok) return null;
-    const payload = await response.json() as ApiEnvelope<EstimateResult>;
-    return payload.data ?? null;
-  } catch {
-    return null;
-  }
+/** 个性化预算试算沿用 main 的会话要求。 */
+export async function estimateBudget(input: EstimateInput, { throwOnError = false } = {}): Promise<EstimateResult | null> {
+  if (!businessApiConfig.enabled || !readAuthSession()) return null;
+  const response = await fetch(`${businessApiConfig.baseUrl}/api/v1/budgets/estimate`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(input),
+  }).catch(() => null);
+  const payload = await response?.json().catch(() => null) as ApiEnvelope<EstimateResult> | null | undefined;
+  if (response?.ok && payload?.data) return payload.data;
+  if (throwOnError) throw new Error(payload?.message || '暂时无法完成预算试算。');
+  return null;
 }
 
 export async function listBudgetStyleReferences(): Promise<StyleReference[]> {
@@ -224,13 +221,15 @@ export async function listBudgetStyleReferences(): Promise<StyleReference[]> {
   }
 }
 
+export function newBudgetSaveKey(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `budget-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 /** 保存到项目；未登录会失败，调用方按需提示。 */
-export async function saveBudget(input: EstimateInput): Promise<SavedBudget | null> {
+export async function saveBudget(input: EstimateInput, key = newBudgetSaveKey()): Promise<SavedBudget | null> {
   if (!businessApiConfig.enabled) return null;
   const headers = authHeaders();
-  headers['Idempotency-Key'] = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `budget-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  headers['Idempotency-Key'] = key;
   const response = await fetch(`${businessApiConfig.baseUrl}/api/v1/budgets`, {
     method: 'POST',
     headers,
@@ -241,15 +240,34 @@ export async function saveBudget(input: EstimateInput): Promise<SavedBudget | nu
   return payload.data ?? null;
 }
 
-export async function listBudgets(projectId?: string | null): Promise<SavedBudget[]> {
+export async function listBudgets(projectId?: string | null, { throwOnError = false } = {}): Promise<SavedBudget[]> {
   if (!businessApiConfig.enabled || !readAuthSession()) return [];
   const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
   const response = await fetch(`${businessApiConfig.baseUrl}/api/v1/budgets${query}`, {
     headers: authHeaders(),
   });
-  if (!response.ok) return [];
-  const payload = await response.json() as ApiEnvelope<SavedBudget[]>;
-  return payload.data ?? [];
+  if (!response.ok) {
+    if (throwOnError) throw new Error('预算试算记录暂时无法读取。');
+    return [];
+  }
+  const payload = await response.json() as ApiEnvelope<SavedBudget[]> | SavedBudget[];
+  const data = Array.isArray(payload) ? payload : payload?.data;
+  return Array.isArray(data) ? data.filter((item): item is SavedBudget => Boolean(item && typeof item === 'object' && typeof item.id === 'string')) : [];
+}
+
+export async function getSavedBudget(id: string, signal: AbortSignal): Promise<SavedBudget> {
+  if (!businessApiConfig.enabled) throw new Error('预算服务暂不可用。');
+  if (!readAuthSession()) throw new Error('请重新登录后查看预算记录。');
+  const response = await fetch(`${businessApiConfig.baseUrl}/api/v1/budgets/${encodeURIComponent(id)}`, {
+    headers: authHeaders(),
+    signal,
+  });
+  if (response.status === 404) throw new Error('预算记录已删除或无法访问。');
+  if (response.status === 401) throw new Error('请重新登录后查看预算记录。');
+  if (!response.ok) throw new Error('预算记录暂时无法读取，请刷新后重试。');
+  const payload = await response.json() as ApiEnvelope<SavedBudget>;
+  if (payload.data?.id !== id.toLowerCase()) throw new Error('预算记录暂时无法读取，请刷新后重试。');
+  return payload.data;
 }
 
 export async function deleteBudget(id: string): Promise<boolean> {

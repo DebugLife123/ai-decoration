@@ -30,9 +30,9 @@ public class BusinessAssetController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAnyRole('COMPANY_ADMIN', 'COMPANY_EDITOR')")
-    public ApiResponse<BusinessAssetService.BusinessAsset> upload(@AuthenticationPrincipal Jwt jwt,
+    public ResponseEntity<ApiResponse<BusinessAssetService.BusinessAsset>> upload(@AuthenticationPrincipal Jwt jwt,
                                                                   @RequestPart("file") MultipartFile file) {
-        return ApiResponse.success(service.upload(companyId(jwt), file));
+        return ResponseEntity.status(201).body(ApiResponse.success(service.upload(companyId(jwt), file)));
     }
 
     @GetMapping("/{assetId}")
@@ -59,6 +59,21 @@ public class BusinessAssetController {
         var asset = service.getPublicMaterialImage(quoteId, imageId);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(asset.mediaType()))
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                        .filename(asset.fileName(), StandardCharsets.UTF_8).build().toString())
+                .body(asset.resource());
+    }
+
+    @GetMapping("/public/cases/{caseId}/images/{imageId}")
+    @PreAuthorize("hasAnyRole('PERSONAL_USER', 'COMPANY_ADMIN', 'COMPANY_EDITOR', 'COMPANY_VIEWER')")
+    public ResponseEntity<Resource> caseImage(@PathVariable UUID caseId, @PathVariable UUID imageId) {
+        var asset = service.getPublicCaseFile(caseId, imageId);
+        if (!asset.mediaType().startsWith("image/") && !asset.fileName().toLowerCase(java.util.Locale.ROOT).endsWith(".bmp")) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(asset.mediaType()))
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
                         .filename(asset.fileName(), StandardCharsets.UTF_8).build().toString())
                 .body(asset.resource());

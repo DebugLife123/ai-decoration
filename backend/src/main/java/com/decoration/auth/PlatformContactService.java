@@ -38,4 +38,17 @@ public class PlatformContactService {
         return settings();
     }
 
+    public NotificationSettings notificationSettings() {
+        return jdbc.queryForObject("select notify_reviews, notify_inquiries, notify_subscriptions from platform_contact_settings where id = 1",
+                (rs, row) -> new NotificationSettings(rs.getBoolean(1), rs.getBoolean(2), rs.getBoolean(3)));
+    }
+
+    @Transactional
+    public NotificationSettings updateNotificationSettings(UUID actorId, UpdateNotificationSettings request) {
+        jdbc.update("update platform_contact_settings set notify_reviews = ?, notify_inquiries = ?, notify_subscriptions = ?, updated_at = now(), updated_by = ? where id = 1",
+                request.reviews(), request.inquiries(), request.subscriptions(), actorId);
+        audit.record(actorId, "PLATFORM_NOTIFICATIONS_UPDATE", "PLATFORM_SETTINGS", null, "更新站内通知类型开关");
+        return notificationSettings();
+    }
+
 }

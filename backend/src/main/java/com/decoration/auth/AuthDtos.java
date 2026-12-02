@@ -1,6 +1,5 @@
 package com.decoration.auth;
 
-import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -12,17 +11,31 @@ public final class AuthDtos {
     }
 
     public record RegisterRequest(
-            @NotBlank @Email @Size(max = 320) String email,
+            @Size(max = 320) String email,
             @NotBlank @Size(min = 8, max = 128) String password,
             @NotBlank @Size(max = 120) String displayName,
             @NotBlank String accountType,
-            @Size(max = 160) String companyName) {
+            @Size(max = 160) String companyName,
+            String identifierType,
+            @Size(max = 32) String phone,
+            String captchaId,
+            @Size(max = 12) String captchaCode) {
+        public RegisterRequest(String email, String password, String displayName, String accountType, String companyName) {
+            this(email, password, displayName, accountType, companyName, null, null, null, null);
+        }
     }
 
     public record LoginRequest(
-            @NotBlank @Email @Size(max = 320) String email,
+            @Size(max = 320) String email,
             @NotBlank @Size(max = 128) String password,
-            String accountType) {
+            String accountType,
+            String identifierType,
+            @Size(max = 32) String phone,
+            String captchaId,
+            @Size(max = 12) String captchaCode) {
+        public LoginRequest(String email, String password, String accountType) {
+            this(email, password, accountType, null, null, null, null);
+        }
     }
 
     public record UpdateProfileRequest(
@@ -38,7 +51,7 @@ public final class AuthDtos {
                               Instant createdAt, Instant lastSeenAt, Instant expiresAt, boolean current) {
     }
 
-    public record User(UUID id, String email, String displayName, String accountType, UUID companyId, String role,
+    public record User(UUID id, String email, String phone, String displayName, String accountType, UUID companyId, String role,
                        Instant createdAt, Instant lastLoginAt, UUID avatarId) {
     }
 

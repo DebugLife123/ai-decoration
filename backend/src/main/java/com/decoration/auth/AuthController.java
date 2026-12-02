@@ -33,10 +33,17 @@ import java.util.UUID;
 public class AuthController {
     private final AuthService service;
     private final UserProfileAssetService profileAssets;
+    private final CaptchaService captcha;
 
-    public AuthController(AuthService service, UserProfileAssetService profileAssets) {
+    public AuthController(AuthService service, UserProfileAssetService profileAssets, CaptchaService captcha) {
         this.service = service;
         this.profileAssets = profileAssets;
+        this.captcha = captcha;
+    }
+
+    @GetMapping("/captcha")
+    public ApiResponse<CaptchaService.CaptchaResponse> captcha() {
+        return ApiResponse.success(captcha.create());
     }
 
     @PostMapping("/register")

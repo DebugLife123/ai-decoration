@@ -17,6 +17,7 @@ export interface DesignImage {
 }
 
 export interface DesignVersion {
+  name?: string;
   studioSource?: { sessionId: string; resultId: string };
   id: string;
   mode: DesignMode;

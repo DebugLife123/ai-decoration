@@ -18,4 +18,7 @@ public final class PlatformContactDtos {
     public record PublicContact(String contactName, String phone, String email, String wechat, String message) { }
     public record ContactSettings(String contactName, String phone, String email, String wechat, String message,
                                   Instant updatedAt) { }
+    public record NotificationSettings(boolean reviews, boolean inquiries, boolean subscriptions) { }
+    public record UpdateNotificationSettings(@NotNull Boolean reviews, @NotNull Boolean inquiries,
+                                             @NotNull Boolean subscriptions) { }
 }

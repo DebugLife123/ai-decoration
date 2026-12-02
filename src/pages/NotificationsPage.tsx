@@ -17,6 +17,9 @@ const typeLabels: Record<NotificationType, string> = {
   ADMIN_PAYMENT: '收款待办',
   ADMIN_SUBSCRIPTION: '订阅待办',
   MATERIAL_REVIEW: '材料审核',
+  SUBSCRIPTION_EXPIRING: '订阅提醒',
+  SUBSCRIPTION_EXPIRED: '订阅提醒',
+  SUBSCRIPTION_QUOTA: '额度提醒',
 };
 
 const typeMarks: Record<NotificationType, string> = {
@@ -28,6 +31,9 @@ const typeMarks: Record<NotificationType, string> = {
   ADMIN_PAYMENT: '¥',
   ADMIN_SUBSCRIPTION: '¥',
   MATERIAL_REVIEW: '✓',
+  SUBSCRIPTION_EXPIRING: '!',
+  SUBSCRIPTION_EXPIRED: '!',
+  SUBSCRIPTION_QUOTA: '%',
 };
 
 function dateLabel(value: string | null) {

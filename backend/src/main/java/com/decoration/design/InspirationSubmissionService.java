@@ -40,16 +40,18 @@ public class InspirationSubmissionService {
     }
 
     @Transactional
-    public Submission create(UUID ownerId, String title, String style, String description, String area, List<MultipartFile> files) {
+    public Submission create(UUID ownerId, String title, String style, String description, String area, String status, List<MultipartFile> files) {
         var cleanTitle = required(title, "标题不能为空");
         var cleanStyle = required(style, "风格不能为空");
-        if (files == null || files.isEmpty() || files.size() > 8) throw invalid("请上传 1 至 8 张方案图片");
+        var nextStatus = personalStatus(status);
+        if ((files == null || files.isEmpty()) && "PENDING".equals(nextStatus)) throw invalid("提交审核前请至少上传一张方案图片");
+        if (files != null && files.size() > 8) throw invalid("最多上传 8 张方案图片");
         var parsedArea = parseArea(area);
         var id = UUID.randomUUID();
         var now = Timestamp.from(Instant.now());
-        jdbc.update("insert into inspiration_submissions(id, owner_id, title, style, description, area, status, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)",
-                id, ownerId, cleanTitle, cleanStyle, nullable(description), parsedArea, now, now);
-        storeImages(ownerId, id, files);
+        jdbc.update("insert into inspiration_submissions(id, owner_id, title, style, description, area, status, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                id, ownerId, cleanTitle, cleanStyle, nullable(description), parsedArea, nextStatus, now, now);
+        if (files != null && !files.isEmpty()) storeImages(ownerId, id, files);
         return getOwned(ownerId, id);
     }
 
@@ -107,13 +109,50 @@ public class InspirationSubmissionService {
     }
 
     @Transactional
-    public Submission update(UUID ownerId, UUID id, String title, String style, String description, java.math.BigDecimal area) {
+    public Submission update(UUID ownerId, UUID id, String title, String style, String description, java.math.BigDecimal area, String status) {
         var cleanTitle = required(title, "标题不能为空");
         var cleanStyle = required(style, "风格不能为空");
         if (area != null && area.signum() < 0) throw invalid("面积必须是非负数字");
-        var changed = jdbc.update("update inspiration_submissions set title = ?, style = ?, description = ?, area = ?, status = 'PENDING', review_note = null, reviewed_by = null, reviewed_at = null, updated_at = ? where id = ? and owner_id = ?",
-                cleanTitle, cleanStyle, nullable(description), area, Timestamp.from(Instant.now()), id, ownerId);
+        var current = getOwned(ownerId, id);
+        if ("PENDING".equals(current.status())) throw invalid("请先撤回待审核投稿后再修改");
+        if ("APPROVED".equals(current.status())) throw invalid("已发布方案的修改需要重新提交审核");
+        var nextStatus = personalStatus(status);
+        if ("PENDING".equals(nextStatus) && current.images().isEmpty()) throw invalid("提交审核前请至少上传一张方案图片");
+        var changed = jdbc.update("update inspiration_submissions set title = ?, style = ?, description = ?, area = ?, status = ?, review_note = null, reviewed_by = null, reviewed_at = null, updated_at = ? where id = ? and owner_id = ?",
+                cleanTitle, cleanStyle, nullable(description), area, nextStatus, Timestamp.from(Instant.now()), id, ownerId);
         if (changed == 0) throw notFoundException();
+        return getOwned(ownerId, id);
+    }
+
+    @Transactional
+    public Submission savePersonalSubmission(UUID ownerId, UUID id, String title, String style, String description,
+                                             String area, String status, List<MultipartFile> files) {
+        var current = getOwned(ownerId, id);
+        if (!List.of("DRAFT", "REJECTED", "APPROVED").contains(current.status())) throw invalid("请先撤回待审核投稿后再修改");
+        var nextStatus = personalStatus(status);
+        if ("APPROVED".equals(current.status()) && !"PENDING".equals(nextStatus)) throw invalid("已发布方案的修改需要重新提交审核");
+        var cleanTitle = required(title, "标题不能为空");
+        var cleanStyle = required(style, "风格不能为空");
+        var parsedArea = parseArea(area);
+        var uploads = files == null ? List.<MultipartFile>of() : files;
+        if (current.images().size() + uploads.size() > 8) throw invalid("每个方案最多上传 8 张图片");
+        if ("PENDING".equals(nextStatus) && current.images().isEmpty() && uploads.isEmpty()) throw invalid("提交审核前请至少上传一张方案图片");
+        if (!uploads.isEmpty()) storeImages(ownerId, id, uploads, current.images().size());
+        if ("PENDING".equals(nextStatus)) {
+            jdbc.update("update inspiration_submissions set title = ?, style = ?, description = ?, area = ?, status = 'PENDING', review_note = null, reviewed_by = null, reviewed_at = null, updated_at = ? where id = ? and owner_id = ?",
+                    cleanTitle, cleanStyle, nullable(description), parsedArea, Timestamp.from(Instant.now()), id, ownerId);
+        } else {
+            jdbc.update("update inspiration_submissions set title = ?, style = ?, description = ?, area = ?, status = 'DRAFT', updated_at = ? where id = ? and owner_id = ?",
+                    cleanTitle, cleanStyle, nullable(description), parsedArea, Timestamp.from(Instant.now()), id, ownerId);
+        }
+        return getOwned(ownerId, id);
+    }
+
+    @Transactional
+    public Submission withdraw(UUID ownerId, UUID id) {
+        var changed = jdbc.update("update inspiration_submissions set status = 'DRAFT', updated_at = ? where id = ? and owner_id = ? and submitter_type = 'PERSONAL' and status = 'PENDING'",
+                Timestamp.from(Instant.now()), id, ownerId);
+        if (changed == 0) throw invalid("只有待审核的个人投稿可以撤回");
         return getOwned(ownerId, id);
     }
 
@@ -142,7 +181,7 @@ public class InspirationSubmissionService {
     }
 
     public List<Submission> listForAdmin(String status, String query) {
-        var where = new StringBuilder("where 1=1");
+        var where = new StringBuilder("where s.status <> 'DRAFT'");
         var args = new java.util.ArrayList<>();
         if (status != null && !status.isBlank() && !status.equals("ALL")) { where.append(" and s.status = ?"); args.add(status); }
         if (query != null && !query.isBlank()) { where.append(" and (lower(s.title) like lower(?) or lower(s.style) like lower(?) or lower(u.email) like lower(?) or lower(coalesce(p.name, c.name, '')) like lower(?))"); var q = "%" + query.trim() + "%"; args.add(q); args.add(q); args.add(q); args.add(q); }
@@ -154,6 +193,7 @@ public class InspirationSubmissionService {
         if (status == null || !List.of("APPROVED", "REJECTED", "PENDING").contains(status)) throw invalid("审核状态不正确");
         if (note != null && note.length() > 1000) throw invalid("审核备注不能超过 1000 字");
         var current = get(id);
+        if ("DRAFT".equals(current.status())) throw invalid("草稿尚未提交审核");
         if ("APPROVED".equals(status) && current.companyId() != null) requireCertified(current.companyId());
         var changed = jdbc.update("update inspiration_submissions set status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? where id = ?",
                 status, nullable(note), reviewerId, Timestamp.from(Instant.now()), Timestamp.from(Instant.now()), id);
@@ -242,7 +282,9 @@ public class InspirationSubmissionService {
         if (!Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from design_style_prompts where style_key = ?)", Boolean.class, style))) throw invalid("请选择平台已有风格");
     }
 
-    private void storeImages(UUID ownerId, UUID submissionId, List<MultipartFile> files) {
+    private void storeImages(UUID ownerId, UUID submissionId, List<MultipartFile> files) { storeImages(ownerId, submissionId, files, 0); }
+
+    private void storeImages(UUID ownerId, UUID submissionId, List<MultipartFile> files, int positionOffset) {
         for (var index = 0; index < files.size(); index++) {
             var file = files.get(index);
             if (file == null || file.isEmpty() || file.getSize() > MAX_FILE_SIZE) throw invalid("图片不能为空且单张不能超过 15 MB");
@@ -264,7 +306,7 @@ public class InspirationSubmissionService {
             }
             try { Files.createDirectories(target.getParent()); file.transferTo(target); }
             catch (IOException exception) { throw new BusinessApiException(HttpStatus.INTERNAL_SERVER_ERROR, "FILE_STORAGE_ERROR", "图片保存失败"); }
-            jdbc.update("insert into inspiration_submission_images(id, submission_id, owner_id, file_name, object_key, media_type, byte_size, position, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", id, submissionId, ownerId, original, key, type, file.getSize(), index, Timestamp.from(Instant.now()));
+            jdbc.update("insert into inspiration_submission_images(id, submission_id, owner_id, file_name, object_key, media_type, byte_size, position, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", id, submissionId, ownerId, original, key, type, file.getSize(), positionOffset + index, Timestamp.from(Instant.now()));
         }
     }
 
@@ -279,6 +321,11 @@ public class InspirationSubmissionService {
         return "";
     }
     private static String nullable(String value) { return value == null || value.isBlank() ? null : value.trim(); }
+    private static String personalStatus(String status) {
+        if (status == null || status.isBlank() || "PENDING".equals(status)) return "PENDING";
+        if ("DRAFT".equals(status)) return "DRAFT";
+        throw invalid("个人投稿状态不正确");
+    }
     private static java.math.BigDecimal parseArea(String value) { if (value == null || value.isBlank()) return null; try { var parsed = new java.math.BigDecimal(value); if (parsed.signum() < 0) throw new NumberFormatException(); return parsed; } catch (NumberFormatException e) { throw invalid("面积必须是非负数字"); } }
     private static BusinessApiException invalid(String message) { return new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", message); }
     private static BusinessApiException notFoundException() { return new BusinessApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "投稿不存在"); }

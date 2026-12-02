@@ -33,7 +33,7 @@ public class AdminAccountService {
             left join personal_credit_accounts a on a.user_id = u.id
             """;
     private static final String SELECT = """
-            select u.id, u.email, u.display_name, u.account_type, u.account_status, u.company_id,
+            select u.id, u.email, u.phone, u.display_name, u.account_type, u.account_status, u.company_id,
                    coalesce(p.name, c.name) company_name, coalesce(cert.status, 'NOT_SUBMITTED') certification_status,
                    coalesce(a.balance, 0) balance, u.created_at, u.last_login_at,
                    (select count(*) from material_quotes m where m.company_id = u.company_id) material_count,
@@ -56,9 +56,9 @@ public class AdminAccountService {
         args.add(type);
         if (!status.equals("ALL")) { where.append(" and u.account_status = ?"); args.add(status); }
         if (query != null && !query.isBlank()) {
-            where.append(" and (lower(u.email) like ? escape '!' or lower(u.display_name) like ? escape '!' or lower(coalesce(p.name, c.name, '')) like ? escape '!')");
+            where.append(" and (lower(coalesce(u.email, '')) like ? escape '!' or lower(coalesce(u.phone, '')) like ? escape '!' or lower(u.display_name) like ? escape '!' or lower(coalesce(p.name, c.name, '')) like ? escape '!')");
             var keyword = "%" + query.trim().toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
-            args.addAll(List.of(keyword, keyword, keyword));
+            args.addAll(List.of(keyword, keyword, keyword, keyword));
         }
         long total = jdbc.queryForObject("select count(*) " + FROM + where, Long.class, args.toArray());
         var safeSize = Math.max(1, Math.min(100, size));
@@ -117,8 +117,9 @@ public class AdminAccountService {
     public Account update(UUID actorId, UUID id, UpdateRequest request) {
         lock(id);
         var current = get(id);
-        var email = request.email().trim().toLowerCase(Locale.ROOT);
-        ensureUniqueEmail(email, id);
+        var email = request.email() == null || request.email().isBlank() ? null : request.email().trim().toLowerCase(Locale.ROOT);
+        if (email == null && current.phone() == null) throw invalid("邮箱不能为空");
+        if (email != null) ensureUniqueEmail(email, id);
         try {
             jdbc.update("update auth_users set email = ?, display_name = ?, profile_updated_at = now() where id = ?", email, request.displayName().trim(), id);
         } catch (DuplicateKeyException exception) { throw emailExists(); }
@@ -130,7 +131,7 @@ public class AdminAccountService {
                 jdbc.update("update company_certifications set company_name = ?, version = version + 1, updated_at = now() where company_id = ?", name, current.companyId());
             }
         }
-        if (!email.equalsIgnoreCase(current.email())) revokeSessions(id);
+        if (!java.util.Objects.equals(email, current.email())) revokeSessions(id);
         audit.record(actorId, "ACCOUNT_UPDATE", "USER_ACCOUNT", id, "修改账号资料：" + email);
         return get(id);
     }
@@ -176,7 +177,7 @@ public class AdminAccountService {
     private static BusinessApiException notFound() { return new BusinessApiException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND", "账号不存在或不属于可管理的个人、企业账号"); }
     private static Account map(ResultSet rs, int row) throws SQLException {
         var lastLogin = rs.getTimestamp("last_login_at");
-        return new Account(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("display_name"),
+        return new Account(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("phone"), rs.getString("display_name"),
                 rs.getString("account_type"), rs.getString("account_status"), rs.getObject("company_id", UUID.class),
                 rs.getString("company_name"), rs.getString("certification_status"), rs.getLong("material_count"),
                 rs.getLong("case_count"), rs.getLong("balance"), rs.getTimestamp("created_at").toInstant(), lastLogin == null ? null : lastLogin.toInstant());

@@ -96,3 +96,8 @@
 .rl-demo small { color:var(--soft); font-size:12px; line-height:1.5; }
 @media(max-width:600px) { .reference-login .rl-visual { height:195px; } .reference-login .model-orbit { height:210px; margin-top:48px; } .reference-login .rl-panel { padding-top:24px; } .reference-login .rl-brand-nav { gap:10px; } .reference-login .rl-home { gap:4px; font-size:19px; } .reference-login .rl-home svg { width:32px; height:32px; } }
 .rl-demo-status { min-height: 100svh; display: grid; align-content: center; justify-items: center; gap: 16px; }
+
+.rl-captcha { display:flex; gap:10px; align-items:center; }
+.rl-captcha input { min-width:0; width:100%; }
+.rl-captcha button { flex-shrink:0; padding:0; border:1px solid #dce3ec; border-radius:8px; overflow:hidden; background:#f3f6fb; min-width:130px; min-height:40px; }
+.rl-captcha img { display:block; width:141px; height:39px; }

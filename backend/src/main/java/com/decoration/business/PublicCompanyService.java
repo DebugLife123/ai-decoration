@@ -11,9 +11,20 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.decoration.business.PublicCompanyDtos.PublicCompany;
+import static com.decoration.business.InquiryDtos.ProjectInquiryCompany;
+import com.decoration.shared.api.BusinessApiException;
+import org.springframework.http.HttpStatus;
 
 @Service
 public class PublicCompanyService {
+    private static final String VISIBLE_COMPANIES = """
+            from auth_companies c
+            join company_certifications cert on cert.company_id = c.id and cert.status = 'APPROVED'
+            left join company_profiles p on p.company_id = c.id
+            where c.is_demo = false
+              and not exists (select 1 from auth_users u where u.company_id = c.id and u.role = 'COMPANY_ADMIN' and u.account_status <> 'ACTIVE')
+            """;
+
     private final JdbcTemplate jdbc;
 
     public PublicCompanyService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
@@ -55,6 +66,23 @@ public class PublicCompanyService {
                 rs.getString("business_hours"), rs.getString("public_contact_name"), rs.getString("public_contact_info"),
                 rs.getObject("logo_asset_id", UUID.class), rs.getObject("storefront_asset_id", UUID.class),
                 rs.getLong("case_count"), rs.getLong("material_count"), "APPROVED", rs.getBoolean("directory_sample"), updated == null ? null : updated.toInstant());
+    }
+
+    public List<ProjectInquiryCompany> inquiryCompanies(String query) {
+        return jdbc.query("select c.id, coalesce(p.name, c.name) as name, p.city " + VISIBLE_COMPANIES + """
+                  and (? = '' or strpos(lower(coalesce(p.name, c.name)), lower(?)) > 0
+                    or strpos(lower(coalesce(p.city, '')), lower(?)) > 0)
+                order by name, c.id limit 100
+                """, (rs, row) -> new ProjectInquiryCompany(rs.getObject("id", UUID.class),
+                rs.getString("name"), rs.getString("city")), query, query, query);
+    }
+
+    ProjectInquiryCompany requireInquiryCompany(UUID companyId) {
+        var matches = jdbc.query("select c.id, coalesce(p.name, c.name) as name, p.city " + VISIBLE_COMPANIES + " and c.id = ?",
+                (rs, row) -> new ProjectInquiryCompany(rs.getObject("id", UUID.class), rs.getString("name"),
+                        rs.getString("city")), companyId);
+        if (matches.isEmpty()) throw new BusinessApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "该企业当前无法接收询价");
+        return matches.getFirst();
     }
 
     private static List<String> splitAreas(String value) {

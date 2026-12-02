@@ -3,18 +3,24 @@ import { motion } from 'framer-motion';
 import { useSearchParams } from 'react-router-dom';
 import type { MaterialRecord } from '../services/dataContracts';
 import MaterialImagePicker from '../components/MaterialImagePicker';
+import InquiryQuickReplies from '../components/InquiryQuickReplies';
+import BusinessDashboard from '../components/BusinessDashboard';
+import InquirySubjectCard from '../components/InquirySubjectCard';
+import InquiryMaterialPicker from '../components/InquiryMaterialPicker';
+import { InquiryQuoteCard, InquiryQuoteComposer, SiteVisitCard } from '../components/InquiryProjectQuote';
+import { readAuthSession } from '../services/authSession';
 import { readLocalValue, writeLocalValue } from '../services/localDataAdapter';
 import { businessDataAdapter, businessLocalKeys, type BusinessCaseRecord, type CompanyCertificationRecord, type CompanyProfileRecord, type LaborQuoteRecord } from '../services/businessData';
-import { loadCompanyInquiries, replyToInquiry, updateInquiryStatus, type CompanyInquiry, type InquiryStatus } from '../services/inquiries';
+import { latestProjectQuote, latestSiteVisit, loadCompanyInquiries, markInquiryRead, mergeInquiry, replyToInquiry, sortInquiries, updateInquiryStatus, type CompanyInquiry, type InquiryListFilter, type InquiryStatus } from '../services/inquiries';
 import { loadBusinessCompleteness, type BusinessCompleteness } from '../services/businessCompleteness';
-import { createSubscriptionOrder, loadCompanySubscription, loadSubscriptionOrders, loadSubscriptionPlans, type CompanySubscription, type SubscriptionOrder, type SubscriptionPlan } from '../services/subscription';
+import { cancelSubscriptionOrder, createSubscriptionOrder, loadCompanySubscription, loadSubscriptionOrders, loadSubscriptionPlans, type CompanySubscription, type SubscriptionOrder, type SubscriptionPlan } from '../services/subscription';
 import { budgetUnitOptions, isUnitRecognized, unitUnknownBadge, unitUnknownHint } from '../services/budgetUnits';
 import { loadStyleDirectory, type PlatformStyleCatalogItem } from '../services/styleDirectory';
 import { styleCatalog } from '../services/styleCatalog';
 import { createCertificationPaymentOrder, loadCertificationBilling, submitCertificationPaymentProof, type CertificationBillingSummary } from '../services/certificationBilling';
 import './BusinessPage.css';
 
-type TabKey = 'overview' | 'cases' | 'materials' | 'workers' | 'inquiries' | 'subscription' | 'certification';
+type TabKey = 'dashboard' | 'overview' | 'cases' | 'materials' | 'workers' | 'inquiries' | 'subscription' | 'certification';
 type RecordStatus = 'draft' | 'published';
 type CertStatus = 'draft' | CompanyCertificationRecord['status'];
 
@@ -37,7 +43,8 @@ type Certification = {
 };
 
 const tabs: { key: TabKey; label: string; description: string }[] = [
-  { key: 'overview', label: '企业概览', description: '资料完整度和本地草稿状态' },
+  { key: 'dashboard', label: '首页', description: '企业业务与待办' },
+  { key: 'overview', label: '企业资料', description: '资料完整度和基础信息' },
   { key: 'cases', label: '案例资料', description: '管理可展示的项目案例' },
   { key: 'materials', label: '材料报价', description: '维护材料和地区价格' },
   { key: 'workers', label: '人工报价', description: '维护工种和有效期' },
@@ -117,6 +124,12 @@ function subscriptionDaysLeft(value: string) {
   return Math.ceil((expiresAt - Date.now()) / 86_400_000);
 }
 
+function subscriptionPlanAction(plan: SubscriptionPlan, current: CompanySubscription) {
+  if (current.status === 'EXPIRED' || current.status === 'CANCELLED') return '重新开通';
+  if (plan.code === current.planCode) return '续订';
+  return plan.monthlyPriceCents > current.monthlyPriceCents ? '升级' : '切换套餐';
+}
+
 function formatStorage(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '未设置';
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GB`;
@@ -186,7 +199,7 @@ function UnitSelect({ value, onChange }: { value: string; onChange: (unit: strin
 export default function BusinessPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const validTab = tabs.some((tab) => tab.key === requestedTab) ? requestedTab as TabKey : 'overview';
+  const validTab = tabs.some((tab) => tab.key === requestedTab) ? requestedTab as TabKey : 'dashboard';
   const activeTab = validTab;
   const [profile, setProfile] = useStoredState<CompanyProfile>('decoration-business-profile', defaultProfile);
   const [cases, setCases] = useStoredState<CaseRecord[]>(businessLocalKeys.cases, []);
@@ -207,6 +220,8 @@ export default function BusinessPage() {
   const [certificationPayerNote, setCertificationPayerNote] = useState('');
   const [certificationProofBusy, setCertificationProofBusy] = useState(false);
   const [orderingPlan, setOrderingPlan] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState<SubscriptionOrder | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState('');
   const [orderFeedback, setOrderFeedback] = useState('');
   const [orderError, setOrderError] = useState('');
   const [profileDraft, setProfileDraft] = useState(() => profile);
@@ -235,9 +250,18 @@ export default function BusinessPage() {
   const [removingDocumentId, setRemovingDocumentId] = useState('');
   const [certDocumentNames, setCertDocumentNames] = useState<Record<string, string>>({});
   const [inquiryFilter, setInquiryFilter] = useState<'ALL' | InquiryStatus>('ALL');
+  const [inquiryViewFilter, setInquiryViewFilter] = useState<InquiryListFilter>('ALL');
+  const [inquiryQuery, setInquiryQuery] = useState('');
+  const [selectedInquiryId, setSelectedInquiryId] = useState('');
+  const [refreshingInquiries, setRefreshingInquiries] = useState(false);
   const [updatingInquiryId, setUpdatingInquiryId] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const inquiryReplyInput = useRef<HTMLTextAreaElement>(null);
+  const cancelOrderButtonRef = useRef<HTMLButtonElement>(null);
   const [replyingInquiryId, setReplyingInquiryId] = useState('');
+  const [sendingMaterial, setSendingMaterial] = useState(false);
+  const [inquirySendStates, setInquirySendStates] = useState<Record<string, 'sending' | 'failed'>>({});
+  const [inquirySendErrors, setInquirySendErrors] = useState<Record<string, string>>({});
   const [previewingDocumentId, setPreviewingDocumentId] = useState('');
   const [certImagePreviews, setCertImagePreviews] = useState<Record<string, string>>({});
   const [certPreview, setCertPreview] = useState<{ id: string; url: string; type: string; name: string } | null>(null);
@@ -247,6 +271,33 @@ export default function BusinessPage() {
   const certImagePreviewUrls = useRef(new Map<string, string>());
   const certPdfPreviewUrl = useRef('');
   const [loading, setLoading] = useState(businessDataAdapter.mode === 'api');
+  const [loadFailed, setLoadFailed] = useState(false);
+  const businessMessageListRef = useRef<HTMLDivElement>(null);
+  const previousBusinessMessageState = useRef<{ inquiryId: string; eventCount: number } | null>(null);
+  const shouldFollowBusinessMessages = useRef(true);
+
+  const markInquiryAsRead = (item: CompanyInquiry) => {
+    if (!item.unread) return;
+    const throughEventId = item.events[item.events.length - 1]?.id;
+    if (!throughEventId) return;
+    void markInquiryRead(true, item.id, throughEventId).then((saved) => {
+      setInquiries((current) => mergeInquiry(current, saved, true));
+    }).catch(() => undefined);
+  };
+
+  const openInquiry = (item: CompanyInquiry) => {
+    setSelectedInquiryId(item.id);
+    markInquiryAsRead(item);
+  };
+
+  const markVisibleInquiriesRead = (result: CompanyInquiry[]) => {
+    const sorted = sortInquiries(result);
+    setInquiries(sorted);
+    const nextId = selectedInquiryId && sorted.some((item) => item.id === selectedInquiryId) ? selectedInquiryId : sorted[0]?.id || '';
+    setSelectedInquiryId(nextId);
+    const selectedItem = sorted.find((item) => item.id === nextId);
+    if (selectedItem) markInquiryAsRead(selectedItem);
+  };
 
   useEffect(() => {
     let active = true;
@@ -328,6 +379,7 @@ export default function BusinessPage() {
         setCertDraft(nextCertification);
       }
       setInquiries(nextInquiries);
+      setSelectedInquiryId((current) => current || sortInquiries(nextInquiries)[0]?.id || '');
       setCompleteness(nextCompleteness);
       setSubscription(nextSubscription);
       setSubscriptionPlans(nextPlans);
@@ -339,6 +391,7 @@ export default function BusinessPage() {
     }).catch((error: unknown) => {
       if (!active) return;
       setOperationError(error instanceof Error ? error.message : '业务资料加载失败。');
+      setLoadFailed(true);
       setLoading(false);
     });
     return () => { active = false; };
@@ -358,6 +411,33 @@ export default function BusinessPage() {
       setOrderingPlan('');
     }
   };
+
+  const confirmCancelSubscriptionOrder = async () => {
+    if (!cancellingOrder || cancellingOrder.status !== 'PENDING') return;
+    setCancellingOrderId(cancellingOrder.id);
+    setOrderFeedback('');
+    setOrderError('');
+    try {
+      const order = await cancelSubscriptionOrder(cancellingOrder.id);
+      setSubscriptionOrders((current) => current.map((item) => item.id === order.id ? order : item));
+      setOrderFeedback(`订单 ${order.orderNo} 已取消。`);
+      setCancellingOrder(null);
+    } catch (error) {
+      setOrderError(error instanceof Error ? error.message : '取消订单失败，请稍后重试。');
+    } finally {
+      setCancellingOrderId('');
+    }
+  };
+
+  useEffect(() => {
+    if (!cancellingOrder) return undefined;
+    cancelOrderButtonRef.current?.focus();
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !cancellingOrderId) setCancellingOrder(null);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [cancellingOrder, cancellingOrderId]);
 
   const placeCertificationPaymentOrder = async () => {
     setCertificationOrderBusy(true);
@@ -479,12 +559,25 @@ export default function BusinessPage() {
       setRemovingDocumentId('');
     }
   };
+  const refreshInquiries = async () => {
+    setRefreshingInquiries(true);
+    setOperationError('');
+    try {
+      const next = await loadCompanyInquiries();
+      markVisibleInquiriesRead(next);
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : '咨询记录加载失败。');
+    } finally {
+      setRefreshingInquiries(false);
+    }
+  };
+
   const setInquiryStatus = async (inquiry: CompanyInquiry, status: InquiryStatus) => {
     setUpdatingInquiryId(inquiry.id);
     setOperationError('');
     try {
       const saved = await updateInquiryStatus(inquiry, status);
-      setInquiries((items) => items.map((item) => item.id === saved.id ? saved : item));
+      setInquiries((items) => mergeInquiry(items, saved, true));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : '咨询状态更新失败。');
     } finally {
@@ -494,15 +587,21 @@ export default function BusinessPage() {
   const sendInquiryReply = async (event: FormEvent<HTMLFormElement>, inquiry: CompanyInquiry) => {
     event.preventDefault();
     const content = (replyDrafts[inquiry.id] || '').trim();
-    if (!content) return;
+    if (!content || sendingMaterial || replyingInquiryId) return;
     setReplyingInquiryId(inquiry.id);
+    setInquirySendStates((current) => ({ ...current, [inquiry.id]: 'sending' }));
+    setInquirySendErrors((current) => { const next = { ...current }; delete next[inquiry.id]; return next; });
     setOperationError('');
     try {
       const saved = await replyToInquiry(inquiry.id, content);
-      setInquiries((items) => items.map((item) => item.id === saved.id ? saved : item));
+      setInquiries((items) => mergeInquiry(items, saved, true));
       setReplyDrafts((items) => ({ ...items, [inquiry.id]: '' }));
+      setInquirySendStates((current) => { const next = { ...current }; delete next[inquiry.id]; return next; });
     } catch (error) {
-      setOperationError(error instanceof Error ? error.message : '咨询回复发送失败。');
+      const message = error instanceof Error ? error.message : '咨询回复发送失败。';
+      setInquirySendStates((current) => ({ ...current, [inquiry.id]: 'failed' }));
+      setInquirySendErrors((current) => ({ ...current, [inquiry.id]: message }));
+      setOperationError(message);
     } finally {
       setReplyingInquiryId('');
     }
@@ -760,7 +859,63 @@ export default function BusinessPage() {
   const certificationPaymentReady = businessDataAdapter.mode !== 'api' || Boolean(certificationBilling?.eligible);
   const pendingCertificationPayment = certificationBilling?.latestOrder?.status === 'PENDING' ? certificationBilling.latestOrder : null;
   const statusLabel = (status: RecordStatus) => status === 'published' ? '已发布' : '草稿';
-  const visibleInquiries = inquiries.filter((item) => inquiryFilter === 'ALL' || item.status === inquiryFilter);
+  const visibleInquiries = useMemo(() => {
+    const query = inquiryQuery.trim().toLocaleLowerCase();
+    return sortInquiries(inquiries).filter((item) => {
+      const matchesView = inquiryViewFilter === 'ALL' || (inquiryViewFilter === 'UNREAD' ? item.unread : item.status === 'CLOSED');
+      const matchesStatus = inquiryFilter === 'ALL' || item.status === inquiryFilter;
+      const matchesQuery = !query || `${item.contactName} ${item.contactInfo} ${item.materialName}`.toLocaleLowerCase().includes(query);
+      return matchesView && matchesStatus && matchesQuery;
+    });
+  }, [inquiries, inquiryFilter, inquiryQuery, inquiryViewFilter]);
+  const selectedInquiry = visibleInquiries.find((item) => item.id === selectedInquiryId) || visibleInquiries[0] || null;
+  const inquiryBusy = Boolean(replyingInquiryId) || sendingMaterial;
+  const latestQuoteId = latestProjectQuote(selectedInquiry)?.id;
+  const latestVisitId = latestSiteVisit(selectedInquiry)?.id;
+  const inquiryRole = readAuthSession()?.user.role;
+  const canSendQuote = inquiryRole === 'COMPANY_ADMIN' || inquiryRole === 'COMPANY_EDITOR';
+  useEffect(() => {
+    const list = businessMessageListRef.current;
+    if (!list || !selectedInquiry) return;
+    const previous = previousBusinessMessageState.current;
+    const switchedConversation = previous?.inquiryId !== selectedInquiry.id;
+    const receivedMessage = !switchedConversation && selectedInquiry.events.length > (previous?.eventCount || 0);
+    previousBusinessMessageState.current = { inquiryId: selectedInquiry.id, eventCount: selectedInquiry.events.length };
+    if (!switchedConversation && (!receivedMessage || !shouldFollowBusinessMessages.current)) return;
+    const frame = window.requestAnimationFrame(() => {
+      list.scrollTo({ top: list.scrollHeight, behavior: switchedConversation ? 'auto' : 'smooth' });
+      shouldFollowBusinessMessages.current = true;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedInquiry]);
+  useEffect(() => {
+    if ((activeTab !== 'inquiries' && activeTab !== 'dashboard') || businessDataAdapter.mode !== 'api' || loading || loadFailed) return undefined;
+    let pending = false;
+    let active = true;
+    const sync = () => {
+      if (pending || document.visibilityState !== 'visible') return;
+      pending = true;
+      void loadCompanyInquiries().then((next) => {
+        if (!active) return;
+        setInquiries(next);
+        const activeInquiry = next.find((item) => item.id === selectedInquiryId);
+        const throughEventId = activeTab === 'inquiries' && activeInquiry?.unread ? activeInquiry.events[activeInquiry.events.length - 1]?.id : undefined;
+        if (activeInquiry && throughEventId) {
+          void markInquiryRead(true, activeInquiry.id, throughEventId).then((saved) => {
+            setInquiries((current) => mergeInquiry(current, saved, true));
+          }).catch(() => undefined);
+        }
+      }).catch(() => undefined).finally(() => { pending = false; });
+    };
+    sync();
+    const timer = window.setInterval(sync, 4000);
+    window.addEventListener('focus', sync);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', sync);
+    };
+  }, [activeTab, selectedInquiryId, loading, loadFailed]);
   const expiredMaterials = materials.filter((item) => quoteExpiry(item.validUntil).kind === 'expired');
   const expiringMaterials = materials.filter((item) => quoteExpiry(item.validUntil).kind === 'soon');
   const expiredWorkers = workers.filter((item) => quoteExpiry(item.validUntil).kind === 'expired');
@@ -772,12 +927,11 @@ export default function BusinessPage() {
 
   return (
     <div className="business-page">
-      <header className="business-hero">
+      {activeTab !== 'dashboard' && <header className="business-hero">
         <div className="business-hero-copy">
           <div>
             <span className="business-eyebrow">企业工作区 · {businessDataAdapter.mode === 'api' ? '平台数据' : '本地草稿'}</span>
             <h1>{profile.name || '企业业务工作区'}</h1>
-            <a href="/business/style-submissions">管理风格模板投稿</a>
             <div className="business-meta">
               <span>{profile.city || '服务地区待填写'}</span>
               <span>{profile.services || '服务范围待填写'}</span>
@@ -790,11 +944,12 @@ export default function BusinessPage() {
           <strong>{completion}<i>/5</i></strong>
           <div className="progress-track"><i style={{ width: `${completion * 20}%` }} /></div>
         </div>
-      </header>
+      </header>}
 
       <main className="business-content">
         {loading ? <div className="business-empty" role="status"><strong>正在加载企业资料</strong><p>正在读取企业资料、案例和报价。</p></div> : <>
         {operationError && <div className="workflow-note" role="alert"><div className="note-mark">!</div><div><strong>同步失败</strong><p>{operationError}</p></div></div>}
+        {activeTab === 'dashboard' && (loadFailed ? <div className="business-empty"><strong>首页数据加载失败</strong><button type="button" className="primary-button" onClick={() => window.location.reload()}>重新加载</button></div> : <BusinessDashboard profile={profile} materials={materials} cases={cases} inquiries={inquiries} certificationStatus={certification.status} certificationNote={certification.reviewNote} subscription={subscription} expiredQuotes={expiredMaterials.length} expiringQuotes={expiringMaterials.length} remote={businessDataAdapter.mode === 'api'} onOpenInquiry={(item) => { setInquiryQuery(''); setInquiryFilter('ALL'); setInquiryViewFilter('ALL'); openInquiry(item); goTo('inquiries'); }} />)}
         {activeTab === 'overview' && <motion.div className="business-panel-stack" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
           <section className="business-section-heading"><div><span className="business-eyebrow">START WITH THE RECORD</span><h2>先建立一份可核对的企业资料</h2><p>{businessDataAdapter.mode === 'api' ? '当前内容来自企业业务接口，保存后会按权限写回平台。' : '当前没有真实业务数据，所有内容都由你手动录入，后续可直接替换为接口返回。'}</p></div><span className="local-badge">{businessDataAdapter.mode === 'api' ? '接口模式' : '本地模式'}</span></section>
            {(expiredMaterials.length > 0 || expiringMaterials.length > 0 || expiredWorkers.length > 0 || expiringWorkers.length > 0) && <section className={`quote-expiry-summary ${(expiredMaterials.length + expiredWorkers.length) ? 'has-expired' : 'has-soon'}`} role="status"><div><strong>{(expiredMaterials.length + expiredWorkers.length) ? `${expiredMaterials.length + expiredWorkers.length} 条报价已过期下架` : `${expiringMaterials.length + expiringWorkers.length} 条报价即将到期`}</strong><p>{(expiredMaterials.length + expiredWorkers.length) && (expiringMaterials.length + expiringWorkers.length) ? `另有 ${expiringMaterials.length + expiringWorkers.length} 条报价将在 30 天内到期，请及时更新有效期和价格。` : (expiredMaterials.length + expiredWorkers.length) ? '这些报价已不在用户端展示，请编辑报价并更新有效期后重新发布。' : '这些报价将在 30 天内到期，请检查价格并提前续期。'}</p></div><button type="button" className="text-action" onClick={() => goTo(expiredMaterials.length + expiringMaterials.length > 0 ? 'materials' : 'workers')}>查看报价 <Icon name="arrow" /></button></section>}
@@ -869,27 +1024,35 @@ export default function BusinessPage() {
         </motion.div>}
 
         {activeTab === 'inquiries' && <motion.div className="business-panel-stack" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
-          <SectionHeading eyebrow="CUSTOMER INQUIRIES" title="客户咨询" detail="查看用户对材料报价的咨询，并记录联系和报价进度。" />
-          <section className="inquiries-panel">
-            <div className="inquiries-toolbar">
-              <div><strong>{visibleInquiries.length}</strong><span>条咨询</span></div>
-              <label className="inquiry-filter"><span>状态</span><select value={inquiryFilter} onChange={(event) => setInquiryFilter(event.target.value as 'ALL' | InquiryStatus)}>
-                <option value="ALL">全部状态</option>
-                {Object.entries(inquiryStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select></label>
-            </div>
-            {visibleInquiries.length === 0 ? <EmptyState title={inquiries.length ? '没有符合条件的咨询' : '还没有客户咨询'} detail={inquiries.length ? '试试其他状态筛选。' : '用户从材料详情提交咨询后，会显示在这里。'} /> : <div className="inquiry-list">{visibleInquiries.map((inquiry) => <article className="inquiry-row" key={inquiry.id}>
-              <div className="inquiry-main">
-                <div className="inquiry-heading"><h3>{inquiry.materialName}</h3><time dateTime={inquiry.createdAt}>{new Date(inquiry.createdAt).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })}</time></div>
-                <div className="inquiry-contact"><strong>{inquiry.contactName}</strong><a href={`${inquiry.contactInfo.includes('@') ? 'mailto:' : 'tel:'}${inquiry.contactInfo}`}>{inquiry.contactInfo}</a></div>
-                <p>{inquiry.message}</p>
-                {inquiry.events.filter((event) => event.eventType === 'REPLY').map((event) => <div className="inquiry-reply" key={event.id}><strong>企业回复 · {new Date(event.createdAt).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })}</strong><p>{event.content}</p></div>)}
-                {inquiry.status !== 'CLOSED' && <form className="inquiry-reply-form" onSubmit={(event) => void sendInquiryReply(event, inquiry)}><label htmlFor={`inquiry-reply-${inquiry.id}`}>回复用户</label><textarea id={`inquiry-reply-${inquiry.id}`} maxLength={2000} rows={3} value={replyDrafts[inquiry.id] || ''} onChange={(event) => setReplyDrafts((items) => ({ ...items, [inquiry.id]: event.target.value }))} placeholder="填写价格、库存或供货情况等答复" /><div><span>{(replyDrafts[inquiry.id] || '').length}/2000</span><button type="submit" disabled={!replyDrafts[inquiry.id]?.trim() || replyingInquiryId === inquiry.id}>{replyingInquiryId === inquiry.id ? '发送中…' : '发送回复'}</button></div></form>}
+          <SectionHeading eyebrow="CUSTOMER INQUIRIES" title="客户咨询" action={businessDataAdapter.mode === 'api' && <button className="primary-button" type="button" onClick={() => void refreshInquiries()} disabled={loading || refreshingInquiries || Boolean(replyingInquiryId || updatingInquiryId)}>{refreshingInquiries ? '同步中…' : '刷新记录'}</button>} />
+          <section className="inquiries-panel business-chat-shell">
+            <div className="business-chat-sidebar">
+              <div className="business-chat-sidebar-heading"><div><strong>客户会话</strong><small>{inquiries.filter((item) => item.unread).length ? `${inquiries.filter((item) => item.unread).length} 条未读` : '全部已读'}</small></div><span>{visibleInquiries.length}</span></div>
+              <div className="business-chat-tools"><input type="search" value={inquiryQuery} onChange={(event) => setInquiryQuery(event.target.value)} placeholder="搜索客户、项目、材料或联系方式" aria-label="搜索客户咨询" /><div className="business-chat-view-filters"><button type="button" className={inquiryViewFilter === 'ALL' ? 'active' : ''} onClick={() => setInquiryViewFilter('ALL')}>全部</button><button type="button" className={inquiryViewFilter === 'UNREAD' ? 'active' : ''} onClick={() => setInquiryViewFilter('UNREAD')}>未读</button><button type="button" className={inquiryViewFilter === 'CLOSED' ? 'active' : ''} onClick={() => setInquiryViewFilter('CLOSED')}>已完成</button></div><label className="inquiry-filter"><span>状态</span><select value={inquiryFilter} onChange={(event) => setInquiryFilter(event.target.value as 'ALL' | InquiryStatus)}><option value="ALL">全部状态</option>{Object.entries(inquiryStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
+              <div className="business-chat-list">
+                {visibleInquiries.map((inquiry) => { const lastEvent = inquiry.events[inquiry.events.length - 1]; return <button type="button" className={`business-chat-item ${selectedInquiry?.id === inquiry.id ? 'active' : ''} ${inquiry.unread ? 'unread' : ''}`} key={inquiry.id} onClick={() => openInquiry(inquiry)}><span className="business-chat-avatar">{(inquiry.contactName || '客').slice(0, 1)}</span><span className="business-chat-item-copy"><strong>{inquiry.contactName || '客户'}</strong><small>{inquiry.materialName || '材料咨询'}</small><em>{lastEvent?.content || inquiry.message}</em></span><span className="business-chat-item-meta"><time>{dateLabel(inquiry.updatedAt || inquiry.createdAt).split(' ')[0]}</time>{inquiry.unread && <i aria-label="未读" />}</span></button>; })}
               </div>
-              <label className="inquiry-status"><span>跟进状态</span><select aria-label={`更新${inquiry.contactName}的咨询状态`} value={inquiry.status} disabled={updatingInquiryId === inquiry.id} onChange={(event) => void setInquiryStatus(inquiry, event.target.value as InquiryStatus)}>
-                {Object.entries(inquiryStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select></label>
-            </article>)}</div>}
+            </div>
+            <div className="business-chat-window">
+              {!selectedInquiry ? <div className="business-chat-empty"><strong>{inquiries.length ? '没有符合条件的会话' : '还没有客户咨询'}</strong><span>{inquiries.length ? '请更换筛选条件。' : '用户提交的材料咨询和整装询价会显示在这里。'}</span></div> : <>
+                <header className="business-chat-header"><div><strong>{selectedInquiry.contactName || '客户'}</strong><span>{selectedInquiry.materialName || '材料咨询'} · {selectedInquiry.contactInfo}</span></div><div className="business-chat-header-actions"><span className={`business-chat-status ${selectedInquiry.status.toLowerCase()}`}>{inquiryStatusLabels[selectedInquiry.status]}</span><label className="business-chat-status-select"><span>跟进</span><select aria-label={`更新${selectedInquiry.contactName}的咨询状态`} value={selectedInquiry.status} disabled={refreshingInquiries || updatingInquiryId === selectedInquiry.id || inquiryBusy || selectedInquiry.status === 'CLOSED'} onChange={(event) => void setInquiryStatus(selectedInquiry, event.target.value as InquiryStatus)}>{Object.entries(inquiryStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div></header>
+                <InquirySubjectCard key={selectedInquiry.id} inquiryId={selectedInquiry.id} title={selectedInquiry.materialName} company />
+                <div className="business-chat-meta"><span>开始于 {dateLabel(selectedInquiry.createdAt)}</span><span>{selectedInquiry.status === 'CLOSED' ? '会话已完成' : '与客户沟通中'}</span></div>
+                <div className="business-chat-messages" ref={businessMessageListRef} onScroll={(event) => {
+                  const list = event.currentTarget;
+                  shouldFollowBusinessMessages.current = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+                }}><div className="business-chat-day"><span>{dateLabel(selectedInquiry.createdAt).split(' ')[0]}</span></div><div className="business-chat-message consumer"><div className="business-chat-message-avatar">客</div><div><span className="business-chat-author">{selectedInquiry.contactName || '客户'}</span><p>{selectedInquiry.message}</p><time>{dateLabel(selectedInquiry.createdAt)}</time></div></div>{selectedInquiry.events.filter((event) => event.eventType !== 'CREATED').map((event) => event.eventType === 'STATUS_CHANGED' ? <div className="business-chat-status-event" key={event.id}><span>{inquiryStatusLabels[event.status || 'NEW']}</span><time>{dateLabel(event.createdAt)}</time></div> : <div className={`business-chat-message ${event.actorType === 'COMPANY' ? 'company' : 'consumer'}`} key={event.id}><div className="business-chat-message-avatar">{event.actorType === 'COMPANY' ? '企' : '客'}</div><div><span className="business-chat-author">{event.actorType === 'COMPANY' ? '企业' : selectedInquiry.contactName || '客户'}</span>
+                    {event.quote && event.quoteRevision ? <InquiryQuoteCard quote={event.quote} revision={event.quoteRevision} latest={event.id === latestQuoteId} />
+                      : event.siteVisit ? <SiteVisitCard visit={event.siteVisit} eventId={event.id} latest={event.id === latestVisitId}
+                        context={canSendQuote ? { inquiry: selectedInquiry, company: true,
+                          onSaved: (saved) => setInquiries((items) => mergeInquiry(items, saved, true)) } : undefined} />
+                      : ['MATERIAL', 'CASE', 'STYLE_TEMPLATE'].includes(event.eventType) ? <InquirySubjectCard inquiryId={selectedInquiry.id} eventId={event.id} kind={event.eventType === 'CASE' ? 'CASE' : event.eventType === 'STYLE_TEMPLATE' ? 'STYLE_TEMPLATE' : 'MATERIAL'} title={event.subjectName || event.materialName || '推荐内容'} company /> : <p>{event.content}</p>}<time>{dateLabel(event.createdAt)}</time></div></div>)}</div>
+                {selectedInquiry.status !== 'CLOSED' ? <form className="business-chat-composer" onSubmit={(event) => void sendInquiryReply(event, selectedInquiry)}><div className="business-chat-attachments">
+                  {canSendQuote && selectedInquiry.projectInquiry && <InquiryQuoteComposer key={selectedInquiry.id} inquiry={selectedInquiry}
+                    disabled={inquiryBusy} onBusyChange={setSendingMaterial} onSent={(saved) => setInquiries((items) => mergeInquiry(items, saved, true))} />}
+                  <InquiryMaterialPicker key={selectedInquiry.id} inquiryId={selectedInquiry.id} customerName={selectedInquiry.contactName} disabled={inquiryBusy} onBusyChange={setSendingMaterial} onSent={(saved) => setInquiries((items) => mergeInquiry(items, saved, true))} /><InquiryMaterialPicker key={`${selectedInquiry.id}-showcase`} showcase inquiryId={selectedInquiry.id} customerName={selectedInquiry.contactName} disabled={inquiryBusy} onBusyChange={setSendingMaterial} onSent={(saved) => setInquiries((items) => mergeInquiry(items, saved, true))} /></div><InquiryQuickReplies value={replyDrafts[selectedInquiry.id] || ''} onChange={(value) => setReplyDrafts((items) => ({ ...items, [selectedInquiry.id]: value }))} disabled={inquiryBusy} inputRef={inquiryReplyInput} /><textarea ref={inquiryReplyInput} disabled={inquiryBusy} aria-label="回复用户" maxLength={2000} rows={2} value={replyDrafts[selectedInquiry.id] || ''} onChange={(event) => setReplyDrafts((items) => ({ ...items, [selectedInquiry.id]: event.target.value }))} placeholder="输入价格、库存或供货情况等答复" /><div><span>{inquirySendStates[selectedInquiry.id] === 'failed' ? (inquirySendErrors[selectedInquiry.id] || '发送失败，请重试') : `${(replyDrafts[selectedInquiry.id] || '').length}/2000`}</span><button type="submit" disabled={!replyDrafts[selectedInquiry.id]?.trim() || inquiryBusy}>{replyingInquiryId === selectedInquiry.id ? '发送中…' : inquirySendStates[selectedInquiry.id] === 'failed' ? '重试发送' : '发送回复'}</button></div></form> : <div className="business-chat-closed">该咨询已完成，暂时不能继续回复。</div>}
+              </>}
+            </div>
           </section>
         </motion.div>}
 
@@ -915,10 +1078,10 @@ export default function BusinessPage() {
               </section>
               <section className="subscription-detail-panel"><div><span>订阅开始</span><strong>{dateLabel(subscription.startedAt)}</strong></div><div><span>订阅到期</span><strong>{dateLabel(subscription.expiresAt)}</strong></div><div><span>试用结束</span><strong>{subscription.trialEndsAt ? dateLabel(subscription.trialEndsAt) : '不适用'}</strong></div><div><span>当前状态</span><strong className={`subscription-status ${subscription.status.toLowerCase()}`}>{statusLabel}</strong></div></section>
               <section className="subscription-order-section"><div className="subscription-order-heading"><div><span className="card-kicker">AVAILABLE PLANS</span><h3>选择订阅套餐</h3><p>创建订单后由平台在沙箱支付流程中确认；当前不会产生真实扣款。</p></div></div>
-                {orderFeedback && <p className="subscription-order-feedback" role="status">{orderFeedback}</p>}{orderError && <p className="subscription-order-error" role="alert">{orderError}</p>}
-                <div className="subscription-plan-list">{subscriptionPlans.map((plan) => <article key={plan.code}><div><strong>{plan.name}</strong><small>{plan.generationQuota} 次生图 · {plan.materialLimit} 条材料 · {plan.caseLimit} 个案例 · {formatStorage(plan.storageLimitBytes)}</small></div><b>¥{(plan.monthlyPriceCents / 100).toFixed(2)}<small> / 月</small></b><button type="button" disabled={Boolean(orderingPlan)} onClick={() => void placeSubscriptionOrder(plan)}>{orderingPlan === plan.code ? '创建中…' : '创建订单'}</button></article>)}</div>
+                {orderFeedback && <p className="subscription-order-feedback" role="status">{orderFeedback}</p>}{orderError && !cancellingOrder && <p className="subscription-order-error" role="alert">{orderError}</p>}
+                <div className="subscription-plan-list">{subscriptionPlans.map((plan) => <article key={plan.code}><div><strong>{plan.name}</strong><small>{plan.generationQuota} 次生图 · {plan.materialLimit} 条材料 · {plan.caseLimit} 个案例 · {formatStorage(plan.storageLimitBytes)}</small></div><b>¥{(plan.monthlyPriceCents / 100).toFixed(2)}<small> / 月</small></b><button type="button" disabled={Boolean(orderingPlan)} onClick={() => void placeSubscriptionOrder(plan)}>{orderingPlan === plan.code ? '处理中…' : subscriptionPlanAction(plan, subscription)}</button></article>)}</div>
               </section>
-              <section className="subscription-orders"><div className="subscription-orders-heading"><h3>最近订单</h3><span>最多显示 50 笔</span></div>{subscriptionOrders.length ? <div className="subscription-order-table"><div className="subscription-order-row subscription-order-header"><span>订单号 / 套餐</span><span>金额</span><span>状态</span><span>创建时间</span></div>{subscriptionOrders.map((order) => <div className="subscription-order-row" key={order.id}><span><strong>{order.orderNo}</strong><small>{order.planName}</small></span><span>¥{(order.amountCents / 100).toFixed(2)}</span><span className={`subscription-order-status ${order.status.toLowerCase()}`}>{order.status === 'PENDING' ? '待确认' : order.status === 'PAID' ? '已支付' : '已取消'}</span><span>{dateLabel(order.createdAt)}</span></div>)}</div> : <p className="subscription-orders-empty">暂无订阅订单</p>}</section>
+              <section className="subscription-orders"><div className="subscription-orders-heading"><h3>最近订单</h3><span>最多显示 50 笔</span></div>{subscriptionOrders.length ? <div className="subscription-order-table"><div className="subscription-order-row subscription-order-header"><span>订单号 / 套餐</span><span>金额</span><span>状态</span><span>创建时间</span><span>操作</span></div>{subscriptionOrders.map((order) => <div className="subscription-order-row" key={order.id}><span><strong>{order.orderNo}</strong><small>{order.planName}</small></span><span>¥{(order.amountCents / 100).toFixed(2)}</span><span className={`subscription-order-status ${order.status.toLowerCase()}`}>{order.status === 'PENDING' ? '待确认' : order.status === 'PAID' ? '已支付' : '已取消'}</span><span>{dateLabel(order.createdAt)}</span><span>{order.status === 'PENDING' ? <button type="button" className="subscription-order-cancel" disabled={Boolean(cancellingOrderId)} onClick={() => { setOrderError(''); setCancellingOrder(order); }}>取消订单</button> : '—'}</span></div>)}</div> : <p className="subscription-orders-empty">暂无订阅订单</p>}</section>
             </>;
           })()}
         </motion.div>}
@@ -957,13 +1120,14 @@ export default function BusinessPage() {
         </motion.div>}
         </>}
       </main>
+      {cancellingOrder && <div className="subscription-cancel-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !cancellingOrderId) setCancellingOrder(null); }}><section className="subscription-cancel-dialog" role="alertdialog" aria-modal="true" aria-labelledby="subscription-cancel-title" aria-describedby="subscription-cancel-description"><span className="card-kicker">CANCEL SUBSCRIPTION ORDER</span><h2 id="subscription-cancel-title">取消订阅订单？</h2><p id="subscription-cancel-description">取消后平台不会确认此订单，当前不会产生真实扣款。</p><dl><div><dt>订单号</dt><dd>{cancellingOrder.orderNo}</dd></div><div><dt>订阅套餐</dt><dd>{cancellingOrder.planName}</dd></div><div><dt>订单金额</dt><dd>¥{(cancellingOrder.amountCents / 100).toFixed(2)}</dd></div></dl>{orderError && <p className="subscription-cancel-error" role="alert">{orderError}</p>}<div className="subscription-cancel-actions"><button type="button" disabled={Boolean(cancellingOrderId)} onClick={() => setCancellingOrder(null)}>返回</button><button ref={cancelOrderButtonRef} className="danger" type="button" disabled={Boolean(cancellingOrderId)} onClick={() => void confirmCancelSubscriptionOrder()}>{cancellingOrderId ? '取消中…' : '确认取消'}</button></div></section></div>}
       {certPreview && <div className="cert-preview-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCertificationPreview(); }}><section className="cert-preview-dialog" role="dialog" aria-modal="true" aria-label={certPreview.name}><header><strong>{certPreview.name}</strong><button type="button" aria-label="关闭预览" onClick={closeCertificationPreview}>关闭</button></header><div className="cert-preview-content">{certPreview.type.startsWith('image/') ? <img src={certPreview.url} alt={certPreview.name} /> : certPreview.type === 'application/pdf' ? <iframe src={certPreview.url} title={certPreview.name} /> : <p>该附件格式暂不支持预览。</p>}</div></section></div>}
     </div>
   );
 }
 
-function SectionHeading({ eyebrow, title, detail, action }: { eyebrow: string; title: string; detail: string; action?: ReactNode }) {
-  return <div className="business-section-heading"><div><span className="business-eyebrow">{eyebrow}</span><h2>{title}</h2><p>{detail}</p></div>{action}</div>;
+function SectionHeading({ eyebrow, title, detail, action }: { eyebrow: string; title: string; detail?: string; action?: ReactNode }) {
+  return <div className="business-section-heading"><div><span className="business-eyebrow">{eyebrow}</span><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</div>;
 }
 
 function ChecklistItem({ done, label, onClick }: { done: boolean; label: string; onClick: () => void }) {

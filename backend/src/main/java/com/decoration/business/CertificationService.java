@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.decoration.saas.CertificationBillingService;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -20,11 +21,14 @@ public class CertificationService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final AdminAuditLogService auditLogService;
+    private final CertificationBillingService billingService;
 
-    public CertificationService(JdbcTemplate jdbc, ObjectMapper objectMapper, AdminAuditLogService auditLogService) {
+    public CertificationService(JdbcTemplate jdbc, ObjectMapper objectMapper, AdminAuditLogService auditLogService,
+                                CertificationBillingService billingService) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.auditLogService = auditLogService;
+        this.billingService = billingService;
     }
 
     public Certification get(UUID companyId) {
@@ -69,6 +73,7 @@ public class CertificationService {
 
     @Transactional
     public Certification submit(UUID companyId, CertificationRequest request) {
+        billingService.requirePaid(companyId);
         requireCompany(companyId);
         requireOwnedDocuments(companyId, request.documentRefs());
         var current = get(companyId);
@@ -92,6 +97,15 @@ public class CertificationService {
                     """, clean(request.companyName()), clean(request.contactName()), clean(request.contactInfo()),
                     areas, documents, now, now, companyId, request.version());
         }
+        var companyName = clean(request.companyName());
+        jdbc.update("update auth_companies set name = ? where id = ?", companyName, companyId);
+        jdbc.update("""
+                insert into company_profiles(company_id, id, name, version, created_at, updated_at)
+                values (?, ?, ?, 0, ?, ?)
+                on conflict (company_id) do update set name = excluded.name,
+                    version = company_profiles.version + case when company_profiles.name is distinct from excluded.name then 1 else 0 end,
+                    updated_at = excluded.updated_at
+                """, companyId, UUID.randomUUID(), companyName, now, now);
         for (var documentRef : request.documentRefs().stream().map(String::trim).filter(value -> !value.isBlank()).distinct().toList()) {
             jdbc.update("""
                     insert into company_certification_documents(company_id, asset_id, submitted_at)

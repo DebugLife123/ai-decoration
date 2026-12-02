@@ -71,6 +71,9 @@ class BusinessDataPostgresIntegrationTest {
     void clearRows() {
         jdbc.update("delete from admin_audit_logs");
         jdbc.update("delete from certification_payment_orders");
+        jdbc.update("delete from saas_usage_ledger");
+        jdbc.update("delete from saas_orders");
+        jdbc.update("delete from company_subscriptions");
         jdbc.update("update certification_fee_config set amount_cents = 29900, updated_by = null, updated_at = now() where config_key = 'DEFAULT'");
         jdbc.update("delete from business_idempotency_keys");
         jdbc.update("delete from company_inquiries");
@@ -223,6 +226,69 @@ class BusinessDataPostgresIntegrationTest {
                 .readTree(secondSubscription).path("data").path("expiresAt").asText();
         org.assertj.core.api.Assertions.assertThat(java.time.Instant.parse(secondExpiresAt))
                 .isAfter(java.time.Instant.parse(firstExpiresAt));
+    }
+
+    @Test
+    void adminCanSearchFilterAndInspectSubscriptionOrderHistory() throws Exception {
+        var companyId = UUID.randomUUID();
+        jdbc.update("insert into auth_companies(id, name, created_at) values (?, 'Searchable Studio', now())", companyId);
+        var company = token(companyId, "COMPANY_ADMIN");
+        var admin = tokenFor(UUID.randomUUID(), null, "PLATFORM_ADMIN");
+
+        var first = mockMvc.perform(post("/api/v1/business/subscription/orders").with(company)
+                        .header("Idempotency-Key", "admin-order-search-first-" + UUID.randomUUID())
+                        .contentType("application/json").content("{\"planCode\":\"STANDARD\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString();
+        var firstTree = com.fasterxml.jackson.databind.json.JsonMapper.builder().build().readTree(first).path("data");
+        var firstOrderId = firstTree.path("id").asText();
+        var firstOrderNo = firstTree.path("orderNo").asText();
+
+        mockMvc.perform(post("/api/v1/admin/subscription/orders/{orderId}/sandbox-confirm", firstOrderId)
+                        .with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.planCode").value("STANDARD"));
+
+        var second = mockMvc.perform(post("/api/v1/business/subscription/orders").with(company)
+                        .header("Idempotency-Key", "admin-order-search-second-" + UUID.randomUUID())
+                        .contentType("application/json").content("{\"planCode\":\"PRO\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString();
+        var secondOrderId = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(second).path("data").path("id").asText();
+
+        mockMvc.perform(get("/api/v1/admin/subscription/orders")
+                        .param("query", "Searchable Studio")
+                        .param("status", "PENDING")
+                        .with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(secondOrderId))
+                .andExpect(jsonPath("$.data[0].companyName").value("Searchable Studio"))
+                .andExpect(jsonPath("$.data[0].status").value("PENDING"));
+
+        mockMvc.perform(get("/api/v1/admin/subscription/orders")
+                        .param("query", firstOrderNo)
+                        .with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].orderNo").value(firstOrderNo))
+                .andExpect(jsonPath("$.data[0].status").value("PAID"));
+
+        mockMvc.perform(get("/api/v1/admin/subscription/orders/{orderId}", firstOrderId).with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.order.id").value(firstOrderId))
+                .andExpect(jsonPath("$.data.order.orderNo").value(firstOrderNo))
+                .andExpect(jsonPath("$.data.order.companyName").value("Searchable Studio"))
+                .andExpect(jsonPath("$.data.subscription.companyId").value(companyId.toString()))
+                .andExpect(jsonPath("$.data.subscription.planCode").value("STANDARD"))
+                .andExpect(jsonPath("$.data.companyOrders.length()").value(2));
+
+        mockMvc.perform(get("/api/v1/admin/subscription/orders/{orderId}", UUID.randomUUID()).with(admin))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
     }
 
     @Test
@@ -1055,12 +1121,27 @@ class BusinessDataPostgresIntegrationTest {
                         .content("{\"content\":\"现货充足，单价100元/平方米。\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.events[?(@.eventType == 'REPLY')].content")
                         .value(org.hamcrest.Matchers.contains("现货充足，单价100元/平方米。")));
+        mockMvc.perform(post("/api/v1/inquiries/{id}/replies", inquiryId)
+                        .header("Authorization", "Bearer " + consumerToken).contentType("application/json")
+                        .content("{\"content\":\"请再确认一下交付时间。\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.events[?(@.eventType == 'REPLY')].actorType")
+                        .value(org.hamcrest.Matchers.contains("COMPANY", "CONSUMER")));
+        mockMvc.perform(get("/api/v1/business/inquiries").header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].events[?(@.eventType == 'REPLY')].content")
+                        .value(org.hamcrest.Matchers.contains("现货充足，单价100元/平方米。", "请再确认一下交付时间。")));
         mockMvc.perform(get("/api/v1/inquiries").header("Authorization", "Bearer " + consumerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].events[?(@.eventType == 'STATUS_CHANGED')].status")
                         .value(org.hamcrest.Matchers.contains("CONTACTED")))
                 .andExpect(jsonPath("$.data[0].events[?(@.eventType == 'REPLY')].content")
-                        .value(org.hamcrest.Matchers.contains("现货充足，单价100元/平方米。")));
+                        .value(org.hamcrest.Matchers.contains("现货充足，单价100元/平方米。", "请再确认一下交付时间。")));
+        mockMvc.perform(get("/api/v1/notifications").header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.type == 'INQUIRY')].title")
+                        .value(org.hamcrest.Matchers.contains("用户补充了咨询")));
+        mockMvc.perform(get("/api/v1/notifications").header("Authorization", "Bearer " + otherToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[?(@.type == 'INQUIRY')]").isEmpty());
         mockMvc.perform(get("/api/v1/notifications").header("Authorization", "Bearer " + consumerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[?(@.type == 'INQUIRY')]")
@@ -1070,6 +1151,37 @@ class BusinessDataPostgresIntegrationTest {
         mockMvc.perform(patch("/api/v1/business/inquiries/{id}/status", inquiryId)
                         .header("Authorization", "Bearer " + otherToken).contentType("application/json")
                         .content("{\"status\":\"CLOSED\",\"version\":1}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/inquiries/{id}/replies", inquiryId)
+                        .header("Authorization", "Bearer " + ownerToken).contentType("application/json")
+                        .content("{\"content\":\"wrong role\"}"))
+                .andExpect(status().isForbidden());
+        var strangerRegistration = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType("application/json")
+                        .content("""
+                                {"email":"stranger-%s@example.test","password":"password-123","displayName":"Stranger","accountType":"PERSONAL"}
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        var strangerToken = mapper.readTree(strangerRegistration).path("data").path("accessToken").asText();
+        mockMvc.perform(post("/api/v1/inquiries/{id}/replies", inquiryId)
+                        .header("Authorization", "Bearer " + strangerToken).contentType("application/json")
+                        .content("{\"content\":\"not my inquiry\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(patch("/api/v1/business/inquiries/{id}/status", inquiryId)
+                        .header("Authorization", "Bearer " + ownerToken).contentType("application/json")
+                        .content("{\"status\":\"QUOTED\",\"version\":3}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/v1/business/inquiries/{id}/status", inquiryId)
+                        .header("Authorization", "Bearer " + ownerToken).contentType("application/json")
+                        .content("{\"status\":\"CLOSED\",\"version\":4}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CLOSED"));
+        mockMvc.perform(post("/api/v1/inquiries/{id}/replies", inquiryId)
+                        .header("Authorization", "Bearer " + consumerToken).contentType("application/json")
+                        .content("{\"content\":\"closed inquiry\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/business/inquiries/{id}/replies", inquiryId)
+                        .header("Authorization", "Bearer " + ownerToken).contentType("application/json")
+                        .content("{\"content\":\"closed inquiry\"}"))
                 .andExpect(status().isNotFound());
     }
 
@@ -1156,9 +1268,9 @@ class BusinessDataPostgresIntegrationTest {
                 .andExpect(jsonPath("$.data.items.length()").value(1))
                 .andExpect(jsonPath("$.data.items[0].title").value("Approved Living Room"));
         mockMvc.perform(get("/api/v1/cases").with(token(approvedCompany, "COMPANY_ADMIN")))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/cases"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].title").value("Approved Living Room"));
     }
 
     @Test
@@ -1582,9 +1694,9 @@ class BusinessDataPostgresIntegrationTest {
     }
 
     @Test
-    void rejectsAnonymousAccessToMaterialCatalog() throws Exception {
+    void preservesMainPublicMaterialCatalog() throws Exception {
         mockMvc.perform(get("/api/v1/materials"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isOk());
     }
 
     /**
@@ -1736,6 +1848,12 @@ class BusinessDataPostgresIntegrationTest {
                         .value(org.hamcrest.Matchers.contains("企业认证已通过")))
                 .andExpect(jsonPath("$.data[?(@.type == 'QUOTE_EXPIRING')].key").value(org.hamcrest.Matchers.hasSize(2)))
                 .andExpect(jsonPath("$.data[?(@.type == 'INQUIRY')].key").value(org.hamcrest.Matchers.hasSize(2)));
+        jdbc.update("update platform_contact_settings set notify_reviews = false, notify_inquiries = true where id = 1");
+        mockMvc.perform(get("/api/v1/notifications").with(tokenFor(userA, COMPANY_A, "COMPANY_ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[?(@.type == 'INQUIRY')].key").value(org.hamcrest.Matchers.hasSize(2)));
+        jdbc.update("update platform_contact_settings set notify_reviews = true, notify_inquiries = true where id = 1");
     }
 
     /** 管理员视角：多条 PENDING 认证必须全部进通知，同样验证逐行循环。 */
@@ -1760,6 +1878,384 @@ class BusinessDataPostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[?(@.type == 'ADMIN_REVIEW')].key")
                         .value(org.hamcrest.Matchers.hasSize(3)));
+    }
+
+    @Test
+    void projectInquiryAndQuoteRevisionsStayWithTheTwoParticipants() throws Exception {
+        var consumerId = UUID.randomUUID();
+        var otherConsumerId = UUID.randomUUID();
+        var projectId = UUID.randomUUID();
+        var otherProjectId = UUID.randomUUID();
+        var versionId = UUID.randomUUID();
+        var budgetId = UUID.randomUUID();
+        var otherBudgetId = UUID.randomUUID();
+        var companyId = UUID.randomUUID();
+        var consumer = tokenFor(consumerId, null, "PERSONAL_USER");
+        var outsider = tokenFor(otherConsumerId, null, "PERSONAL_USER");
+        var company = tokenFor(UUID.randomUUID(), companyId, "COMPANY_ADMIN");
+        var otherCompany = tokenFor(UUID.randomUUID(), UUID.randomUUID(), "COMPANY_ADMIN");
+
+        jdbc.update("insert into auth_companies(id, name, created_at) values (?, '整装询价测试企业', now())", companyId);
+        jdbc.update("""
+                insert into company_certifications(company_id, id, company_name, contact_name, contact_info,
+                    status, reviewed_by, reviewed_at, submitted_at, updated_at)
+                values (?, ?, '整装询价测试企业', 'Sales', 'sales@example.test', 'APPROVED', ?, now(), now(), now())
+                """, companyId, UUID.randomUUID(), UUID.randomUUID());
+        jdbc.update("""
+                insert into auth_users(id, email, password_hash, display_name, account_type, role, created_at)
+                values (?, ?, 'test', 'Consumer', 'PERSONAL', 'PERSONAL_USER', now())
+                """, consumerId, consumerId + "@example.test");
+
+        var projectJson = """
+                {"id":"%s","name":"询价项目","spaceType":"客厅","area":80,"photoUrls":["private-photo"],
+                 "versions":[{"id":"%s","name":"客厅方案","mode":"photo","style":"modern",
+                 "coverImageUrl":"/ai-studio/examples/lounge.webp","prompt":"private-prompt"}]}
+                """.formatted(projectId, versionId);
+        jdbc.update("""
+                insert into workspace_project_aggregates(company_id, project_id, project_json, created_at, updated_at)
+                values (?, ?, ?::jsonb, now(), now())
+                """, consumerId, projectId, projectJson);
+        for (var entry : java.util.Map.of(budgetId, projectId, otherBudgetId, otherProjectId).entrySet()) {
+            jdbc.update("""
+                    insert into project_budget_estimates(id, owner_id, project_id, input_json, result_json, total_low, total_high, data_quality)
+                    values (?, ?, ?, '{}'::jsonb, '{"styleName":"现代简约"}'::jsonb, 80000, 100000, 'REFERENCE')
+                    """, entry.getKey(), consumerId, entry.getValue());
+        }
+
+        var url = "/api/v1/projects/" + projectId + "/inquiries";
+        mockMvc.perform(get("/api/v1/inquiries/project-company-options").param("query", "整装询价测试").with(consumer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(companyId.toString()));
+        mockMvc.perform(get(url + "/preview").with(outsider).param("companyId", companyId.toString())
+                        .param("versionId", versionId.toString()).param("budgetId", budgetId.toString()))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(url + "/preview").with(consumer).param("companyId", companyId.toString())
+                        .param("versionId", versionId.toString()).param("budgetId", otherBudgetId.toString()))
+                .andExpect(status().isNotFound());
+        var response = mockMvc.perform(get(url + "/preview").with(consumer).param("companyId", companyId.toString())
+                        .param("versionId", versionId.toString()).param("budgetId", budgetId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.snapshot.budget.totalLow").value(80000))
+                .andExpect(jsonPath("$.data.snapshot.coverImageUrl").value("/ai-studio/examples/lounge.webp"))
+                .andExpect(jsonPath("$.data.snapshot.photoUrls").doesNotExist())
+                .andExpect(jsonPath("$.data.snapshot.prompt").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var fingerprint = mapper.readTree(response).path("data").path("fingerprint").asText();
+        var body = """
+                {"companyId":"%s","versionId":"%s","budgetId":"%s","previewFingerprint":"%s",
+                 "contactName":"联系人","contactInfo":"client@example.test","message":"想了解整装价格"}
+                """.formatted(companyId, versionId, budgetId, fingerprint);
+        var key = "project-inquiry-" + UUID.randomUUID();
+        jdbc.update("update workspace_project_aggregates set project_json=jsonb_set(project_json, '{name}', to_jsonb(?::text)) where project_id=?",
+                "项目名称已更新", projectId);
+        mockMvc.perform(post(url).with(consumer).header("Idempotency-Key", key).contentType("application/json").content(body))
+                .andExpect(status().isConflict());
+        jdbc.update("update workspace_project_aggregates set project_json=?::jsonb where project_id=?", projectJson, projectId);
+
+        var sent = mockMvc.perform(post(url).with(consumer).header("Idempotency-Key", key).contentType("application/json").content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.events.length()").value(1))
+                .andReturn().getResponse().getContentAsString();
+        var inquiryId = mapper.readTree(sent).path("data").path("id").asText();
+        var subjectPath = "/api/v1/inquiries/{id}/subject";
+        mockMvc.perform(get(subjectPath, inquiryId).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.projectBudgetLink.projectId").value(projectId.toString()))
+                .andExpect(jsonPath("$.data.projectBudgetLink.budgetId").value(budgetId.toString()));
+        mockMvc.perform(get(subjectPath, inquiryId).with(outsider)).andExpect(status().isNotFound());
+
+        // Simulate an inquiry saved before its selected budget ID was recorded.
+        jdbc.update("update company_inquiries set project_snapshot=project_snapshot - 'budgetId' where id=?",
+                UUID.fromString(inquiryId));
+        mockMvc.perform(get(subjectPath, inquiryId).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.projectBudgetLink.budgetId").value(budgetId.toString()));
+        var ambiguousBudget = UUID.randomUUID();
+        jdbc.update("""
+                insert into project_budget_estimates(id, owner_id, project_id, input_json, result_json,
+                    total_low, total_high, data_quality, created_at)
+                select ?, owner_id, project_id, input_json, result_json, total_low, total_high, data_quality, created_at
+                from project_budget_estimates where id=?
+                """, ambiguousBudget, budgetId);
+        mockMvc.perform(get(subjectPath, inquiryId).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.projectBudgetLink").doesNotExist());
+        jdbc.update("delete from project_budget_estimates where id=?", ambiguousBudget);
+        jdbc.update("""
+                update company_inquiries set project_snapshot=project_snapshot || jsonb_build_object('budgetId', ?::uuid)
+                where id=?
+                """, budgetId, UUID.fromString(inquiryId));
+        jdbc.update("delete from project_budget_estimates where id=? or id=?", budgetId, otherBudgetId);
+        mockMvc.perform(post(url).with(consumer).header("Idempotency-Key", key).contentType("application/json").content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.id").value(inquiryId))
+                .andExpect(jsonPath("$.data.events.length()").value(1));
+        mockMvc.perform(get(url).with(consumer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].id").value(inquiryId));
+        mockMvc.perform(get("/api/v1/inquiries/{id}", inquiryId).with(outsider)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/business/inquiries/{id}/subject", inquiryId).with(otherCompany))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/business/inquiries/{id}/subject", inquiryId).with(company))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.type").value("PROJECT_INQUIRY"))
+                .andExpect(jsonPath("$.data.projectSnapshot.budget.totalHigh").value(100000))
+                .andExpect(jsonPath("$.data.projectSnapshot.versionName").value("客厅方案"))
+                .andExpect(jsonPath("$.data.projectBudgetLink").doesNotExist());
+        mockMvc.perform(post("/api/v1/business/inquiries/{id}/replies", inquiryId).with(company)
+                        .contentType("application/json").content("{\"content\":\"可以安排量房\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/inquiries/{id}", inquiryId).with(consumer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unread").value(true));
+
+        var quotePath = "/api/v1/business/inquiries/" + inquiryId + "/quotes";
+        var quoteKey = "project-quote-" + UUID.randomUUID();
+        var nextQuoteKey = "project-quote-" + UUID.randomUUID();
+        var validUntil = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(14);
+        var quoteInput = """
+                {"previousRevision":0,"lines":[{"name":"水电改造","scope":"包含布管和安装","amount":12000.85},
+                    {"name":"墙面工程","scope":"包含基层和涂料","amount":22000.25}],
+                 "extras":"额外点位另计","workDays":30,"validUntil":"%s"}
+                """.formatted(validUntil);
+        mockMvc.perform(post(quotePath).with(otherCompany).header("Idempotency-Key", quoteKey)
+                        .contentType("application/json").content(quoteInput))
+                .andExpect(status().isNotFound());
+        var viewer = tokenFor(UUID.randomUUID(), companyId, "COMPANY_VIEWER");
+        mockMvc.perform(post(quotePath).with(viewer).header("Idempotency-Key", quoteKey)
+                        .contentType("application/json").content(quoteInput))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(quotePath).with(company).header("Idempotency-Key", quoteKey)
+                        .contentType("application/json").content(quoteInput.replace("12000.85", "12000.851")))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post(quotePath).with(company).header("Idempotency-Key", quoteKey)
+                        .contentType("application/json").content(quoteInput))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("QUOTED"))
+                .andExpect(jsonPath("$.data.projectInquiry").value(true))
+                .andExpect(jsonPath("$.data.events[?(@.eventType == 'PROJECT_QUOTE')].quoteRevision", org.hamcrest.Matchers.contains(1)))
+                .andExpect(jsonPath("$.data.events[?(@.eventType == 'PROJECT_QUOTE')].quote.total", org.hamcrest.Matchers.contains(34001.10)));
+        mockMvc.perform(post(quotePath).with(company).header("Idempotency-Key", quoteKey)
+                        .contentType("application/json").content(quoteInput))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.events[?(@.eventType == 'PROJECT_QUOTE')]", org.hamcrest.Matchers.hasSize(1)));
+        mockMvc.perform(post(quotePath).with(company).header("Idempotency-Key", nextQuoteKey)
+                        .contentType("application/json").content(quoteInput))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("QUOTE_VERSION_CONFLICT"));
+
+        var revisedInput = quoteInput.replace("\"previousRevision\":0", "\"previousRevision\":1").replace("12000.85", "15000.85");
+        mockMvc.perform(post(quotePath).with(company).header("Idempotency-Key", nextQuoteKey)
+                        .contentType("application/json").content(revisedInput))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/inquiries/{id}", inquiryId).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.unread").value(true))
+                .andExpect(jsonPath("$.data.events[?(@.eventType == 'PROJECT_QUOTE')].quoteRevision",
+                        org.hamcrest.Matchers.contains(1, 2)))
+                .andExpect(jsonPath("$.data.events[?(@.quoteRevision == 2)].quote.total", org.hamcrest.Matchers.contains(37001.10)))
+                .andExpect(jsonPath("$.data.events[?(@.quoteRevision == 2)].quote.context.budget.totalHigh", org.hamcrest.Matchers.contains(100000.0)))
+                .andExpect(jsonPath("$.data.events[?(@.quoteRevision == 2)].quote.context.versionName", org.hamcrest.Matchers.contains("客厅方案")));
+        mockMvc.perform(get("/api/v1/notifications").with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.title == '收到整装报价单')]", org.hamcrest.Matchers.hasSize(2)));
+
+        var comparisonPath = url + "/quotes";
+        mockMvc.perform(get(comparisonPath).with(outsider)).andExpect(status().isNotFound());
+        mockMvc.perform(get(comparisonPath).with(company)).andExpect(status().isForbidden());
+        mockMvc.perform(get(comparisonPath).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].inquiryId").value(inquiryId))
+                .andExpect(jsonPath("$.data[0].revision").value(2))
+                .andExpect(jsonPath("$.data[0].quote.total").value(37001.10));
+
+        // One company may have more than one inquiry for the project.
+        var newerInquiryId = UUID.randomUUID();
+        var thirdInquiryId = UUID.randomUUID();
+        var thirdCompanyId = UUID.randomUUID();
+        jdbc.update("insert into auth_companies(id, name, created_at) values (?, '另一家装修企业', now())", thirdCompanyId);
+        for (var row : java.util.Map.of(newerInquiryId, companyId, thirdInquiryId, thirdCompanyId).entrySet()) {
+            jdbc.update("""
+                    insert into company_inquiries(id, company_id, consumer_id, project_id, project_snapshot, material_name,
+                        contact_name, contact_info, message, created_at, updated_at)
+                    select ?, ?, consumer_id, project_id, project_snapshot, material_name, contact_name, contact_info,
+                        message, now(), now() from company_inquiries where id = ?
+                    """, row.getKey(), row.getValue(), UUID.fromString(inquiryId));
+        }
+        mockMvc.perform(post("/api/v1/business/inquiries/{id}/quotes", newerInquiryId).with(company)
+                        .header("Idempotency-Key", "project-quote-" + UUID.randomUUID())
+                        .contentType("application/json").content(quoteInput))
+                .andExpect(status().isOk());
+        var thirdCompany = tokenFor(UUID.randomUUID(), thirdCompanyId, "COMPANY_ADMIN");
+        mockMvc.perform(post("/api/v1/business/inquiries/{id}/quotes", thirdInquiryId).with(thirdCompany)
+                        .header("Idempotency-Key", "project-quote-" + UUID.randomUUID())
+                        .contentType("application/json").content(quoteInput))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(comparisonPath).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].inquiryId").value(thirdInquiryId.toString()))
+                .andExpect(jsonPath("$.data[1].inquiryId").value(newerInquiryId.toString()))
+                .andExpect(jsonPath("$.data[1].revision").value(1))
+                .andExpect(jsonPath("$.data[1].quote.context.versionName").value("客厅方案"));
+
+        var visitPath = "/api/v1/inquiries/" + inquiryId + "/site-visit";
+        var companyVisitPath = "/api/v1/business/inquiries/" + inquiryId + "/site-visit";
+        var visitKey = "site-visit-" + UUID.randomUUID();
+        var time = validUntil.atTime(14, 30);
+        var visitInput = """
+                {"action":"REQUEST","quoteRevision":2,"previousEventId":0,"scheduledAt":"%s","note":"周末方便上门"}
+                """.formatted(time);
+        mockMvc.perform(post(visitPath).with(outsider).header("Idempotency-Key", visitKey)
+                        .contentType("application/json").content(visitInput))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post(visitPath).with(consumer).header("Idempotency-Key", visitKey)
+                        .contentType("application/json").content(visitInput.replace("\"quoteRevision\":2", "\"quoteRevision\":1")))
+                .andExpect(status().isConflict());
+        var requested = mockMvc.perform(post(visitPath).with(consumer).header("Idempotency-Key", visitKey)
+                        .contentType("application/json").content(visitInput))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.events[?(@.eventType == 'SITE_VISIT')].siteVisit.status",
+                        org.hamcrest.Matchers.contains("REQUESTED")))
+                .andReturn().getResponse().getContentAsString();
+        var visitSummaryPath = "$.data[?(@.id == '" + inquiryId + "')]";
+        mockMvc.perform(get(url).with(outsider)).andExpect(status().isNotFound());
+        mockMvc.perform(get(url).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(visitSummaryPath + ".siteVisitStatus", org.hamcrest.Matchers.contains("REQUESTED")));
+        var requestEvents = mapper.readTree(requested).path("data").path("events");
+        var requestEventId = requestEvents.get(requestEvents.size() - 1).path("id").asLong();
+        mockMvc.perform(post(visitPath).with(consumer).header("Idempotency-Key", visitKey)
+                        .contentType("application/json").content(visitInput))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.events[?(@.eventType == 'SITE_VISIT')]", org.hamcrest.Matchers.hasSize(1)));
+
+        var proposedTime = time.plusHours(1);
+        var proposeInput = """
+                {"action":"PROPOSE","quoteRevision":2,"previousEventId":%s,"scheduledAt":"%s"}
+                """.formatted(requestEventId, proposedTime);
+        mockMvc.perform(post(companyVisitPath).with(otherCompany).header("Idempotency-Key", "site-visit-" + UUID.randomUUID())
+                        .contentType("application/json").content(proposeInput))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post(companyVisitPath).with(viewer).header("Idempotency-Key", "site-visit-" + UUID.randomUUID())
+                        .contentType("application/json").content(proposeInput))
+                .andExpect(status().isForbidden());
+        var proposed = mockMvc.perform(post(companyVisitPath).with(company).header("Idempotency-Key", "site-visit-" + UUID.randomUUID())
+                        .contentType("application/json").content(proposeInput))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.events[?(@.eventType == 'SITE_VISIT')].siteVisit.status",
+                        org.hamcrest.Matchers.contains("REQUESTED", "PROPOSED")))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(url).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(visitSummaryPath + ".siteVisitStatus", org.hamcrest.Matchers.contains("PROPOSED")))
+                .andExpect(jsonPath(visitSummaryPath + ".siteVisitAt", org.hamcrest.Matchers.contains(proposedTime.toString() + ":00")));
+        var proposalEvents = mapper.readTree(proposed).path("data").path("events");
+        var proposalEventId = proposalEvents.get(proposalEvents.size() - 1).path("id").asLong();
+        var confirmInput = """
+                {"action":"CONFIRM","quoteRevision":2,"previousEventId":%s}
+                """.formatted(proposalEventId);
+        mockMvc.perform(post(visitPath).with(consumer).header("Idempotency-Key", "site-visit-" + UUID.randomUUID())
+                        .contentType("application/json").content(confirmInput.replace(Long.toString(proposalEventId), Long.toString(requestEventId))))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post(visitPath).with(consumer).header("Idempotency-Key", "site-visit-" + UUID.randomUUID())
+                        .contentType("application/json").content(confirmInput))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.events[?(@.siteVisit.status == 'CONFIRMED')].siteVisit.scheduledAt",
+                        org.hamcrest.Matchers.contains(proposedTime.toString() + ":00")));
+        mockMvc.perform(get(url).with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(visitSummaryPath + ".siteVisitStatus", org.hamcrest.Matchers.contains("CONFIRMED")))
+                .andExpect(jsonPath(visitSummaryPath + ".siteVisitAt", org.hamcrest.Matchers.contains(proposedTime.toString() + ":00")));
+        mockMvc.perform(get("/api/v1/notifications").with(consumer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.title == '量房预约有更新')]", org.hamcrest.Matchers.hasSize(1)));
+    }
+
+    @Test
+    void inquiryReadCursorsAndReplyAutoProgressionWorkForBothSides() throws Exception {
+        var companyId = UUID.randomUUID();
+        var companyUserId = UUID.randomUUID();
+        var consumerId = UUID.randomUUID();
+        var inquiryId = UUID.randomUUID();
+        jdbc.update("insert into auth_companies(id, name, created_at) values (?, 'Read Cursor Studio', now())", companyId);
+        jdbc.update("insert into auth_users(id, email, password_hash, display_name, account_type, company_id, role, created_at) "
+                        + "values (?, ?, 'x', 'Company', 'BUSINESS', ?, 'COMPANY_ADMIN', now())",
+                companyUserId, companyUserId + "@example.test", companyId);
+        jdbc.update("insert into auth_users(id, email, password_hash, display_name, account_type, role, created_at) "
+                        + "values (?, ?, 'x', 'Consumer', 'PERSONAL', 'PERSONAL_USER', now())",
+                consumerId, consumerId + "@example.test");
+        jdbc.update("insert into company_inquiries(id, company_id, consumer_id, material_quote_id, material_name, "
+                        + "contact_name, contact_info, message, status, version, created_at, updated_at) "
+                        + "values (?, ?, ?, null, '风格模板：暖木空间', 'Lin', '13800000000', '请介绍一下方案', 'NEW', 0, now(), now())",
+                inquiryId, companyId, consumerId);
+        jdbc.update("insert into company_inquiry_events(inquiry_id, actor_type, event_type, status, created_at) "
+                        + "values (?, 'CONSUMER', 'CREATED', 'NEW', now())", inquiryId);
+        var createdEventId = jdbc.queryForObject("select max(id) from company_inquiry_events where inquiry_id = ?", Long.class, inquiryId);
+        var companyToken = tokenFor(companyUserId, companyId, "COMPANY_ADMIN");
+        var consumerToken = tokenFor(consumerId, null, "PERSONAL_USER");
+
+        mockMvc.perform(get("/api/v1/business/inquiries").with(companyToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(true));
+        mockMvc.perform(get("/api/v1/business/inquiries/unread-count").with(companyToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(1));
+        mockMvc.perform(patch("/api/v1/business/inquiries/{id}/read", inquiryId).with(companyToken)
+                        .contentType("application/json").content("{\"throughEventId\":" + createdEventId + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unread").value(false));
+        mockMvc.perform(get("/api/v1/business/inquiries/unread-count").with(companyToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(0));
+
+        mockMvc.perform(post("/api/v1/business/inquiries/{id}/replies", inquiryId).with(companyToken)
+                        .contentType("application/json").content("{\"content\":\"已收到，我来跟进。\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONTACTED"))
+                .andExpect(jsonPath("$.data.unread").value(false));
+        mockMvc.perform(get("/api/v1/inquiries").with(consumerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(true))
+                .andExpect(jsonPath("$.data[0].status").value("CONTACTED"));
+        mockMvc.perform(get("/api/v1/inquiries/unread-count").with(consumerToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(1));
+        var companyReplyEventId = jdbc.queryForObject("select max(id) from company_inquiry_events where inquiry_id = ? and actor_type = 'COMPANY'", Long.class, inquiryId);
+        mockMvc.perform(patch("/api/v1/inquiries/{id}/read", inquiryId).with(consumerToken)
+                        .contentType("application/json").content("{\"throughEventId\":" + companyReplyEventId + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unread").value(false));
+
+        mockMvc.perform(post("/api/v1/inquiries/{id}/replies", inquiryId).with(consumerToken)
+                        .contentType("application/json").content("{\"content\":\"请补充材料清单。\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unread").value(false));
+        mockMvc.perform(get("/api/v1/business/inquiries").with(companyToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].unread").value(true));
+        mockMvc.perform(post("/api/v1/business/inquiries/{id}/replies", inquiryId).with(companyToken)
+                        .contentType("application/json").content("{\"content\":\"材料清单已补充。\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.unread").value(false));
+    }
+
+    @Test
+    void quickRepliesArePersistedIsolatedAndValidated() throws Exception {
+        var companyA = UUID.randomUUID();
+        var companyB = UUID.randomUUID();
+        jdbc.update("insert into auth_companies(id, name, created_at) values (?, 'Quick A', now()), (?, 'Quick B', now())", companyA, companyB);
+        var owner = token(companyA, "COMPANY_ADMIN");
+        var other = token(companyB, "COMPANY_ADMIN");
+        var endpoint = "/api/v1/business/quick-replies";
+        mockMvc.perform(get(endpoint).with(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.replies.length()").value(4)).andExpect(jsonPath("$.data.version").value(0));
+        mockMvc.perform(put(endpoint).with(owner).contentType("application/json")
+                        .content("{\"replies\":[\"  自定义回复  \"],\"version\":0}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.replies[0]").value("自定义回复"));
+        mockMvc.perform(get(endpoint).with(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.replies[0]").value("自定义回复")).andExpect(jsonPath("$.data.version").value(1));
+        mockMvc.perform(get(endpoint).with(other)).andExpect(status().isOk()).andExpect(jsonPath("$.data.replies.length()").value(4));
+        mockMvc.perform(put(endpoint).with(owner).contentType("application/json").content("{\"replies\":[],\"version\":0}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(put(endpoint).with(owner).contentType("application/json").content("{\"replies\":[\"  \"],\"version\":1}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put(endpoint).with(token(companyA, "COMPANY_VIEWER")).contentType("application/json")
+                        .content("{\"replies\":[],\"version\":1}")).andExpect(status().isForbidden());
+        mockMvc.perform(get(endpoint).with(tokenFor(UUID.randomUUID(), null, "PERSONAL_USER"))).andExpect(status().isForbidden());
+        mockMvc.perform(put(endpoint).with(owner).contentType("application/json").content("{\"replies\":[],\"version\":1}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.replies.length()").value(0));
+        mockMvc.perform(get(endpoint).with(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.replies.length()").value(0)).andExpect(jsonPath("$.data.version").value(2));
     }
 
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder pu(String path) {

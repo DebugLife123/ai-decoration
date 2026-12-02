@@ -79,11 +79,9 @@ public class BudgetController {
 
     @GetMapping("/{id}")
     public ApiResponse<SavedBudget> get(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
-        var items = archiveService.list(ownerId(jwt), null).stream()
-                .filter(budget -> budget.id().equals(id))
-                .toList();
-        if (items.isEmpty()) throw notFound();
-        return ApiResponse.success(items.getFirst());
+        var budget = archiveService.findByOwner(ownerId(jwt), id);
+        if (budget == null) throw notFound();
+        return ApiResponse.success(budget);
     }
 
     @DeleteMapping("/{id}")

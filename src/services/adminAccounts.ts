@@ -3,7 +3,7 @@ import { apiRequest } from './authSession';
 export type ManagedAccountType = 'PERSONAL' | 'BUSINESS';
 export type ManagedAccountStatus = 'ACTIVE' | 'DISABLED';
 export interface ManagedAccount {
-  id: string; email: string; displayName: string; accountType: ManagedAccountType; status: ManagedAccountStatus;
+  id: string; email: string; phone?: string | null; displayName: string; accountType: ManagedAccountType; status: ManagedAccountStatus;
   companyId: string | null; companyName: string | null; certificationStatus: string;
   materialCount: number; caseCount: number; balance: number; createdAt: string; lastLoginAt: string | null;
 }

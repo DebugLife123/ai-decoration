@@ -1,11 +1,15 @@
 package com.decoration.budget;
 
 import com.decoration.business.IdempotencyStore;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -42,28 +46,24 @@ public class BudgetArchiveService {
                 """, id, ownerId, request.projectId(), result.pricingMode(), result.modelVersion(),
                 writeJson(request), writeJson(result), result.totalLow(), result.totalHigh(),
                 result.dataQuality(), now);
-        return toSaved(id, request.projectId(), result, now.toInstant());
+        return new SavedBudget(id, request.projectId(), result.pricingMode(), result.modelVersion(),
+                result.totalLow(), result.totalHigh(), result.dataQuality(), result,
+                objectMapper.valueToTree(request), now.toInstant());
     }
 
-    private SavedBudget findByOwner(UUID ownerId, UUID id) {
+    public SavedBudget findByOwner(UUID ownerId, UUID id) {
         var rows = jdbc.query("""
                 select id, project_id, pricing_mode, model_version, total_low, total_high,
-                       data_quality, result_json, created_at
+                       data_quality, result_json, input_json, created_at
                 from project_budget_estimates where owner_id = ? and id = ?
-                """, (rs, n) -> {
-            var result = readResult(rs.getString("result_json"));
-            return new SavedBudget(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
-                    rs.getString("pricing_mode"), rs.getString("model_version"),
-                    rs.getBigDecimal("total_low"), rs.getBigDecimal("total_high"),
-                    rs.getString("data_quality"), result, rs.getTimestamp("created_at").toInstant());
-        }, ownerId, id);
+                """, this::mapSavedBudget, ownerId, id);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
     public List<SavedBudget> list(UUID ownerId, UUID projectId) {
         var sql = new StringBuilder("""
                 select id, project_id, pricing_mode, model_version, total_low, total_high,
-                       data_quality, result_json, created_at
+                       data_quality, result_json, input_json, created_at
                 from project_budget_estimates where owner_id = ?
                 """);
         var args = new ArrayList<Object>();
@@ -73,14 +73,7 @@ public class BudgetArchiveService {
             args.add(projectId);
         }
         sql.append(" order by created_at desc limit 50");
-        return jdbc.query(sql.toString(), (rs, n) -> {
-            var result = readResult(rs.getString("result_json"));
-            return new SavedBudget(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
-                    rs.getString("pricing_mode"), rs.getString("model_version"),
-                    rs.getBigDecimal("total_low"), rs.getBigDecimal("total_high"),
-                    rs.getString("data_quality"), result,
-                    rs.getTimestamp("created_at").toInstant());
-        }, args.toArray());
+        return jdbc.query(sql.toString(), this::mapSavedBudget, args.toArray());
     }
 
     @Transactional
@@ -88,11 +81,6 @@ public class BudgetArchiveService {
         var changed = jdbc.update("delete from project_budget_estimates where owner_id = ? and id = ?",
                 ownerId, id);
         return changed > 0;
-    }
-
-    private SavedBudget toSaved(UUID id, UUID projectId, EstimateResult result, Instant createdAt) {
-        return new SavedBudget(id, projectId, result.pricingMode(), result.modelVersion(),
-                result.totalLow(), result.totalHigh(), result.dataQuality(), result, createdAt);
     }
 
     private String writeJson(Object value) {
@@ -103,11 +91,20 @@ public class BudgetArchiveService {
         }
     }
 
-    private EstimateResult readResult(String json) {
+    private SavedBudget mapSavedBudget(ResultSet row, int rowNumber) throws SQLException {
+        var resultJson = row.getString("result_json");
+        var inputJson = row.getString("input_json");
+        EstimateResult result;
+        JsonNode input;
         try {
-            return objectMapper.readValue(json, EstimateResult.class);
-        } catch (Exception exception) {
+            result = objectMapper.readValue(resultJson, EstimateResult.class);
+            input = objectMapper.readTree(inputJson);
+        } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Unable to read stored budget payload", exception);
         }
+        return new SavedBudget(row.getObject("id", UUID.class), row.getObject("project_id", UUID.class),
+                row.getString("pricing_mode"), row.getString("model_version"), row.getBigDecimal("total_low"),
+                row.getBigDecimal("total_high"), row.getString("data_quality"), result, input,
+                row.getTimestamp("created_at").toInstant());
     }
 }

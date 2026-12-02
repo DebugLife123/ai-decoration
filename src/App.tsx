@@ -18,6 +18,7 @@ import ProjectsPage from './pages/ProjectsPage';
 import MaterialsPage from './pages/MaterialsPage';
 import CompanyDirectoryPage from './pages/CompanyDirectoryPage';
 import CaseCatalogPage from './pages/CaseCatalogPage';
+import BudgetDetailsPage from './pages/BudgetDetailsPage';
 import BudgetPage from './pages/BudgetPage';
 import SubscriptionPage from './pages/SubscriptionPage';
 import BusinessPage from './pages/BusinessPage';
@@ -126,6 +127,7 @@ function App() {
           <Route path="/companies/:companyId" element={<PublicDisplayRoute><CompanyPage /></PublicDisplayRoute>} />
           <Route path="/notifications" element={<RoleRoute role="consumer"><NotificationsPage /></RoleRoute>} />
           <Route path="/business/notifications" element={<RoleRoute role="business"><NotificationsPage /></RoleRoute>} />
+          <Route path="/budget/details" element={<RoleRoute role="consumer"><BudgetDetailsPage /></RoleRoute>} />
           <Route path="/budget" element={<PublicDisplayRoute><BudgetPage /></PublicDisplayRoute>} />
           <Route path="/subscription" element={<PublicDisplayRoute><SubscriptionPage /></PublicDisplayRoute>} />
           <Route path="/profile" element={<RoleRoute role="consumer"><ProfilePage /></RoleRoute>} />

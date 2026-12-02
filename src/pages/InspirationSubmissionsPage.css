@@ -81,6 +81,7 @@
   white-space: nowrap;
 }
 .submission-history article > em.pending { color: #9a7121; background: #fff3d7; }
+.submission-history article > em.draft { color: #6d647b; background: #eeeaf5; }
 .submission-history article > em.approved { color: #35735a; background: #e2f3e9; }
 .submission-history article > em.rejected { color: #a64e56; background: #fde6e5; }
 .submission-item-title { display: flex; flex-direction: column; align-items: start; min-width: 0; gap: 5px; }
@@ -90,6 +91,7 @@
 .submission-row-actions .submission-edit-button { color: #5f50b8; background: #f2effb; border: 1px solid #e4def4; }
 .submission-row-actions .submission-edit-button:hover { color: #fff; background: #6756c4; border-color: #6756c4; }
 .submission-row-actions .submission-delete-button { color: #a64e56; background: #fff5f4; border: 1px solid #f1d9d8; }
+.submission-row-actions .submission-withdraw-button { color: #9a7121; background: #fff8e8; border: 1px solid #f0dfb8; }
 .submission-row-actions .submission-delete-button:hover { color: #fff; background: #b34f55; border-color: #b34f55; }
 .submission-search { display: grid; grid-template-columns: 94px minmax(0, 1fr); align-items: center; gap: 12px; margin: 18px 0 8px; color: #6d647b; font-size: 13px; font-weight: 600; }
 .submission-search input { width: 100%; min-height: 42px; box-sizing: border-box; padding: 0 13px; color: #342b49; background: #fcfbff; border: 1px solid #ded8ea; border-radius: 8px; font: inherit; }
@@ -99,6 +101,8 @@
 .submission-delete-dialog > p { color: #6f657b; line-height: 1.6; }
 .submission-delete-confirm { color: #fff; background: #b34f55; border: 1px solid #b34f55; }
 .submission-delete-confirm:hover:not(:disabled) { background: #983f46; }
+.submission-form-actions .submission-draft-button { color: #5f50b8; background: #f5f2fb; border: 1px solid #e2dcf0; box-shadow: none; }
+.submission-form-actions .submission-draft-button:hover:not(:disabled) { color: #5142a8; background: #ebe6f7; }
 @media (max-width: 800px) {
   .submission-search { grid-template-columns: 1fr; gap: 7px; }
   .submission-history article { grid-template-columns: minmax(0, 1fr) auto; }

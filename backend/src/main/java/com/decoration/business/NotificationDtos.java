@@ -13,7 +13,11 @@ public final class NotificationDtos {
         ADMIN_REVIEW,
         ADMIN_PAYMENT,
         ADMIN_SUBSCRIPTION,
-        MATERIAL_REVIEW
+        MATERIAL_REVIEW,
+        INSPIRATION_REVIEW,
+        SUBSCRIPTION_EXPIRING,
+        SUBSCRIPTION_EXPIRED,
+        SUBSCRIPTION_QUOTA
     }
 
     public record Notification(String key, NotificationType type, String title, String message,

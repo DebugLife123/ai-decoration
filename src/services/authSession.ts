@@ -3,6 +3,7 @@ export type AccountType = 'personal' | 'business';
 export interface AuthUser {
   id: string;
   email: string;
+  phone?: string | null;
   displayName: string;
   accountType: AccountType;
   companyId: string | null;
@@ -134,3 +135,6 @@ export async function authRequest<T>(path: string, body?: unknown): Promise<T> {
   if (!payload) throw new Error('登录服务返回了无法识别的响应，请稍后重试。');
   return payload.data;
 }
+
+export interface CaptchaChallenge { captchaId: string; image: string; expiresInSeconds: number }
+export function loadCaptcha() { return apiRequest<CaptchaChallenge>('/api/v1/auth/captcha'); }

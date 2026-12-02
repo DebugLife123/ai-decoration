@@ -277,6 +277,9 @@
 .inquiry-main { min-width: 0; flex: 1; }
 .inquiry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px 16px; }
 .inquiry-heading h3 { color: var(--color-text-primary); font-size: 16px; line-height: 1.4; }
+.inquiry-row.unread { background: #fffdf6; }
+.inquiry-heading-meta { display: flex; align-items: center; gap: 9px; }
+.inquiry-unread { padding: 4px 7px; color: #9c4e42; background: #fff0ed; border: 1px solid #f2d5cf; border-radius: 4px; font-size: 10px; font-weight: 800; }
 .inquiry-heading time { color: var(--color-text-muted); font-size: 12px; }
 .inquiry-contact { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 7px; font-size: 13px; }
 .inquiry-contact strong { color: var(--color-text-secondary); }
@@ -285,6 +288,7 @@
 .inquiry-status { flex: none; }
 .inquiry-status select:disabled { opacity: .6; cursor: wait; }
 .inquiry-reply { margin-top: 13px; padding: 11px 13px; border-left: 3px solid var(--color-primary); background: #f7f6fc; }
+.inquiry-reply.consumer-reply { border-left-color: #6a927f; background: #f3f8f5; }
 .inquiry-reply strong { color: var(--color-primary-dark); font-size: 12px; }
 .inquiry-reply p { margin-top: 5px; color: var(--color-text-secondary); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
 .inquiry-reply-form { display: grid; gap: 7px; max-width: 680px; margin-top: 14px; }
@@ -340,7 +344,7 @@
 .subscription-orders-heading h3 { margin: 0; }
 .subscription-orders-heading span { color: var(--color-text-muted); font-size: 11px; }
 .subscription-order-table { margin-top: 12px; overflow-x: auto; }
-.subscription-order-row { display: grid; grid-template-columns: minmax(190px, 1.5fr) minmax(80px, .6fr) minmax(80px, .6fr) minmax(110px, .8fr); align-items: center; gap: 10px; min-width: 540px; min-height: 52px; border-bottom: 1px solid var(--color-border-light); color: var(--color-text-secondary); font-size: 11px; }
+.subscription-order-row { display: grid; grid-template-columns: minmax(190px, 1.5fr) minmax(80px, .6fr) minmax(80px, .6fr) minmax(110px, .8fr) 80px; align-items: center; gap: 10px; min-width: 620px; min-height: 52px; border-bottom: 1px solid var(--color-border-light); color: var(--color-text-secondary); font-size: 11px; }
 .subscription-order-row > span:first-child strong, .subscription-order-row > span:first-child small { display: block; }
 .subscription-order-row > span:first-child strong { color: var(--color-text-primary); font-weight: 600; }
 .subscription-order-row > span:first-child small { margin-top: 4px; color: var(--color-text-muted); }
@@ -348,7 +352,26 @@
 .subscription-order-status { color: #9a6a21; }
 .subscription-order-status.paid { color: #287454; }
 .subscription-order-status.cancelled { color: #9b3c35; }
+.subscription-order-cancel { min-height: 30px; padding: 0 9px; color: #9b3c35; background: #fff; border: 1px solid #e8c4c0; border-radius: 7px; font-size: 11px; font-weight: 700; }
+.subscription-order-cancel:hover:not(:disabled) { background: #fff2ef; border-color: #d9958d; }
+.subscription-order-cancel:disabled { opacity: .55; cursor: wait; }
 .subscription-orders-empty { padding: 26px 0 8px; color: var(--color-text-muted); font-size: 12px; text-align: center; }
+
+.subscription-cancel-backdrop { position: fixed; z-index: 1200; inset: 0; display: grid; place-items: center; padding: 20px; background: rgb(25 22 37 / 56%); backdrop-filter: blur(3px); }
+.subscription-cancel-dialog { width: min(440px, 100%); padding: 26px; background: var(--color-bg-card); border: 1px solid var(--color-border-light); border-radius: 16px; box-shadow: 0 24px 70px rgb(24 20 44 / 28%); }
+.subscription-cancel-dialog h2 { margin-top: 8px; color: var(--color-text-primary); font-family: var(--font-display); font-size: 21px; line-height: 1.35; }
+.subscription-cancel-dialog > p { margin-top: 9px; color: var(--color-text-secondary); font-size: 13px; line-height: 1.65; }
+.subscription-cancel-dialog dl { display: grid; gap: 12px; margin: 21px 0 0; padding: 16px 0; border-top: 1px solid var(--color-border-light); border-bottom: 1px solid var(--color-border-light); }
+.subscription-cancel-dialog dl > div { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 12px; }
+.subscription-cancel-dialog dt { color: var(--color-text-muted); font-size: 12px; }
+.subscription-cancel-dialog dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--color-text-primary); font-size: 13px; font-weight: 650; }
+.subscription-cancel-dialog dl > div:last-child dd { color: var(--color-primary); font-size: 16px; }
+.subscription-cancel-error { padding: 9px 11px; color: #9b3c35 !important; background: #fff2ef; }
+.subscription-cancel-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 20px; }
+.subscription-cancel-actions button { min-height: 40px; padding: 0 15px; color: var(--color-text-secondary); background: #fff; border: 1px solid var(--color-border); border-radius: 8px; font-size: 13px; font-weight: 700; }
+.subscription-cancel-actions button.danger { color: #fff; background: #b34f55; border-color: #b34f55; }
+.subscription-cancel-actions button:disabled { opacity: .55; cursor: wait; }
+.subscription-cancel-actions button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
 @media (max-width: 900px) {
   .business-hero { align-items: flex-start; }
@@ -356,6 +379,11 @@
   .overview-grid, .cert-form { grid-template-columns: 1fr; }
   .form-grid-4 { grid-template-columns: repeat(2, 1fr); }
   .subscription-grid, .subscription-detail-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .subscription-cancel-dialog { padding: 22px 20px; }
+  .subscription-cancel-actions button { flex: 1; }
 }
 
 @media (max-width: 640px) {
@@ -451,4 +479,105 @@
   width: 16px;
   height: 16px;
   accent-color: var(--accent, #426a56);
+}
+
+/* Conversation workspace */
+.business-chat-shell { display: grid; grid-template-columns: minmax(245px, 30%) minmax(0, 1fr); min-height: 650px; padding: 0; overflow: hidden; border-radius: 14px; background: #fff; box-shadow: 0 16px 44px rgb(49 36 88 / 8%); }
+.business-chat-sidebar { min-width: 0; background: #fbfaff; border-right: 1px solid var(--color-border-light); }
+.business-chat-sidebar-heading { display: flex; align-items: center; justify-content: space-between; min-height: 61px; padding: 0 17px; border-bottom: 1px solid var(--color-border-light); }
+.business-chat-sidebar-heading > div { display: grid; gap: 3px; }
+.business-chat-sidebar-heading strong { font-size: 15px; }
+.business-chat-sidebar-heading small { color: var(--color-text-muted); font-size: 10px; }
+.business-chat-sidebar-heading span { display: grid; min-width: 25px; height: 25px; place-items: center; color: var(--color-primary); background: #eee9ff; border-radius: 50%; font-size: 11px; font-weight: 800; }
+.business-chat-tools { display: grid; gap: 9px; padding: 12px 14px; border-bottom: 1px solid var(--color-border-light); }
+.business-chat-tools input { width: 100%; min-height: 34px; padding: 0 10px; color: var(--color-text-primary); background: #fff; border: 1px solid var(--color-border); border-radius: 7px; font: inherit; font-size: 12px; }
+.business-chat-tools input:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.business-chat-view-filters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 3px; background: #f2f0f6; border-radius: 8px; }
+.business-chat-view-filters button { min-height: 34px; color: var(--color-text-secondary); background: transparent; border: 1px solid transparent; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; transition: color 150ms ease, background 150ms ease, box-shadow 150ms ease; }
+.business-chat-view-filters button:hover { color: var(--color-primary-dark); background: #fff; }
+.business-chat-view-filters button.active { color: var(--color-primary-dark); background: #fff; border-color: #e7e2f2; box-shadow: 0 1px 3px rgb(43 34 67 / 9%); font-weight: 800; }
+.business-chat-view-filters button:focus-visible, .business-chat-item:focus-visible, .business-chat-composer button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.business-chat-tools .inquiry-filter { display: flex; }
+.business-chat-tools .inquiry-filter select { flex: 1; min-width: 0; }
+.business-chat-list { max-height: 560px; overflow-y: auto; }
+.business-chat-item { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 80px; padding: 12px 13px; color: inherit; background: transparent; border: 0; border-bottom: 1px solid rgb(227 222 239 / 68%); text-align: left; cursor: pointer; transition: background 160ms ease; }
+.business-chat-item:hover { background: #f4f1fd; }
+.business-chat-item.active { background: #eee9ff; box-shadow: inset 3px 0 0 var(--color-primary); }
+.business-chat-item.unread .business-chat-item-copy strong { font-weight: 800; }
+.business-chat-avatar { display: grid; width: 38px; height: 38px; place-items: center; color: #fff; background: #6a927f; border-radius: 10px; font-size: 14px; font-weight: 800; }
+.business-chat-item-copy { display: grid; min-width: 0; gap: 4px; }
+.business-chat-item-copy strong, .business-chat-item-copy small, .business-chat-item-copy em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.business-chat-item-copy strong { color: var(--color-text-primary); font-size: 13px; }
+.business-chat-item-copy small { color: var(--color-primary); font-size: 11px; }
+.business-chat-item-copy em { color: var(--color-text-muted); font-size: 11px; font-style: normal; }
+.business-chat-item-meta { display: grid; align-self: stretch; justify-items: end; gap: 8px; padding-top: 1px; }
+.business-chat-item-meta time { color: var(--color-text-muted); font-size: 10px; white-space: nowrap; }
+.business-chat-item-meta i { width: 8px; height: 8px; background: #d45d56; border-radius: 50%; }
+.business-chat-window { display: flex; min-width: 0; flex-direction: column; background: #fff; }
+.business-chat-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 73px; padding: 13px 20px; border-bottom: 1px solid var(--color-border-light); }
+.business-chat-header > div:first-child { display: grid; min-width: 0; gap: 5px; }
+.business-chat-header > div:first-child strong { overflow: hidden; font-size: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.business-chat-header > div:first-child span { overflow: hidden; color: var(--color-text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.business-chat-header-actions { display: flex; align-items: center; flex: none; gap: 10px; }
+.business-chat-status { padding: 6px 9px; color: #315c52; background: #e7f2ee; border-radius: 5px; font-size: 11px; font-weight: 800; }
+.business-chat-status.new { color: #775a18; background: #fbf2d9; }
+.business-chat-status.closed { color: #59616a; background: #eef0f1; }
+.business-chat-status-select { display: flex; align-items: center; gap: 7px; color: var(--color-text-muted); font-size: 11px; }
+.business-chat-status-select select { min-width: 86px; padding: 6px 26px 6px 8px; color: var(--color-text-primary); background: #fff; border: 1px solid var(--color-border); border-radius: 5px; font-size: 11px; }
+.business-chat-meta { display: flex; justify-content: space-between; gap: 16px; padding: 8px 20px; color: var(--color-text-muted); background: #fcfcfd; border-bottom: 1px solid var(--color-border-light); font-size: 10px; }
+.business-chat-messages { flex: 1; min-height: 400px; max-height: 480px; overflow-y: auto; padding: 20px 22px 14px; background: #fbfbfd; }
+.business-chat-day { display: flex; justify-content: center; margin-bottom: 20px; }
+.business-chat-day span { padding: 4px 9px; color: var(--color-text-muted); background: #eef0f4; border-radius: 5px; font-size: 10px; }
+.business-chat-message { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 18px; }
+.business-chat-message.consumer { flex-direction: row-reverse; }
+.business-chat-message-avatar { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; color: #fff; background: #6a927f; border-radius: 9px; font-size: 10px; font-weight: 800; }
+.business-chat-message.company .business-chat-message-avatar { background: var(--color-primary); }
+.business-chat-message > div:last-child { display: grid; max-width: min(72%, 520px); gap: 4px; }
+.business-chat-message.consumer > div:last-child { justify-items: end; }
+.business-chat-author { color: var(--color-text-muted); font-size: 10px; }
+.business-chat-message p { padding: 10px 13px; color: var(--color-text-primary); background: #fff; border: 1px solid #e5e1ec; border-radius: 4px 14px 14px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; box-shadow: 0 2px 7px rgb(57 47 85 / 4%); }
+.business-chat-message.consumer p { color: #fff; background: #6a927f; border-color: #6a927f; border-radius: 14px 4px 14px 14px; }
+.business-chat-message time { color: var(--color-text-muted); font-size: 10px; }
+.business-chat-status-event { display: flex; justify-content: center; align-items: center; gap: 7px; margin: 15px 0; color: var(--color-text-muted); font-size: 10px; }
+.business-chat-status-event span { color: var(--color-success); }
+.business-chat-composer { display: grid; gap: 9px; padding: 13px 17px 15px; border-top: 1px solid var(--color-border-light); background: #fff; }
+.business-chat-composer textarea { width: 100%; min-height: 65px; padding: 10px 12px; color: var(--color-text-primary); background: #fbfbfd; border: 1px solid var(--color-border); border-radius: 8px; resize: vertical; font: inherit; font-size: 13px; }
+.business-chat-composer textarea:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.business-chat-composer > div { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.business-chat-composer > div span { color: var(--color-text-muted); font-size: 10px; }
+.business-chat-composer > div > button { min-width: 92px; min-height: 40px; padding: 0 17px; color: #fff; background: var(--color-primary); border: 1px solid var(--color-primary); border-radius: 8px; font-size: 13px; font-weight: 800; box-shadow: 0 2px 5px rgb(83 67 168 / 18%); transition: background 150ms ease, box-shadow 150ms ease, transform 150ms ease; }
+.business-chat-composer > div > button:hover:not(:disabled) { background: var(--color-primary-dark); border-color: var(--color-primary-dark); box-shadow: 0 4px 10px rgb(83 67 168 / 22%); transform: translateY(-1px); }
+.business-chat-composer > div > button:disabled { opacity: .5; cursor: not-allowed; }
+.business-page button { transition: color .18s ease, background .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.business-page .primary-button, .business-page .case-form-actions > button, .business-page .modal-secondary-button, .business-page .inquiry-reply-form button, .business-page .subscription-plan-list article > button, .business-page .certification-payment-card > button, .business-page .certification-proof-actions button { min-height: 40px; border-radius: 8px; }
+.business-page .primary-button:hover:not(:disabled), .business-page .case-submission-actions > button:hover:not(:disabled), .business-page .case-form-actions > button:hover:not(:disabled), .business-page .modal-secondary-button:hover:not(:disabled), .business-page .inquiry-reply-form button:hover:not(:disabled), .business-page .subscription-plan-list article > button:hover:not(:disabled), .business-page .certification-payment-card > button:hover:not(:disabled), .business-page .certification-proof-actions button:hover:not(:disabled), .business-chat-composer > div > button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 14px rgb(74 62 110 / 13%); }
+.business-page .case-submission-actions > button { min-height: 38px; padding: 0 12px; }
+.business-page .business-chat-view-filters button { min-height: 38px; padding: 0 11px; }
+.business-chat-closed { padding: 15px; color: var(--color-text-muted); background: #f7f7f8; border-top: 1px solid var(--color-border-light); text-align: center; font-size: 11px; }
+.business-chat-empty { display: grid; flex: 1; place-content: center; justify-items: center; gap: 8px; padding: 40px; color: var(--color-text-muted); text-align: center; }
+.business-chat-empty strong { color: var(--color-text-primary); font-size: 16px; }
+.business-chat-empty span { font-size: 12px; }
+@media (max-width: 760px) {
+  .business-chat-shell { grid-template-columns: 1fr; min-height: 0; }
+  .business-chat-sidebar { border-right: 0; border-bottom: 1px solid var(--color-border-light); }
+  .business-chat-list { display: flex; max-height: none; overflow-x: auto; overflow-y: hidden; }
+  .business-chat-item { min-width: 215px; border-right: 1px solid var(--color-border-light); border-bottom: 0; }
+  .business-chat-window { min-height: 620px; }
+  .business-chat-messages { min-height: 360px; padding: 17px 14px; }
+  .business-chat-header { align-items: flex-start; flex-direction: column; padding: 13px 14px; }
+  .business-chat-header-actions { width: 100%; justify-content: space-between; }
+  .business-chat-meta { padding: 8px 14px; }
+  .business-chat-composer { padding: 12px 14px 14px; }
+  .business-chat-message > div:last-child { max-width: 82%; }
+}
+
+.business-field select { box-sizing: border-box; padding-right: 38px; appearance: none; background-color: #fff; background-image: linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%), linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%); background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-repeat: no-repeat; background-size: 5px 5px, 5px 5px; cursor: pointer; }
+.inquiry-filter select, .inquiry-status select { appearance: none; background-color: #fff; background-image: linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%), linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%); background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-repeat: no-repeat; background-size: 5px 5px, 5px 5px; cursor: pointer; }
+.business-chat-status-select select { appearance: none; background-color: #fff; background-image: linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%), linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%); background-position: calc(100% - 13px) 50%, calc(100% - 8px) 50%; background-repeat: no-repeat; background-size: 5px 5px, 5px 5px; cursor: pointer; }
+@media (max-width: 480px) {
+  .business-chat-window { min-height: min(620px, 75dvh); }
+  .business-chat-messages { min-height: 220px; }
+  .business-chat-composer textarea, .business-modal-form input, .business-modal-form select { font-size: 16px; }
+  .business-chat-composer > div > button, .business-modal-close, .business-modal-form .form-actions button { min-height: 44px; }
+  .business-modal-close { width: 44px; }
 }

@@ -13,12 +13,16 @@ import java.util.List;
 import java.util.UUID;
 
 import static com.decoration.business.NotificationDtos.*;
+import com.decoration.auth.PlatformContactService;
 
 @Service
 public class NotificationService {
     private final JdbcTemplate jdbc;
+    private final PlatformContactService platformContact;
 
-    public NotificationService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    public NotificationService(JdbcTemplate jdbc, PlatformContactService platformContact) {
+        this.jdbc = jdbc; this.platformContact = platformContact;
+    }
 
     @Transactional(readOnly = true)
     public List<Notification> list(UUID recipientId, String recipientRole) {
@@ -32,8 +36,18 @@ public class NotificationService {
         }
         if ("PERSONAL".equals(recipientRole)) addPersonalNotifications(notifications, recipientId);
         if ("ADMIN".equals(recipientRole)) addAdminNotifications(notifications, recipientId);
-        return notifications.stream().sorted(Comparator.comparing(Notification::createdAt, Comparator.nullsLast(Comparator.reverseOrder())))
+        var settings = platformContact.notificationSettings();
+        return notifications.stream().filter(item -> enabled(item.type(), settings))
+                .sorted(Comparator.comparing(Notification::createdAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .limit(100).toList();
+    }
+
+    private static boolean enabled(NotificationType type, com.decoration.auth.PlatformContactDtos.NotificationSettings settings) {
+        return switch (type) {
+            case INQUIRY -> settings.inquiries();
+            case SUBSCRIPTION_EXPIRING, SUBSCRIPTION_EXPIRED, SUBSCRIPTION_QUOTA, ADMIN_SUBSCRIPTION -> settings.subscriptions();
+            default -> settings.reviews();
+        };
     }
 
     @Transactional
@@ -51,6 +65,59 @@ public class NotificationService {
     }
 
     private void addBusinessNotifications(List<Notification> target, UUID companyId, UUID recipientId) {
+        jdbc.query("""
+                select s.id, s.status, s.expires_at, p.name as plan_name,
+                       p.generation_quota, p.material_limit, p.case_limit,
+                       (select coalesce(sum(u.units), 0) from saas_usage_ledger u
+                        where u.subscription_id = s.id and u.usage_type = 'AI_GENERATION') as generation_used,
+                       (select count(*) from material_quotes m where m.company_id = s.company_id) as material_count,
+                       (select count(*) from business_cases c where c.company_id = s.company_id) as case_count
+                from company_subscriptions s join saas_plans p on p.id = s.plan_id
+                where s.company_id = ?
+                """, (ResultSetExtractor<Void>) rs -> {
+            if (rs.next()) {
+                var subscriptionId = rs.getObject("id", UUID.class);
+                var expiresAt = rs.getTimestamp("expires_at");
+                var status = rs.getString("status");
+                var planName = rs.getString("plan_name");
+                var now = Instant.now();
+                if (("ACTIVE".equals(status) || "TRIALING".equals(status)) && expiresAt != null) {
+                    var days = java.time.Duration.between(now, expiresAt.toInstant()).toDays();
+                    if (days >= 0 && days <= 7) {
+                        target.add(notification(recipientId, "BUSINESS", "subscription-expiring:" + subscriptionId + ":" + expiresAt.toInstant(),
+                                NotificationType.SUBSCRIPTION_EXPIRING, "SaaS 订阅即将到期",
+                                "当前“" + planName + "”套餐将在 " + Math.max(0, days) + " 天后到期，请及时续订。",
+                                "/business?tab=subscription", expiresAt));
+                    }
+                }
+                if ("EXPIRED".equals(status) || (expiresAt != null && expiresAt.toInstant().isBefore(now))) {
+                    target.add(notification(recipientId, "BUSINESS", "subscription-expired:" + subscriptionId + ":" + expiresAt.toInstant(),
+                            NotificationType.SUBSCRIPTION_EXPIRED, "SaaS 订阅已过期",
+                            "“" + planName + "”套餐已过期，新增材料、案例和生图功能已暂停，请续订后继续使用。",
+                            "/business?tab=subscription", expiresAt));
+                }
+                var generationQuota = rs.getInt("generation_quota");
+                var generationUsed = rs.getLong("generation_used");
+                var materialLimit = rs.getInt("material_limit");
+                var materialCount = rs.getLong("material_count");
+                var caseLimit = rs.getInt("case_limit");
+                var caseCount = rs.getLong("case_count");
+                if (generationQuota > 0 && generationUsed * 100 >= generationQuota * 80L) {
+                    addQuotaNotification(target, recipientId, subscriptionId, "generation",
+                            "AI 生图已使用 " + generationUsed + "/" + generationQuota + " 次", expiresAt);
+                }
+                if (materialLimit > 0 && materialCount * 100 >= materialLimit * 80L) {
+                    addQuotaNotification(target, recipientId, subscriptionId, "materials",
+                            "材料报价已使用 " + materialCount + "/" + materialLimit + " 条", expiresAt);
+                }
+                if (caseLimit > 0 && caseCount * 100 >= caseLimit * 80L) {
+                    addQuotaNotification(target, recipientId, subscriptionId, "cases",
+                            "案例已使用 " + caseCount + "/" + caseLimit + " 个", expiresAt);
+                }
+            }
+            return null;
+        }, companyId);
+
         jdbc.query("""
                 select id, order_no, amount_cents, paid_at
                 from certification_payment_orders
@@ -156,10 +223,37 @@ public class NotificationService {
                 var id = rs.getObject("id", UUID.class);
                 target.add(notification(recipientId, "BUSINESS", "inquiry:" + id, NotificationType.INQUIRY,
                         "收到新的用户咨询", rs.getString("contact_name") + "正在咨询“" + rs.getString("material_name") + "”。",
-                        "/business?tab=inquiries", rs.getTimestamp("created_at")));
+                        "/business?tab=inquiries&focus=" + id, rs.getTimestamp("created_at")));
             }
             return null;
         }, companyId);
+
+        jdbc.query("""
+                select e.id, e.event_type, e.content, e.created_at, i.id as inquiry_id, i.material_name, i.contact_name
+                from company_inquiry_events e
+                join company_inquiries i on i.id = e.inquiry_id
+                where i.company_id = ? and e.actor_type = 'CONSUMER' and e.event_type in ('REPLY', 'SITE_VISIT')
+                order by e.created_at desc, e.id desc limit 100
+                """, (ResultSetExtractor<Void>) rs -> {
+            while (rs.next()) {
+                var eventId = rs.getLong("id");
+                var inquiryId = rs.getObject("inquiry_id", UUID.class);
+                var siteVisit = "SITE_VISIT".equals(rs.getString("event_type"));
+                var message = siteVisit ? rs.getString("contact_name") + " · " + rs.getString("content")
+                        : rs.getString("contact_name") + "补充了关于“" + rs.getString("material_name") + "”的内容：" + rs.getString("content");
+                target.add(notification(recipientId, "BUSINESS", "inquiry-reply:" + inquiryId + ":" + eventId,
+                        NotificationType.INQUIRY, siteVisit ? "量房预约有更新" : "用户补充了咨询", message,
+                        "/business?tab=inquiries&focus=" + inquiryId, rs.getTimestamp("created_at")));
+            }
+            return null;
+        }, companyId);
+    }
+
+    private void addQuotaNotification(List<Notification> target, UUID recipientId, UUID subscriptionId,
+                                      String quotaKey, String quotaMessage, Timestamp createdAt) {
+        target.add(notification(recipientId, "BUSINESS", "subscription-quota:" + subscriptionId + ":" + quotaKey,
+                NotificationType.SUBSCRIPTION_QUOTA, "套餐额度即将用尽", quotaMessage + "，请及时升级套餐。",
+                "/business?tab=subscription", createdAt));
     }
 
     private void addAdminNotifications(List<Notification> target, UUID adminId) {
@@ -194,7 +288,7 @@ public class NotificationService {
                 var companyId = rs.getObject("company_id", UUID.class);
                 target.add(notification(adminId, "ADMIN", "admin-review:" + companyId + ":" + rs.getInt("version"), NotificationType.ADMIN_REVIEW,
                         "有新的企业认证待审核", "“" + rs.getString("company_name") + "”提交了认证资料，请及时处理。",
-                        "/admin/certifications?company=" + companyId, rs.getTimestamp("submitted_at")));
+                        "/admin", rs.getTimestamp("submitted_at")));
             }
             return null;
         });
@@ -237,15 +331,56 @@ public class NotificationService {
             }
             return null;
         });
+
+        jdbc.query("""
+                select s.id, s.title, s.submitter_type, coalesce(p.name, c.name) submitter_name, s.updated_at
+                from inspiration_submissions s
+                left join auth_companies c on c.id = s.company_id
+                left join company_profiles p on p.company_id = s.company_id
+                where s.status = 'PENDING'
+                order by s.updated_at asc limit 100
+                """, (ResultSetExtractor<Void>) rs -> {
+            while (rs.next()) {
+                var id = rs.getObject("id", UUID.class);
+                var isBusiness = "BUSINESS".equals(rs.getString("submitter_type"));
+                var owner = isBusiness ? rs.getString("submitter_name") : "用户";
+                target.add(notification(adminId, "ADMIN", "admin-inspiration-review:" + id + ":" + rs.getTimestamp("updated_at").toInstant(),
+                        NotificationType.ADMIN_REVIEW, "有新的灵感投稿待审核",
+                        "“" + owner + "”提交了方案“" + rs.getString("title") + "”，请及时审核。",
+                        "/admin/inspiration", rs.getTimestamp("updated_at")));
+            }
+            return null;
+        });
     }
 
     private void addPersonalNotifications(List<Notification> target, UUID consumerId) {
+        jdbc.query("""
+                select id, title, status, review_note, updated_at
+                from inspiration_submissions
+                where owner_id = ? and submitter_type = 'PERSONAL' and status in ('APPROVED', 'REJECTED')
+                  and reviewed_at is not null
+                order by reviewed_at desc limit 50
+                """, (ResultSetExtractor<Void>) rs -> {
+            while (rs.next()) {
+                var id = rs.getObject("id", UUID.class);
+                var approved = "APPROVED".equals(rs.getString("status"));
+                var message = approved ? "你的方案“" + rs.getString("title") + "”已审核通过，并展示在灵感广场。"
+                        : "你的方案“" + rs.getString("title") + "”未通过审核。";
+                var note = rs.getString("review_note");
+                if (note != null && !note.isBlank()) message += " 审核意见：" + note;
+                target.add(notification(consumerId, "PERSONAL", "inspiration-review:" + id + ":" + rs.getTimestamp("updated_at").toInstant(),
+                        NotificationType.INSPIRATION_REVIEW, approved ? "装修方案已通过审核" : "装修方案需要修改",
+                        message, "/inspiration/submissions", rs.getTimestamp("updated_at")));
+            }
+            return null;
+        }, consumerId);
+
         jdbc.query("""
                 select e.id, e.event_type, e.status, e.content, e.created_at, i.id as inquiry_id, i.material_name
                 from company_inquiry_events e
                 join company_inquiries i on i.id = e.inquiry_id
                 where i.consumer_id = ? and e.actor_type = 'COMPANY'
-                  and e.event_type in ('REPLY', 'STATUS_CHANGED')
+                  and e.event_type in ('REPLY', 'STATUS_CHANGED', 'MATERIAL', 'CASE', 'STYLE_TEMPLATE', 'PROJECT_QUOTE', 'SITE_VISIT')
                 order by e.created_at desc, e.id desc limit 100
                 """, (ResultSetExtractor<Void>) rs -> {
             while (rs.next()) {
@@ -253,10 +388,21 @@ public class NotificationService {
                 var inquiryId = rs.getObject("inquiry_id", UUID.class);
                 var materialName = rs.getString("material_name");
                 var eventType = rs.getString("event_type");
-                var title = "REPLY".equals(eventType) ? "企业回复了你的咨询" : "咨询进度有更新";
-                var message = "REPLY".equals(eventType)
-                        ? "企业已回复你关于“" + materialName + "”的咨询：" + rs.getString("content")
-                        : "你关于“" + materialName + "”的咨询状态已更新为" + statusLabel(rs.getString("status")) + "。";
+                var title = switch (eventType) {
+                    case "CASE" -> "企业向你推荐了案例";
+                    case "STYLE_TEMPLATE" -> "企业向你推荐了风格模板";
+                    case "MATERIAL" -> "企业向你推荐了材料";
+                    case "PROJECT_QUOTE" -> "收到整装报价单";
+                    case "SITE_VISIT" -> "量房预约有更新";
+                    case "REPLY" -> "企业回复了你的咨询";
+                    default -> "咨询进度有更新";
+                };
+                var message = switch (eventType) {
+                    case "MATERIAL", "CASE", "STYLE_TEMPLATE" -> rs.getString("content");
+                    case "PROJECT_QUOTE", "SITE_VISIT" -> materialName + " · " + rs.getString("content");
+                    case "REPLY" -> "企业已回复你关于“" + materialName + "”的咨询：" + rs.getString("content");
+                    default -> "你关于“" + materialName + "”的咨询状态已更新为" + statusLabel(rs.getString("status")) + "。";
+                };
                 target.add(notification(consumerId, "PERSONAL", "inquiry-update:" + inquiryId + ":" + eventId,
                         NotificationType.INQUIRY, title, message, "/inquiries?focus=" + inquiryId,
                         rs.getTimestamp("created_at")));

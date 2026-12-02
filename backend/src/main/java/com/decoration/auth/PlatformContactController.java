@@ -28,4 +28,16 @@ public class PlatformContactController {
     public ApiResponse<ContactSettings> update(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody UpdateRequest request) {
         return ApiResponse.success(service.update(UUID.fromString(jwt.getSubject()), request));
     }
+    @GetMapping("/api/v1/admin/platform-notifications")
+    @PreAuthorize("hasRole('PLATFORM_ADMIN')")
+    public ApiResponse<NotificationSettings> notificationSettings() {
+        return ApiResponse.success(service.notificationSettings());
+    }
+
+    @PutMapping("/api/v1/admin/platform-notifications")
+    @PreAuthorize("hasRole('PLATFORM_ADMIN')")
+    public ApiResponse<NotificationSettings> updateNotificationSettings(@AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody UpdateNotificationSettings request) {
+        return ApiResponse.success(service.updateNotificationSettings(UUID.fromString(jwt.getSubject()), request));
+    }
 }

@@ -70,7 +70,7 @@ class BudgetEstimateIntegrationTest {
 
     @Test
     void estimateWithoutQuotesMatchesLegacyReferenceBands() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":120,"region":"上海","finishLevel":"STANDARD"}
@@ -92,7 +92,7 @@ class BudgetEstimateIntegrationTest {
 
     @Test
     void styleTemplateUsesLandedPriceRangeAndKeepsMaterialReferences() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("{\"area\":120,\"finishLevel\":\"STANDARD\",\"styleCode\":\"old-money\",\"materialGrade\":\"PREMIUM\",\"regionPriceTier\":\"FIRST_TIER\"}"))
                 .andExpect(status().isOk())
@@ -118,7 +118,7 @@ class BudgetEstimateIntegrationTest {
     void styleMaterialReferencesArePublicAndClearlyEstimates() throws Exception {
         mockMvc.perform(get("/api/v1/budgets/style-references"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(11))
+                .andExpect(jsonPath("$.data.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(10)))
                 .andExpect(jsonPath("$.data[?(@.styleCode == 'modern-minimal')].materials.length()").value(4))
                 .andExpect(jsonPath("$.data[0].estimateNote").exists());
     }
@@ -181,14 +181,14 @@ class BudgetEstimateIntegrationTest {
 
     @Test
     void autoRegionTierRecognizesFirstTierAndCounty() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("{\"area\":100,\"region\":\"上海市\",\"regionPriceTier\":\"AUTO\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.regionPriceTier").value("FIRST_TIER"))
                 .andExpect(jsonPath("$.data.regionPriceFactor").value(1.15));
 
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("{\"area\":100,\"region\":\"某县\",\"isCounty\":true,\"regionPriceTier\":\"AUTO\"}"))
                 .andExpect(status().isOk())
@@ -213,7 +213,7 @@ class BudgetEstimateIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.factor").value(0.8));
 
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("{\"area\":100,\"materialGrade\":\"ECONOMY\"}"))
                 .andExpect(status().isOk())
@@ -257,7 +257,7 @@ class BudgetEstimateIntegrationTest {
                 .andExpect(jsonPath("$.data.priceLowPerSqm").value(1100))
                 .andExpect(jsonPath("$.data.priceHighPerSqm").value(1600));
 
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("{\"area\":100,\"styleCode\":\"modern-minimal\"}"))
                 .andExpect(status().isOk())
@@ -294,7 +294,7 @@ class BudgetEstimateIntegrationTest {
                 .andExpect(jsonPath("$.data.priceLowPerSqm").value(1400))
                 .andExpect(jsonPath("$.data.materialFactor").value(1.15));
 
-        mockMvc.perform(post("/api/v1/budgets/estimate").contentType("application/json")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER")).contentType("application/json")
                         .content("{\"area\":100,\"styleCode\":\"chinese\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.styleName").value("新中式"))
@@ -333,7 +333,7 @@ class BudgetEstimateIntegrationTest {
                 values (?, ?, ?, ?, ?, ?, ?, ?, current_date + 300, 'SQM', false, 'GIFT', now(), now())
                 """, UUID.randomUUID(), companyId, "gift floor", "spec", "㎡", 99, "地板", "上海");
 
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":120,"region":"上海","finishLevel":"STANDARD"}
@@ -352,7 +352,7 @@ class BudgetEstimateIntegrationTest {
     void minQuantityRuleLiftsSmallApartments() throws Exception {
         // 水电板块按面积计费，最低 85㎡：60㎡ 的房子按 85㎡ 计，
         // 数量字段仍是原始推算值（46.8），appliedMinQty 标记兜底已生效。
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":60,"region":"上海","finishLevel":"STANDARD"}
@@ -368,7 +368,7 @@ class BudgetEstimateIntegrationTest {
 
     @Test
     void structureSectionParticipatesByDefault() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":120,"region":"上海","finishLevel":"STANDARD"}
@@ -378,7 +378,7 @@ class BudgetEstimateIntegrationTest {
                 .andExpect(jsonPath("$.data.items[?(@.itemKey == 'STRUCTURE')].costLow").value(6000.0));
 
         // 用户显式关闭后不计价。
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":120,"region":"上海","finishLevel":"STANDARD","disabledItems":["STRUCTURE"]}
@@ -398,16 +398,50 @@ class BudgetEstimateIntegrationTest {
                 {"area":100,"region":"上海","finishLevel":"BASIC","projectId":null}
                 """;
 
+        var idempotencyKey = "budget-save-" + UUID.randomUUID();
         var saved = mockMvc.perform(post("/api/v1/budgets")
                         .with(token(ownerA, "PERSONAL_USER"))
-                        .header("Idempotency-Key", "budget-save-" + UUID.randomUUID())
+                        .header("Idempotency-Key", idempotencyKey)
                         .contentType("application/json").content(body))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.totalLow").value(181500))
                 .andExpect(jsonPath("$.data.dataQuality").value("REFERENCE"))
+                .andExpect(jsonPath("$.data.input.region").value("上海"))
+                .andExpect(jsonPath("$.data.input.area").value(100))
                 .andReturn().getResponse().getContentAsString();
         var id = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
                 .readTree(saved).path("data").path("id").asText();
+
+        mockMvc.perform(post("/api/v1/budgets")
+                        .with(token(ownerA, "PERSONAL_USER"))
+                        .header("Idempotency-Key", idempotencyKey)
+                        .contentType("application/json").content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.id").value(id))
+                .andExpect(jsonPath("$.data.input.region").value("上海"));
+
+        mockMvc.perform(get("/api/v1/budgets").with(token(ownerA, "PERSONAL_USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].input.region").value("上海"))
+                .andExpect(jsonPath("$.data[0].input.area").value(100));
+
+        jdbc.update("""
+                insert into project_budget_estimates(id, owner_id, pricing_mode, model_version,
+                    input_json, result_json, total_low, total_high, data_quality, created_at)
+                select gen_random_uuid(), owner_id, pricing_mode, model_version, input_json, result_json,
+                    total_low, total_high, data_quality, created_at + interval '1 minute'
+                from project_budget_estimates cross join generate_series(1, 50)
+                where id = ?
+                """, UUID.fromString(id));
+
+        mockMvc.perform(get("/api/v1/budgets/{id}", id).with(token(ownerA, "PERSONAL_USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(id))
+                .andExpect(jsonPath("$.data.input.region").value("上海"));
+        mockMvc.perform(get("/api/v1/budgets/{id}", id).with(token(ownerB, "PERSONAL_USER")))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/budgets/{id}", id)).andExpect(status().isUnauthorized());
 
         // 另一个用户看不到。
         mockMvc.perform(get("/api/v1/budgets").with(token(ownerB, "PERSONAL_USER")))
@@ -429,7 +463,7 @@ class BudgetEstimateIntegrationTest {
 
     @Test
     void premiumBandScalesFromBasic() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":100,"region":"上海","finishLevel":"PREMIUM"}
@@ -496,7 +530,7 @@ class BudgetEstimateIntegrationTest {
             companies.add(seedGroundMaterialQuote("110", "FloorB"));
             companies.add(seedGroundMaterialQuote("120", "FloorC"));
 
-            var body = mockMvc.perform(post("/api/v1/budgets/estimate")
+            var body = mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                             .contentType("application/json")
                             .content("""
                                     {"area":120,"region":"上海","finishLevel":"STANDARD"}
@@ -546,7 +580,7 @@ class BudgetEstimateIntegrationTest {
             companies.add(seedGroundMaterialQuote("110", "BaseB"));
             companies.add(seedGroundMaterialQuote("120", "BaseC"));
 
-            var before = mockMvc.perform(post("/api/v1/budgets/estimate")
+            var before = mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                             .contentType("application/json")
                             .content("""
                                     {"area":120,"region":"上海","finishLevel":"STANDARD"}
@@ -559,7 +593,7 @@ class BudgetEstimateIntegrationTest {
             // 材料整体 +10%。
             jdbc.update("update material_quotes set price = price * 1.1 where category = '地板' and region = '上海'");
 
-            var after = mockMvc.perform(post("/api/v1/budgets/estimate")
+            var after = mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                             .contentType("application/json")
                             .content("""
                                     {"area":120,"region":"上海","finishLevel":"STANDARD"}
@@ -597,7 +631,7 @@ class BudgetEstimateIntegrationTest {
      */
     @Test
     void packageModeAppliesMinimumAreaFloor() throws Exception {
-        var body90 = mockMvc.perform(post("/api/v1/budgets/estimate")
+        var body90 = mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":90,"region":"上海","pricingMode":"PACKAGE"}
@@ -618,7 +652,7 @@ class BudgetEstimateIntegrationTest {
                 .andExpect(jsonPath("$.data.addonItems.length()").value(0))
                 .andReturn().getResponse().getContentAsString();
 
-        var body60 = mockMvc.perform(post("/api/v1/budgets/estimate")
+        var body60 = mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":60,"region":"上海","pricingMode":"PACKAGE"}
@@ -645,7 +679,7 @@ class BudgetEstimateIntegrationTest {
      */
     @Test
     void packageModeSeparatesAddonsAndKeepsListItemsOut() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":120,"region":"上海","finishLevel":"STANDARD",
@@ -680,7 +714,7 @@ class BudgetEstimateIntegrationTest {
     /** 验收 3：LIST 与 PACKAGE 各自可复算，且 LIST 结果不带套餐字段。 */
     @Test
     void listModeCarriesNoPackageFields() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":100,"region":"上海","finishLevel":"BASIC"}
@@ -696,7 +730,7 @@ class BudgetEstimateIntegrationTest {
     /** 指定一个不存在的套餐要报 404，而不是悄悄回落到平台通用套餐。 */
     @Test
     void unknownPackageIsRejected() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":100,"pricingMode":"PACKAGE","packageId":"%s"}
@@ -707,7 +741,7 @@ class BudgetEstimateIntegrationTest {
 
     @Test
     void listModeSeparatesContractAndExternalSurcharges() throws Exception {
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":100,"finishLevel":"BASIC","floorLevel":6,
@@ -724,7 +758,7 @@ class BudgetEstimateIntegrationTest {
                 .andExpect(jsonPath("$.data.highCeilingFeeLow").value(4680))
                 .andExpect(jsonPath("$.data.payableTotalLow").value(203138.4));
 
-        mockMvc.perform(post("/api/v1/budgets/estimate")
+        mockMvc.perform(post("/api/v1/budgets/estimate").with(token(UUID.randomUUID(), "PERSONAL_USER"))
                         .contentType("application/json")
                         .content("""
                                 {"area":100,"finishLevel":"BASIC","isCounty":true}

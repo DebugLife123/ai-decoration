@@ -1,5 +1,6 @@
 package com.decoration.budget;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
@@ -269,6 +270,7 @@ public final class BudgetDtos {
             BigDecimal totalHigh,
             String dataQuality,
             EstimateResult result,
+            JsonNode input,
             Instant createdAt) {
     }
 }

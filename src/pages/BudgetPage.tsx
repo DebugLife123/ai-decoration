@@ -136,6 +136,7 @@ export default function BudgetPage() {
   }, [area, platformProfiles, recommendationBudget, region]);
 
   return <main className="budget-page">
+      <Link className="budget-details-link" to="/budget/details">详细预算与历史记录 →</Link>
     <header className="budget-header">
       <div><span className="budget-eyebrow">EARLY PLANNING</span><h1>装修预算试算</h1><p>按面积和装修档位生成一份前期参考范围。</p></div>
       {isAuthenticated ? <Link to="/projects">我的项目</Link> : <button type="button" onClick={requireLogin}>登录查看项目</button>}

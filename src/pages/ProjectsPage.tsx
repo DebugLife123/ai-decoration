@@ -6,6 +6,7 @@ import type { Project } from '../stores/appStore';
 import type { MaterialRecord } from '../services/dataContracts';
 import { wholeHomeStyles, type WholeHomeStyle } from '../features/styleLibrary/wholeHomeStyles';
 import { deriveProjectStatus, type ProjectStatus } from '../utils/projectStatus';
+import ProjectBusinessPanel from '../features/projects/ProjectBusinessPanel';
 import './ProjectsPage.css';
 
 const styleNames: Record<Project['style'], string> = {
@@ -243,6 +244,8 @@ export default function ProjectsPage() {
           <div><span>生成任务</span><strong>{drawerProject.tasks.length}</strong></div>
           <div><span>关联材料</span><strong>{drawerProject.materialIds.length}</strong></div>
         </div>
+
+        <ProjectBusinessPanel key={drawerProject.id} project={drawerProject} versionId={selectedVersion?.id} />
 
         <section className="detail-section">
           <div className="detail-section-heading"><div><span className="projects-eyebrow">VERSION HISTORY</span><h3>方案版本</h3></div><span>{drawerProject.versions.length} 个版本</span></div>
