@@ -3,13 +3,24 @@
 
 最小 Vite + React 演示壳，使用 `@infinite-canvas/core` 的同一套编辑器，提供内存 Mock 项目、图片素材、生成/编辑任务和新版本，不依赖正式后端、Canvas Agent 或真实模型。
 
-在 `decoration` 仓库的 `canvas-module` 分支，从根目录安装主项目和演示应用依赖，再单独启动演示应用。
+在仓库根目录安装主项目和演示应用的锁定依赖，再单独启动演示应用。
 
 ```sh
 npm ci
-npm install --prefix apps/canvas-demo
+npm ci --prefix apps/canvas-demo
 npm run dev --prefix apps/canvas-demo
 ```
+
+CAD 编辑器、SVG 转换器、PDF 核心、PDF 渲染器和 Three 渲染器固定为 `1.8.0-preview.6`，共同使用 `@mlightcad/data-model@1.16.0`。请提交并使用本目录的 `package-lock.json`；只锁定编辑器会让其 `^1.8.0-preview.6` 同伴依赖漂移到要求其他数据模型版本的发行版。无需 `--force` 或 `--legacy-peer-deps`。
+
+安装后的校验命令：
+
+```sh
+npm run typecheck --prefix apps/canvas-demo
+npm run build --prefix apps/canvas-demo
+```
+
+这两个命令会先生成共享画布包的类型声明。
 
 在独立画布源码仓库中，使用工作区命令启动。
 

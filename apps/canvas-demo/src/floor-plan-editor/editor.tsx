@@ -29,7 +29,7 @@ import { extendPlanWall, parallelWallDelta, splitPlanWall, splitWallCrossing, wa
 import { joinPlanWalls, oppositeWallEnd, wallJointPoint, type WallJointKind } from "./wall-joint";
 import { linePoints, PlanEntityShape, PlanWallShape } from "./scene";
 import { planWallOutline } from "./wall-outline";
-import { catalogFurnitureSymbol, entityLayer, nextWallConnections, openingError, placeFurnitureAt, planDistance, planEntityLabel, planInterpolate, planRoomEntities, projectToSegment, scaleOf, segmentIntersection, snapFurnitureToWall, wallOpenings, type FloorPlanLayout, type FurnitureSymbol, type PlanCadSource, type PlanDimensionAnchor, type PlanEntity, type PlanFurniture, type PlanLayer, type PlanOpening, type PlanPoint, type PlanWall } from "./layout";
+import { catalogFurnitureSymbol, furniturePresets, entityLayer, nextWallConnections, openingError, placeFurnitureAt, planDistance, planEntityLabel, planInterpolate, planRoomEntities, projectToSegment, scaleOf, segmentIntersection, snapFurnitureToWall, wallOpenings, type FloorPlanLayout, type FurnitureSymbol, type PlanCadSource, type PlanDimensionAnchor, type PlanEntity, type PlanFurniture, type PlanLayer, type PlanOpening, type PlanPoint, type PlanWall } from "./layout";
 
 const tools = [
     { id: "select", label: "选择", Icon: MousePointer2 },
@@ -1147,7 +1147,7 @@ export default function FloorPlanEditor({ theme, floorPlan, initial, cadUnderlay
                             onPointerCancel={() => { setMarquee(undefined); setWallDragDelta(undefined); setWallCommandHover(undefined); setCursor(undefined); }}>
                             <Layer>
                                 <Group ref={surface} x={viewport.x} y={viewport.y} scaleX={viewport.zoom} scaleY={viewport.zoom} draggable={tool === "pan"}
-                                    onDragEnd={(event) => { if (event.target === surface.current) setView({ ...viewport, x: event.target.x(), y: event.target.y() }); }}>
+                                    onDragEnd={(event) => { const node: Konva.Node = event.target; if (node === surface.current) setView({ ...viewport, x: node.x(), y: node.y() }); }}>
                                     <PlanImage image={image} opacity={visible.underlay ? opacity / 100 : 0} listening={tool === "pan"} />
                                     {wallOutline?.length && unit ? <PlanWallShape outline={wallOutline} stroke={theme.node.label}
                                         unit={unit} zoom={viewport.zoom} style={drafting.layers.walls} /> : null}
