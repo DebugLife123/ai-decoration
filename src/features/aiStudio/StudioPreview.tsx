@@ -29,7 +29,7 @@ import './studio.css';
 import { StudioComposer, StudioLauncher } from './StudioLauncher';
 import type { Generation } from './generation';
 import { PopularScenes } from './PopularScenes';
-import { aiStudioBusinessEnabled, aiStudioOwner, cacheAiStudioDraft, loadAiStudioSessions, mergeAiStudioDrafts, readAiStudioDrafts, syncAiStudioDraft } from '../../services/aiStudioData';
+import { deleteAiStudioSession, removeAiStudioDraft, aiStudioBusinessEnabled, aiStudioOwner, cacheAiStudioDraft, loadAiStudioSessions, mergeAiStudioDrafts, readAiStudioDrafts, syncAiStudioDraft } from '../../services/aiStudioData';
 import { apiUrl } from '../../services/apiBase';
 import { StudioImage } from './StudioImage';
 import { sendAiStudioMessage } from '../../services/aiStudioChat';
@@ -257,6 +257,17 @@ export default function StudioPreview({ archive = false }: { archive?: boolean }
     }
   };
   const clearInitialReplyError = (sessionId: string) => setInitialReplyErrors((current) => { const next = { ...current }; delete next[sessionId]; return next; });
+  const removeSession = async (target: Session) => {
+    await saveQueue.current;
+    if (businessMode) {
+      await deleteAiStudioSession(target.id);
+      removeAiStudioDraft(target.id);
+    }
+    const remaining = sessionsRef.current.filter(item => item.id !== target.id);
+    sessionsRef.current = remaining;
+    replaceSessions(remaining);
+    if (!businessMode) sessionStorage.setItem(previewStore, JSON.stringify(remaining));
+  };
   const openSession = (s: Session) => nav(`${base}/s/${s.id}`);
   const show = (s: Session, r: Result) => nav(`${base}/s/${s.id}/results/${r.id}`);
   const start = (text: string, options: Generation, referenceImage: ReferenceImage | undefined, action: 'chat' | 'image') => {
@@ -284,7 +295,7 @@ export default function StudioPreview({ archive = false }: { archive?: boolean }
             <Home sendChat={(text, options, reference) => start(text, options, reference, 'chat')}
               generate={(text, options, reference) => start(text, options, reference, 'image')} />
           ) : library ? (
-            <Library sessions={sessions} open={openSession} show={show} />
+            <Library sessions={sessions} open={openSession} show={show} remove={removeSession} />
           ) : result && session ? (
             <Results
               key={result.id}

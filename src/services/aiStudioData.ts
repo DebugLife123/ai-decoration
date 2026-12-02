@@ -72,3 +72,7 @@ export function mergeAiStudioDrafts(remote: Session[], drafts: Session[]) {
   });
   return [...mergedDrafts, ...remote.filter((item) => !pendingIds.has(item.id))];
 }
+
+export function removeAiStudioDraft(sessionId: string, owner = aiStudioOwner()) {
+  if (owner) localStorage.setItem(draftKey(owner), JSON.stringify(readAiStudioDrafts(owner).filter(item => item.id !== sessionId)));
+}

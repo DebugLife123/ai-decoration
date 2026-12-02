@@ -341,12 +341,17 @@ export function Library({
   sessions,
   open,
   show,
+  remove,
 }: {
   sessions: Session[];
   open: (s: Session) => void;
   show: (s: Session, r: Result) => void;
+  remove: (s: Session) => Promise<void>;
 }) {
   const nav = useNavigate();
+  const [pendingDelete, setPendingDelete] = useState<Session | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'all';
   const [query, setQuery] = useState('');
@@ -394,7 +399,7 @@ export function Library({
           const pic = r || s.results.at(-1);
           const b = r?.brief || s.brief;
           return (
-            <button key={r?.id || s.id} className="ais-libcard" onClick={() => (r ? show(s, r) : open(s))}>
+            <div className="ais-libentry" key={r?.id || s.id} data-session-id={s.id}><button className="ais-libcard" onClick={() => (r ? show(s, r) : open(s))}>
               <div className="ais-libimg">
                 {pic ? (
                   <StudioImage alt={s.title} src={resultImage(pic)} />
@@ -427,9 +432,11 @@ export function Library({
                 </footer>
               </div>
             </button>
+            {tab === 'all' && <button className="ais-delete-session" onClick={() => { setDeleteError(''); setPendingDelete(s); }} aria-label={`删除创作：${s.title}`}>删除记录</button>}</div>
           );
         })}
       </div>
+      {pendingDelete && <Modal title="删除创作记录" close={() => { if (!deleting) setPendingDelete(null); }}><p>确认删除「{pendingDelete.title}」及其对话？已保存到“我的项目”的方案会保留，未完成任务的预占积分会退回。</p>{deleteError && <p role="alert">{deleteError}</p>}<button className="ais-secondary" disabled={deleting} onClick={() => setPendingDelete(null)}>取消</button><button className="ais-primary" disabled={deleting} onClick={() => { setDeleting(true); void remove(pendingDelete).then(() => setPendingDelete(null)).catch(error => setDeleteError(error instanceof Error ? error.message : '删除失败，请重试')).finally(() => setDeleting(false)); }}>{deleting ? '正在删除…' : '确认删除'}</button></Modal>}
       {!visible.length && (
         <div className="ais-empty">
           <FolderOpen />

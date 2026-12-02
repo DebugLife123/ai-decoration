@@ -1286,3 +1286,7 @@
   .ais .is-conversation .ais-launch-end .ais-launch-send,
   .ais .is-conversation .ais-launch-end .ais-launch-generate { min-width: 0; padding-inline: 8px; font-size: 12px; }
 }
+
+.ais-libentry { min-width: 0; }
+.ais-libentry .ais-libcard { width: 100%; }
+.ais .ais-delete-session { display: block; margin: 8px 0 0 auto; padding: 6px 10px; border: 0; background: transparent; color: #7b4a42; cursor: pointer; }
