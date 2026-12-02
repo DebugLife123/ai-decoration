@@ -51,3 +51,50 @@
 @media (max-width: 620px) {
   .admin-user-operations .admin-operation-tabs button { min-width: 0; flex: 1; padding: 0 10px; }
 }
+
+/* Keep nested workspace navigation visually identical to account type tabs. */
+.admin-user-operations .admin-operation-tabs {
+  gap: 4px;
+  padding: 4px;
+  background: #f4f7fb;
+  border-color: #dfe7f1;
+  border-radius: 10px;
+}
+
+.admin-user-operations .admin-operation-tabs button {
+  min-width: 112px;
+  min-height: 38px;
+  padding: 0 18px;
+  color: #64748b;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: color .18s ease, background .18s ease, box-shadow .18s ease;
+}
+
+.admin-user-operations .admin-operation-tabs button:hover:not(.active) {
+  color: #2563eb;
+  background: #eaf1ff;
+}
+
+.admin-user-operations .admin-operation-tabs button.active {
+  color: #fff;
+  background: #2563eb;
+  border-color: #2563eb;
+  box-shadow: 0 3px 8px rgb(37 99 235 / 20%);
+}
+
+.admin-user-operations .admin-operation-tabs button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+  .admin-user-operations .admin-operation-tabs button {
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+}

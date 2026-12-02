@@ -324,3 +324,78 @@
   .admin-credit-card-balance { grid-column: 2; grid-row: 1; }
   .admin-credit-card .admin-credit-select { grid-column: 1 / -1; width: 100%; }
 }
+
+/* Match action sizing and focus feedback across the admin workspace. */
+.admin-credits-content :is(.admin-credits-search button,
+.admin-credit-grant > button, .admin-credit-grant-fields button) {
+  min-height: 40px;
+  border-radius: var(--admin-radius-control);
+  font-size: 13px;
+  font-weight: 600;
+  transition: color .16s ease, background .16s ease, border-color .16s ease,
+    box-shadow .16s ease, transform .16s ease;
+}
+
+.admin-credits-content :is(.admin-credits-search button,
+.admin-credit-grant > button, .admin-credit-grant-fields button):hover:not(:disabled) {
+  color: #fff;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 9px rgb(37 99 235 / 16%);
+}
+
+.admin-credits-content .admin-credit-select {
+  min-height: 38px;
+  border-radius: var(--admin-radius-control);
+  font-size: 13px;
+  transition: color .16s ease, background .16s ease, border-color .16s ease,
+    box-shadow .16s ease;
+}
+
+.admin-credits-content :is(button, input):focus-visible {
+  outline: 2px solid var(--admin-primary);
+  outline-offset: 2px;
+}
+
+.admin-credits-content button:disabled {
+  transform: none;
+  box-shadow: none;
+  opacity: .56;
+  cursor: not-allowed;
+}
+
+.admin-credit-dialog-header > button {
+  min-height: 36px;
+  border-radius: 8px;
+}
+.admin-page .admin-stage .admin-recharge-orders { margin-top: 22px; padding: 0; overflow: hidden; background: #fff; border: 1px solid var(--admin-line); border-radius: 12px; }
+.admin-recharge-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 21px 24px; border-bottom: 1px solid var(--admin-line); }
+.admin-recharge-head > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
+.admin-recharge-head strong { font-size: 17px; }
+.admin-recharge-head span { color: var(--admin-text-3); font-size: 13px; }
+.admin-page .admin-stage .admin-recharge-head button { min-height: 38px; padding: 0 15px; color: var(--admin-primary); background: #fff; border: 1px solid var(--admin-line-strong); border-radius: 7px; white-space: nowrap; }
+.admin-recharge-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 24px; background: #fafcff; border-bottom: 1px solid var(--admin-line); }
+.admin-page .admin-stage .admin-recharge-filters button { min-height: 34px; padding: 0 14px; color: var(--admin-text-2); background: transparent; border: 1px solid transparent; border-radius: 7px; }
+.admin-page .admin-stage .admin-recharge-filters button.active { color: var(--admin-primary); background: var(--admin-primary-soft); font-weight: 700; }
+.admin-recharge-empty { padding: 32px 24px; color: var(--admin-text-3); }
+.admin-page .admin-stage .admin-recharge-row { display: grid; grid-template-columns: minmax(210px, 1.6fr) minmax(85px, .55fr) minmax(105px, .65fr) 88px minmax(250px, 1.35fr); align-items: center; gap: 20px; min-width: 0; padding: 19px 24px; border: 0; border-bottom: 1px solid var(--admin-line); border-radius: 0; box-shadow: none; }
+.admin-recharge-row:last-child { border-bottom: 0; }
+.admin-recharge-main { min-width: 0; }
+.admin-recharge-main strong, .admin-recharge-main small, .admin-recharge-main time { display: block; }
+.admin-recharge-main strong { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.admin-recharge-main small { margin-top: 5px; color: var(--admin-text-3); font-size: 11px; overflow-wrap: anywhere; }
+.admin-recharge-main time { margin-top: 4px; color: var(--admin-text-3); font-size: 11px; }
+.admin-recharge-value small { display: block; color: var(--admin-text-3); font-size: 11px; }
+.admin-recharge-value strong { display: block; margin-top: 5px; font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.admin-recharge-status { width: fit-content; padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.admin-recharge-status.is-pending_payment { color: #9a6700; background: #fff4d6; }
+.admin-recharge-status.is-paid { color: #177047; background: #e9f8ef; }
+.admin-recharge-status.is-cancelled { color: #64748b; background: #edf1f5; }
+.admin-recharge-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; }
+.admin-page .admin-stage .admin-recharge-actions input { box-sizing: border-box; width: 100%; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid var(--admin-line-strong); border-radius: 7px; }
+.admin-page .admin-stage .admin-recharge-actions button { min-height: 38px; padding: 0 12px; color: #fff; background: var(--admin-primary); border: 1px solid var(--admin-primary); border-radius: 7px; white-space: nowrap; }
+.admin-recharge-reference { color: var(--admin-text-3); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 1150px) { .admin-page .admin-stage .admin-recharge-row { grid-template-columns: minmax(0, 1fr) 100px 110px; gap: 14px; }.admin-recharge-status { grid-column: 2; }.admin-recharge-actions, .admin-recharge-reference { grid-column: 3; grid-row: 1 / span 2; } }
+@media (max-width: 700px) { .admin-recharge-head { padding: 16px; }.admin-recharge-filters { padding: 10px 16px; }.admin-page .admin-stage .admin-recharge-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 16px; }.admin-recharge-main { grid-column: 1 / -1; }.admin-recharge-status { grid-column: 2; grid-row: 2; }.admin-recharge-actions, .admin-recharge-reference { grid-column: 1 / -1; grid-row: auto; }.admin-recharge-actions { grid-template-columns: minmax(0, 1fr) auto; } }
+@media (max-width: 400px) { .admin-recharge-actions { grid-template-columns: 1fr; }.admin-page .admin-stage .admin-recharge-actions button { width: 100%; } }

@@ -7,6 +7,7 @@ export interface CompanySubscription {
   companyId: string;
   planCode: string;
   planName: string;
+  monthlyPriceCents: number;
   status: SubscriptionStatus;
   startedAt: string;
   expiresAt: string;
@@ -25,11 +26,13 @@ export interface CompanySubscription {
 export interface SubscriptionPlan {
   code: string;
   name: string;
+  trialDays: number;
   generationQuota: number;
   storageLimitBytes: number;
   materialLimit: number;
   caseLimit: number;
   monthlyPriceCents: number;
+  active: boolean;
 }
 
 export type SubscriptionOrderStatus = 'PENDING' | 'PAID' | 'CANCELLED';
@@ -65,4 +68,8 @@ export function createSubscriptionOrder(planCode: string): Promise<SubscriptionO
     headers: { 'Idempotency-Key': key },
     body: JSON.stringify({ planCode }),
   });
+}
+
+export function cancelSubscriptionOrder(orderId: string): Promise<SubscriptionOrder> {
+  return apiRequest<SubscriptionOrder>(`/api/v1/business/subscription/orders/${orderId}/cancel`, { method: 'POST' });
 }

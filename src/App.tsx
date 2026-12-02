@@ -43,6 +43,7 @@ import { useAppStore } from './stores/appStore';
 import './App.css';
 import './ConsumerLayout.css';
 import AdminSubscriptionOrdersPage from './pages/AdminSubscriptionOrdersPage';
+import AdminSaasPlansPage from './pages/AdminSaasPlansPage';
 import AdminResellersPage from './pages/AdminResellersPage';
 import ResellerPage from './pages/ResellerPage';
 import ResellerLoginPage from './pages/ResellerLoginPage';
@@ -102,6 +103,7 @@ function App() {
           <Route path="/admin/credits" element={<AdminRoute><Navigate to="/admin/accounts?view=credits" replace /></AdminRoute>} />
           <Route path="/admin/subscription-orders" element={<AdminRoute><AdminSubscriptionOrdersPage /></AdminRoute>} />
           <Route path="/admin/certification-payments" element={<AdminRoute><Navigate to="/admin/certifications?view=billing" replace /></AdminRoute>} />
+          <Route path="/admin/saas-plans" element={<AdminRoute><AdminSaasPlansPage /></AdminRoute>} />
           <Route path="/admin/resellers" element={<AdminRoute><AdminResellersPage /></AdminRoute>} />
           <Route path="/reseller/login" element={isAuthenticated ? <Navigate to={role === 'reseller' ? '/reseller' : '/'} replace /> : <ResellerLoginPage />} />
           <Route path="/reseller" element={<RoleRoute role="reseller"><ResellerPage /></RoleRoute>} />

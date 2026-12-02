@@ -53,6 +53,12 @@ public class SaasSubscriptionController {
         return ApiResponse.success(service.createOrder(companyId(jwt), request, idempotencyKey));
     }
 
+    @org.springframework.web.bind.annotation.PostMapping("/orders/{orderId}/cancel")
+    public ApiResponse<SubscriptionOrder> cancelOrder(@AuthenticationPrincipal Jwt jwt,
+                                                       @org.springframework.web.bind.annotation.PathVariable UUID orderId) {
+        return ApiResponse.success(service.cancelOrder(companyId(jwt), orderId));
+    }
+
     private static UUID companyId(Jwt jwt) {
         var value = jwt.getClaimAsString("companyId");
         if (value == null || value.isBlank()) value = jwt.getSubject();

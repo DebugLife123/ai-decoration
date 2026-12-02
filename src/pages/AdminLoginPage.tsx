@@ -18,6 +18,7 @@ export default function AdminLoginPage() {
   const [visible, setVisible] = useState(false);
   const [remember, setRemember] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [busy, setBusy] = useState(hasRememberedDevice);
   const dialog = useRef<HTMLDialogElement>(null);
   const [contact, setContact] = useState<Contact | null>(null);
@@ -42,6 +43,11 @@ export default function AdminLoginPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (busy) return;
+    const errors: { email?: string; password?: string } = {};
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = '请输入有效的管理员邮箱。';
+    if (!password) errors.password = '请输入访问密码。';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
     setBusy(true); setError('');
     try {
       const session = await authRequest<AuthSession>('/api/v1/auth/admin/login', { email: email.trim(), password, accountType: 'PERSONAL' });
@@ -64,13 +70,15 @@ export default function AdminLoginPage() {
       <div className="aa-core">
         <p className="aa-overline">ADMINISTRATOR ACCESS</p>
         <h1 id="aa-title">管理员登录</h1><p className="aa-intro">使用平台分配的管理员账号进入控制台。</p>
-        <form onSubmit={submit} aria-busy={busy}>
+        <form onSubmit={submit} aria-busy={busy} noValidate>
           <label htmlFor="aa-email">管理员邮箱</label>
-          <div className="aa-field"><Mail aria-hidden="true"/><input id="aa-email" type="email" autoComplete="username" required maxLength={320} value={email} onChange={e=>setEmail(e.target.value)} placeholder="请输入管理员邮箱" /></div>
+          <div className="aa-field"><Mail aria-hidden="true"/><input id="aa-email" type="email" autoComplete="username" required maxLength={320} value={email} aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? 'aa-email-error' : undefined} onChange={e=>{setEmail(e.target.value); setFieldErrors(v=>({...v,email:undefined}));}} placeholder="请输入管理员邮箱" /></div>
+          {fieldErrors.email && <p className="aa-error" id="aa-email-error" role="alert">{fieldErrors.email}</p>}
           <label htmlFor="aa-password">密码</label>
-          <div className="aa-field"><LockKeyhole aria-hidden="true"/><input id="aa-password" type={visible?'text':'password'} autoComplete="current-password" required maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} placeholder="请输入密码"/><button type="button" aria-label={visible?'隐藏密码':'显示密码'} title={visible?'隐藏密码':'显示密码'} aria-pressed={visible} onClick={()=>setVisible(!visible)}>{visible?<EyeOff/>:<Eye/>}</button></div>
+          <div className="aa-field"><LockKeyhole aria-hidden="true"/><input id="aa-password" type={visible?'text':'password'} autoComplete="current-password" required maxLength={128} value={password} aria-invalid={Boolean(fieldErrors.password)} aria-describedby={fieldErrors.password ? 'aa-password-error' : undefined} onChange={e=>{setPassword(e.target.value); setFieldErrors(v=>({...v,password:undefined}));}} placeholder="请输入密码"/><button type="button" aria-label={visible?'隐藏密码':'显示密码'} title={visible?'隐藏密码':'显示密码'} aria-pressed={visible} onClick={()=>setVisible(!visible)}>{visible?<EyeOff/>:<Eye/>}</button></div>
+          {fieldErrors.password && <p className="aa-error" id="aa-password-error" role="alert">{fieldErrors.password}</p>}
           <div className="aa-options"><label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>在此设备记住登录</label><button type="button" onClick={()=>void help()}>忘记密码？</button></div>
-          {error && <p className="aa-error" role="alert">{error}</p>}
+          {error && <div className="aa-error" role="alert">{error} <button type="button" onClick={()=>void help()}>联系平台管理员</button></div>}
           <button className="aa-submit" type="submit" disabled={busy}>{busy?<><LoaderCircle className="aa-spin"/>正在验证…</>:<>进入控制台<ArrowRight/></>}</button>
         </form>
       </div>

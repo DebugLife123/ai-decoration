@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import com.decoration.shared.api.BusinessApiException;
 import org.springframework.beans.factory.annotation.Value;
 import java.util.Optional;
+import org.springframework.scheduling.annotation.Scheduled;
 
 import static com.decoration.saas.SaasDtos.*;
 
@@ -25,6 +26,15 @@ public class SaasSubscriptionService {
                                    @Value("${app.saas.sandbox-payments-enabled:false}") boolean sandboxPaymentsEnabled) {
         this.jdbc = jdbc;
         this.sandboxPaymentsEnabled = sandboxPaymentsEnabled;
+    }
+
+    @Scheduled(cron = "0 10 * * * *")
+    @Transactional
+    public void expireSubscriptions() {
+        jdbc.update("""
+                update company_subscriptions set status = 'EXPIRED', version = version + 1, updated_at = now()
+                where status in ('TRIALING', 'ACTIVE') and expires_at <= now()
+                """);
     }
 
     @Transactional
@@ -142,11 +152,44 @@ public class SaasSubscriptionService {
 
     public List<Plan> listPlans() {
         return jdbc.query("""
-                select code, name, generation_quota, storage_limit_bytes, material_limit, case_limit, monthly_price_cents
+                select code, name, trial_days, generation_quota, storage_limit_bytes, material_limit, case_limit, monthly_price_cents, active
                 from saas_plans where active = true and code <> 'TRIAL' order by monthly_price_cents, code
-                """, (rs, row) -> new Plan(rs.getString("code"), rs.getString("name"), rs.getInt("generation_quota"),
-                rs.getLong("storage_limit_bytes"), rs.getInt("material_limit"), rs.getInt("case_limit"),
-                rs.getLong("monthly_price_cents")));
+                """, (rs, row) -> new Plan(rs.getString("code"), rs.getString("name"), rs.getInt("trial_days"),
+                rs.getInt("generation_quota"), rs.getLong("storage_limit_bytes"), rs.getInt("material_limit"), rs.getInt("case_limit"),
+                rs.getLong("monthly_price_cents"), rs.getBoolean("active")));
+    }
+
+    public List<Plan> listAdminPlans() {
+        return jdbc.query("""
+                select code, name, trial_days, generation_quota, storage_limit_bytes, material_limit, case_limit, monthly_price_cents, active
+                from saas_plans order by monthly_price_cents, code
+                """, this::mapPlan);
+    }
+
+    @Transactional
+    public Plan updatePlan(UUID actorId, String code, UpdatePlanRequest request) {
+        var normalized = code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
+        if (normalized.isBlank() || request == null || request.name() == null || request.name().isBlank()) {
+            throw new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_PLAN", "套餐名称不能为空");
+        }
+        if (request.trialDays() < 0 || request.generationQuota() < 0 || request.storageLimitBytes() < 0
+                || request.materialLimit() < 0 || request.caseLimit() < 0 || request.monthlyPriceCents() < 0) {
+            throw new BusinessApiException(HttpStatus.BAD_REQUEST, "INVALID_PLAN", "套餐额度和价格不能为负数");
+        }
+        if (normalized.equals("TRIAL") && !request.active()) {
+            throw new BusinessApiException(HttpStatus.BAD_REQUEST, "TRIAL_PLAN_REQUIRED", "试用套餐用于初始化企业账号，不能停用");
+        }
+        var changed = jdbc.update("""
+                update saas_plans set name = ?, trial_days = ?, generation_quota = ?, storage_limit_bytes = ?,
+                    material_limit = ?, case_limit = ?, monthly_price_cents = ?, active = ?
+                where code = ?
+                """, request.name().trim(), request.trialDays(), request.generationQuota(), request.storageLimitBytes(),
+                request.materialLimit(), request.caseLimit(), request.monthlyPriceCents(), request.active(), normalized);
+        if (changed == 0) throw new BusinessApiException(HttpStatus.NOT_FOUND, "PLAN_NOT_FOUND", "套餐不存在");
+        new com.decoration.business.AdminAuditLogService(jdbc).record(actorId, "SAAS_PLAN_UPDATE", "SAAS_PLAN",
+                jdbc.queryForObject("select id from saas_plans where code = ?", UUID.class, normalized), "更新套餐 " + normalized);
+        return jdbc.query("select code, name, trial_days, generation_quota, storage_limit_bytes, material_limit, case_limit, monthly_price_cents, active from saas_plans where code = ?",
+                (rs, row) -> mapPlan(rs, row), normalized).stream().findFirst().orElseThrow();
     }
 
     @Transactional
@@ -180,19 +223,82 @@ public class SaasSubscriptionService {
                 this::mapOrder, companyId);
     }
 
-    public List<AdminSubscriptionOrder> listPendingOrders() {
+    @Transactional
+    public SubscriptionOrder cancelOrder(UUID companyId, UUID orderId) {
+        ensureCompany(companyId);
+        var order = jdbc.query(orderSql() + " where o.id = ? and o.company_id = ?", this::mapOrder, orderId, companyId)
+                .stream().findFirst().orElseThrow(() -> new BusinessApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "订单不存在"));
+        if (order.status() != OrderStatus.PENDING) {
+            throw new BusinessApiException(HttpStatus.CONFLICT, "ORDER_NOT_CANCELLABLE", "只有待确认订单可以取消");
+        }
+        var changed = jdbc.update("update saas_orders set status = 'CANCELLED', updated_at = ? where id = ? and company_id = ? and status = 'PENDING'",
+                Timestamp.from(Instant.now()), orderId, companyId);
+        if (changed == 0) {
+            throw new BusinessApiException(HttpStatus.CONFLICT, "ORDER_NOT_CANCELLABLE", "订单状态已发生变化，请刷新后重试");
+        }
+        return findOrder(orderId).orElseThrow();
+    }
+
+    public List<AdminSubscriptionOrder> listAdminOrders(String query, OrderStatus status) {
+        var normalizedQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        var sql = new StringBuilder("""
+                select o.id, o.order_no, o.company_id, c.name as company_name, p.code, p.name,
+                       o.amount_cents, o.status, o.payment_channel, o.created_at, o.paid_at
+                from saas_orders o
+                join auth_companies c on c.id = o.company_id
+                join saas_plans p on p.id = o.plan_id
+                where 1 = 1
+                """);
+        var args = new java.util.ArrayList<Object>();
+        if (!normalizedQuery.isBlank()) {
+            sql.append(" and (lower(o.order_no) like ? or lower(c.name) like ? or lower(p.name) like ?)");
+            var pattern = "%" + normalizedQuery + "%";
+            args.add(pattern); args.add(pattern); args.add(pattern);
+        }
+        if (status != null) { sql.append(" and o.status = ?"); args.add(status.name()); }
+        sql.append(" order by o.created_at desc, o.id desc limit 200");
+        return jdbc.query(sql.toString(), (rs, row) -> new AdminSubscriptionOrder(rs.getObject("id", UUID.class), rs.getString("order_no"),
+                rs.getObject("company_id", UUID.class), rs.getString("company_name"), rs.getString("code"), rs.getString("name"),
+                rs.getLong("amount_cents"), OrderStatus.valueOf(rs.getString("status")), rs.getString("payment_channel"),
+                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("paid_at") == null ? null : rs.getTimestamp("paid_at").toInstant()), args.toArray());
+    }
+
+    @Transactional(readOnly = true)
+    public AdminSubscriptionOrderDetail adminOrderDetail(UUID orderId) {
+        var order = jdbc.query("""
+                select o.id, o.order_no, o.company_id, c.name as company_name, p.code, p.name,
+                       o.amount_cents, o.status, o.payment_channel, o.created_at, o.paid_at
+                from saas_orders o
+                join auth_companies c on c.id = o.company_id
+                join saas_plans p on p.id = o.plan_id
+                where o.id = ?
+                """, (rs, row) -> new AdminSubscriptionOrder(rs.getObject("id", UUID.class), rs.getString("order_no"),
+                rs.getObject("company_id", UUID.class), rs.getString("company_name"), rs.getString("code"), rs.getString("name"),
+                rs.getLong("amount_cents"), OrderStatus.valueOf(rs.getString("status")), rs.getString("payment_channel"),
+                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("paid_at") == null ? null : rs.getTimestamp("paid_at").toInstant()), orderId)
+                .stream().findFirst().orElseThrow(() -> new BusinessApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "订单不存在"));
+        return new AdminSubscriptionOrderDetail(order, find(order.companyId()), listAdminCompanyOrders(order.companyId()));
+    }
+
+    private List<AdminSubscriptionOrder> listAdminCompanyOrders(UUID companyId) {
         return jdbc.query("""
                 select o.id, o.order_no, o.company_id, c.name as company_name, p.code, p.name,
                        o.amount_cents, o.status, o.payment_channel, o.created_at, o.paid_at
                 from saas_orders o
                 join auth_companies c on c.id = o.company_id
                 join saas_plans p on p.id = o.plan_id
-                where o.status = 'PENDING'
-                order by o.created_at, o.id limit 200
+                where o.company_id = ?
+                order by o.created_at desc, o.id desc limit 50
                 """, (rs, row) -> new AdminSubscriptionOrder(rs.getObject("id", UUID.class), rs.getString("order_no"),
                 rs.getObject("company_id", UUID.class), rs.getString("company_name"), rs.getString("code"), rs.getString("name"),
                 rs.getLong("amount_cents"), OrderStatus.valueOf(rs.getString("status")), rs.getString("payment_channel"),
-                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("paid_at") == null ? null : rs.getTimestamp("paid_at").toInstant()));
+                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("paid_at") == null ? null : rs.getTimestamp("paid_at").toInstant()), companyId);
+    }
+
+    private Plan mapPlan(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+        return new Plan(rs.getString("code"), rs.getString("name"), rs.getInt("trial_days"),
+                rs.getInt("generation_quota"), rs.getLong("storage_limit_bytes"), rs.getInt("material_limit"),
+                rs.getInt("case_limit"), rs.getLong("monthly_price_cents"), rs.getBoolean("active"));
     }
 
     @Transactional
@@ -277,7 +383,7 @@ public class SaasSubscriptionService {
     private Subscription find(UUID companyId) {
         var rows = jdbc.query("""
                 select s.id, s.company_id, p.code, p.name, s.status, s.started_at, s.expires_at, s.trial_ends_at,
-                       p.generation_quota, p.storage_limit_bytes, p.material_limit, p.case_limit,
+                       p.generation_quota, p.storage_limit_bytes, p.material_limit, p.case_limit, p.monthly_price_cents,
                        s.version, s.updated_at,
                        (select count(*) from material_quotes m where m.company_id = s.company_id) as material_count,
                        (select count(*) from business_cases c where c.company_id = s.company_id) as case_count,
@@ -287,7 +393,7 @@ public class SaasSubscriptionService {
                 where s.company_id = ?
                 """, (rs, row) -> new Subscription(
                 rs.getObject("id", UUID.class), rs.getObject("company_id", UUID.class), rs.getString("code"),
-                rs.getString("name"), SubscriptionStatus.valueOf(rs.getString("status")),
+                rs.getString("name"), rs.getLong("monthly_price_cents"), SubscriptionStatus.valueOf(rs.getString("status")),
                 rs.getTimestamp("started_at").toInstant(), rs.getTimestamp("expires_at").toInstant(),
                 rs.getTimestamp("trial_ends_at") == null ? null : rs.getTimestamp("trial_ends_at").toInstant(),
                 rs.getInt("generation_quota"), rs.getLong("storage_limit_bytes"), rs.getInt("material_limit"),

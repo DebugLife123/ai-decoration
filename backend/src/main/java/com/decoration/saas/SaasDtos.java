@@ -2,6 +2,8 @@ package com.decoration.saas;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.List;
@@ -16,6 +18,7 @@ public final class SaasDtos {
             UUID companyId,
             String planCode,
             String planName,
+            long monthlyPriceCents,
             SubscriptionStatus status,
             Instant startedAt,
             Instant expiresAt,
@@ -35,8 +38,13 @@ public final class SaasDtos {
     public record UsageSummary(UUID subscriptionId, long generationUsed, int generationQuota,
                                long generationRemaining, List<UsageEntry> entries) { }
 
-    public record Plan(String code, String name, int generationQuota, long storageLimitBytes,
-                       int materialLimit, int caseLimit, long monthlyPriceCents) { }
+    public record Plan(String code, String name, int trialDays, int generationQuota, long storageLimitBytes,
+                       int materialLimit, int caseLimit, long monthlyPriceCents, boolean active) { }
+
+    public record UpdatePlanRequest(@NotBlank @Size(max = 80) String name,
+                                    @Min(0) @Max(3650) int trialDays, @Min(0) int generationQuota, @Min(0) long storageLimitBytes,
+                                    @Min(0) int materialLimit, @Min(0) int caseLimit, @Min(0) @Max(100000000) long monthlyPriceCents,
+                                    boolean active) { }
 
     public record CreateOrderRequest(@NotBlank @Size(max = 32) String planCode) { }
 
@@ -49,4 +57,7 @@ public final class SaasDtos {
     public record AdminSubscriptionOrder(UUID id, String orderNo, UUID companyId, String companyName,
                                          String planCode, String planName, long amountCents, OrderStatus status,
                                          String paymentChannel, Instant createdAt, Instant paidAt) { }
+
+    public record AdminSubscriptionOrderDetail(AdminSubscriptionOrder order, Subscription subscription,
+                                               List<AdminSubscriptionOrder> companyOrders) { }
 }

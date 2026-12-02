@@ -238,3 +238,61 @@
   .admin-accounts .accounts-table-scroll { padding: 0 14px; }
   .admin-accounts .accounts-pagination { margin: 0 14px; }
 }
+
+/* Account type switch: use the same compact segmented control language as the
+   surrounding admin navigation instead of two floating underline links. */
+.admin-accounts .accounts-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  margin-top: 24px;
+  padding: 4px;
+  border: 1px solid #dfe7f1;
+  border-radius: 10px;
+  background: #f4f7fb;
+}
+
+.admin-accounts .accounts-tabs button,
+.admin-accounts .accounts-tabs button.active {
+  min-width: 112px;
+  min-height: 38px;
+  padding: 0 18px;
+  color: #64748b;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  transition: color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+.admin-accounts .accounts-tabs button:hover:not(.active) {
+  color: #2563eb;
+  background: #eaf1ff;
+}
+
+.admin-accounts .accounts-tabs button.active {
+  color: #fff;
+  background: #2563eb;
+  box-shadow: 0 3px 8px rgb(37 99 235 / 20%);
+}
+
+.admin-accounts .accounts-tabs button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+  .admin-accounts .accounts-tabs {
+    display: flex;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .admin-accounts .accounts-tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}

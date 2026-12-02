@@ -666,3 +666,93 @@
     grid-column: auto;
   }
 }
+
+/* Shared control language for reseller actions and dialogs. */
+.admin-page.admin-resellers-page :is(.admin-refresh, .admin-reseller-create,
+.admin-reseller-form > button, .admin-reseller-assign button,
+.admin-order-rows article button, .admin-reseller-detail-trigger,
+.admin-reseller-modal .admin-reseller-form footer button,
+.admin-reseller-company-footer button,
+.admin-reseller-assigned-list li button) {
+  min-height: 40px;
+  border-radius: var(--admin-radius-control);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transition: color .16s ease, background .16s ease, border-color .16s ease,
+    box-shadow .16s ease, transform .16s ease;
+}
+
+.admin-page.admin-resellers-page :is(.admin-refresh, .admin-reseller-detail-trigger,
+.admin-reseller-assign button, .admin-order-rows article button,
+.admin-reseller-modal .admin-reseller-form footer .admin-reseller-modal-cancel) {
+  color: var(--admin-primary);
+  background: #fff;
+  border: 1px solid var(--admin-line-strong);
+}
+
+.admin-page.admin-resellers-page :is(.admin-reseller-create,
+.admin-reseller-form > button,
+.admin-reseller-modal .admin-reseller-form footer button[type='submit'],
+.admin-reseller-company-footer button) {
+  color: #fff;
+  background: var(--admin-primary);
+  border: 1px solid var(--admin-primary);
+}
+
+.admin-page.admin-resellers-page :is(.admin-refresh, .admin-reseller-create,
+.admin-reseller-form > button, .admin-reseller-assign button,
+.admin-order-rows article button, .admin-reseller-detail-trigger,
+.admin-reseller-modal .admin-reseller-form footer button,
+.admin-reseller-company-footer button):hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 9px rgb(37 99 235 / 12%);
+}
+
+.admin-page.admin-resellers-page :is(.admin-reseller-create,
+.admin-reseller-form > button,
+.admin-reseller-modal .admin-reseller-form footer button[type='submit'],
+.admin-reseller-company-footer button):hover:not(:disabled) {
+  color: #fff;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.admin-page.admin-resellers-page :is(.admin-refresh, .admin-reseller-detail-trigger,
+.admin-reseller-assign button, .admin-order-rows article button,
+.admin-reseller-modal .admin-reseller-form footer .admin-reseller-modal-cancel):hover:not(:disabled) {
+  color: var(--admin-primary);
+  background: var(--admin-primary-soft);
+  border-color: #bfd2ee;
+}
+
+.admin-page.admin-resellers-page :is(button, select, input):focus-visible {
+  outline: 2px solid var(--admin-primary);
+  outline-offset: 2px;
+}
+
+.admin-page.admin-resellers-page button:disabled {
+  transform: none;
+  box-shadow: none;
+  opacity: .56;
+  cursor: not-allowed;
+}
+
+.admin-page.admin-resellers-page .admin-reseller-modal-close {
+  min-height: 36px;
+  border-radius: 8px;
+}
+
+.admin-page.admin-resellers-page .admin-reseller-assigned-list li button {
+  min-height: 44px;
+  color: var(--admin-text);
+  background: #f8fafd;
+  border: 1px solid var(--admin-line);
+  text-align: left;
+}
+
+.admin-page.admin-resellers-page .admin-reseller-assigned-list li button:hover:not(:disabled) {
+  color: var(--admin-primary);
+  background: var(--admin-primary-soft);
+  border-color: #bfd2ee;
+}

@@ -65,7 +65,7 @@ export default function AdminCreditsPage({ embedded = false }: { embedded?: bool
   const logout = () => { signOut(); navigate('/login', { replace: true }); };
   const closeDialog = () => { if (!busy) { setActiveUser(null); setGrantError(''); } };
   const openDetails = (user: AdminCreditUser) => { setDetailLoading(true); setDetailError(''); setGrantError(''); setEntries([]); setActiveUser(user); };
-  const eventLabels: Record<string, string> = { ADMIN_GRANT: '管理员发放', GENERATION_RESERVE: '效果图生成', GENERATION_REFUND: '生成失败退款' };
+  const eventLabels: Record<string, string> = { ADMIN_GRANT: '管理员发放', SIGNUP_GRANT: '注册赠送', RECHARGE: '积分充值', GENERATION_COMMIT: '生成结算', GENERATION_RESERVE: '效果图生成', GENERATION_REFUND: '生成失败退款' };
   const dateLabel = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false });
 
   return <div className={`admin-page${embedded ? ' admin-embedded' : ''}`}>{!embedded && <AdminSidebar />}<div className="admin-stage">{!embedded && <AdminTopbar title="积分管理" onLogout={logout} />}<main className="admin-content admin-credits-content">

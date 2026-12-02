@@ -141,3 +141,95 @@
   .admin-style-material-dialog { padding: 20px; }
   .admin-style-material-form { grid-template-columns: 1fr; }
 }
+
+/* Bring review actions in line with the rest of the light admin console. */
+.admin-style-material-content :is(.admin-style-material-actions > button,
+.admin-style-material-toolbar > button, .admin-style-material-card-actions button,
+.admin-style-material-card footer button, .admin-style-material-dialog-actions button,
+.admin-style-material-preview button) {
+  min-height: 40px;
+  box-sizing: border-box;
+  border-radius: var(--admin-radius-control);
+  font-size: 13px;
+  font-weight: 600;
+  transition: color .16s ease, background .16s ease, border-color .16s ease,
+    box-shadow .16s ease, transform .16s ease;
+}
+
+.admin-style-material-content :is(.admin-style-material-actions > button,
+.admin-style-material-card-actions button),
+.admin-style-material-dialog-actions button:not(.primary),
+.admin-style-material-preview button {
+  color: var(--admin-primary);
+  background: #fff;
+  border: 1px solid var(--admin-line-strong);
+}
+
+.admin-style-material-content :is(.admin-style-material-actions > button:first-of-type,
+.admin-style-material-toolbar > button,
+.admin-style-material-card-actions button + button,
+.admin-style-material-card footer button),
+.admin-style-material-dialog-actions button.primary {
+  color: #fff;
+  background: var(--admin-primary);
+  border: 1px solid var(--admin-primary);
+}
+
+.admin-style-material-content :is(.admin-style-material-actions > button,
+.admin-style-material-toolbar > button, .admin-style-material-card-actions button,
+.admin-style-material-card footer button):hover:not(:disabled),
+.admin-style-material-dialog-actions button:hover:not(:disabled),
+.admin-style-material-preview button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 9px rgb(37 99 235 / 12%);
+}
+
+.admin-style-material-content :is(.admin-style-material-actions > button:first-of-type,
+.admin-style-material-toolbar > button,
+.admin-style-material-card-actions button + button,
+.admin-style-material-card footer button):hover:not(:disabled),
+.admin-style-material-dialog-actions button.primary:hover:not(:disabled) {
+  color: #fff;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.admin-style-material-dialog-actions button:nth-child(2) {
+  color: #b4232c;
+  background: #fff7f7;
+  border-color: #f0c9cc;
+}
+
+.admin-style-material-dialog-actions button:nth-child(2):hover:not(:disabled) {
+  color: #9f1d25;
+  background: #fff0f1;
+  border-color: #e7aeb3;
+}
+
+.admin-style-material-content :is(button, input, select, textarea):focus-visible,
+.admin-style-material-dialog :is(button, input, select, textarea):focus-visible,
+.admin-style-material-preview :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--admin-primary);
+  outline-offset: 2px;
+}
+
+.admin-style-material-content button:disabled,
+.admin-style-material-dialog button:disabled,
+.admin-style-material-preview button:disabled {
+  transform: none;
+  box-shadow: none;
+  opacity: .56;
+  cursor: not-allowed;
+}
+
+.admin-style-material-preview button {
+  min-height: 36px;
+}
+
+@media (max-width: 560px) {
+  .admin-style-material-content :is(.admin-style-material-actions > button,
+  .admin-style-material-toolbar > button),
+  .admin-style-material-dialog-actions button {
+    min-height: 42px;
+  }
+}
