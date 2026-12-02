@@ -36,7 +36,7 @@ const annotatedPlan=await data('floorplan-zones.png');
 const imageByRoom={'客厅':await data('living.jpg'),'主卧':await data('master.jpg'),'次卧1':await data('bedroom-north.jpg'),'次卧2':await data('bedroom-south.jpg')};const cover=await data('whole-home-birdseye-v1.png');
 async function newPage(route='/workspace'){
  const context=await browser.newContext({viewport:{width:1500,height:1050},acceptDownloads:true});
- await context.addInitScript(({route})=>{sessionStorage.setItem('qa-route',route);sessionStorage.setItem('decoration-auth-session',JSON.stringify({accessToken:'test',issuedAt:Date.now(),expiresInSeconds:3600,user:{id:'concept-user',role:'PERSONAL_USER',accountType:'personal'}}));},{route});
+ await context.addInitScript(({route})=>{Object.defineProperty(globalThis.crypto,'randomUUID',{value:undefined,configurable:true});sessionStorage.setItem('qa-route',route);sessionStorage.setItem('decoration-auth-session',JSON.stringify({accessToken:'test',issuedAt:Date.now(),expiresInSeconds:3600,user:{id:'concept-user',role:'PERSONAL_USER',accountType:'personal'}}));},{route});
  await context.route('**/mock-backend/**',async r=>{
   const path=new URL(r.request().url()).pathname;const method=r.request().method();
   if(path.endsWith('/assets')&&method==='POST'){

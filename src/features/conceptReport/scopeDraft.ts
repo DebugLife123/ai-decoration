@@ -1,3 +1,4 @@
+import { createId } from '../../utils/id.ts';
 import type { IdentifiedRoom, PlanSource } from '../../services/aiClient';
 import type { PlanImageMeta } from '../../services/inspirationPlan';
 import type { DesignStyle } from '../../stores/appStore';
@@ -13,7 +14,7 @@ export type ScopeDraft = {
 // Keep large image data out of sessionStorage. The session key isolates tabs and users.
 export function scopeDraftKey(userId: string, route: string): string {
   let tab = sessionStorage.getItem('concept-scope-tab');
-  if (!tab) { tab = crypto.randomUUID(); sessionStorage.setItem('concept-scope-tab', tab); }
+  if (!tab) { tab = createId(); sessionStorage.setItem('concept-scope-tab', tab); }
   return `${userId}:${tab}:${route}`;
 }
 function openDrafts(): Promise<IDBDatabase> {
