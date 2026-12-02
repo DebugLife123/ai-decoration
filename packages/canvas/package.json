@@ -15,6 +15,7 @@
         "./workbench-chrome": "./src/components/canvas/canvas-workbench-chrome.tsx",
         "./contracts": "./src/features/canvas/contracts.ts",
         "./asset-library": "./src/features/canvas/asset-library.ts",
+        "./furniture-catalog": "./src/features/canvas/furniture-catalog.ts",
         "./mock": { "types": "./dist/services/api/canvas/mock-adapter.d.ts", "default": "./src/services/api/canvas/mock-adapter.ts" },
         "./mock-catalog": "./src/services/api/canvas/mock-catalog.ts",
         "./mock-workflow": { "types": "./dist/services/api/canvas/mock-workflow.d.ts", "default": "./src/services/api/canvas/mock-workflow.ts" },

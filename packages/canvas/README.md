@@ -23,7 +23,7 @@ npm run dev:canvas
 ```tsx
 import { CanvasEditor, CanvasHostContext, type CanvasHost } from "@infinite-canvas/core";
 
-// host 注入 projectId、项目 store、导航、查询参数、运行模式、importImage、media、assetLibrary、可选 importVideo/importAudio/assetManager 及素材命令。
+// host 注入 projectId、项目 store、导航、查询参数、运行模式、importImage、media、assetLibrary、可选 furnitureCatalog、importVideo/importAudio/assetManager 及素材命令。
 function DesignCanvas({ host }: { host: CanvasHost }) {
     return (
         <CanvasHostContext value={host}>
@@ -64,6 +64,10 @@ function DesignCanvas({ host }: { host: CanvasHost }) {
 ## 接入成熟度
 
 当前可以作为仓库内源码包接入另一个 React 19 + Vite/TypeScript 宿主：使用本地 `file:` 依赖，提供 `CanvasHostContext` 所需的项目、版本、素材、媒体恢复/读取和上传能力，并按需注入图片/音频/视频生成、Agent、插件及提示词能力。宿主若不注入真实生成能力，画布仍可挂载，但不会因此获得真实模型执行。`apps/canvas-demo` 是同一编辑器的 Mock consumer，可参考其装配方式。
+
+室内设计工作流可选注入 `CanvasHost.furnitureCatalog`（`@infinite-canvas/core/furniture-catalog`）：`list(signal?)` 提供目录记录，`readImage(item, signal?)` 返回商品图片 Blob。素材来源和鉴权由宿主负责；画布模块不假设本机目录、URL 规则、价格或远端 API。Demo 适配器示范如何将本机测试索引映射到该端口。
+
+主入口还导出 `CanvasFurnitureLibrary` 选择器与家具分类、尺寸和搜索工具。宿主传入 `theme`、`catalog`、当前关联 ID 和 `onAdd`，由自己的工作流负责导入图片及关联到房间或项目；该组件不写入宿主存储。
 
 宿主若同时提供 `imageGeneration` 和 `taskExecution`，必须显式设置 `imageExecution: "direct"` 或 `"task"`；未设置时默认使用 task 模式。`direct` 只消费图片生成器返回的单张结果，`task` 才提交宿主任务并由宿主负责查询/轮询，编辑器不会根据 `assetId` 或其他业务字段猜测执行模式。
 

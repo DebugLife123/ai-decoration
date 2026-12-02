@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { CanvasApi, CanvasAudioImporter, CanvasEditorAssetCommand, CanvasImageImporter, CanvasTask, CanvasTaskApi, CanvasVideoImporter } from "./contracts";
 import type { CanvasTaskExecution } from "../../services/api/canvas/task-workflow";
 import type { CanvasAssetLibrary } from "./asset-library";
+import type { CanvasFurnitureCatalog } from "./furniture-catalog";
 import type { CanvasAssetManager } from "./asset-manager";
 import type { CanvasMediaAdapter } from "./media";
 import type { CanvasImageGeneration, CanvasPluginImageGeneration } from "./image-generation";
@@ -80,6 +81,8 @@ export type CanvasHost = {
     importVideo?: CanvasVideoImporter;
     importAudio?: CanvasAudioImporter;
     assetLibrary: CanvasAssetLibrary;
+    /** Optional host-owned furniture catalog for interior design workflows. */
+    furnitureCatalog?: CanvasFurnitureCatalog;
     media: CanvasMediaAdapter;
     imageGeneration?: CanvasImageGeneration;
     maskRefinement?: CanvasMaskRefinement;
@@ -115,4 +118,3 @@ export function useCanvasTheme(): { colorTheme: CanvasColorTheme; theme: CanvasT
     const { colorTheme, setColorTheme } = useCanvasHost();
     return { colorTheme, theme: canvasThemes[colorTheme], setColorTheme };
 }
-

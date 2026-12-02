@@ -5,6 +5,7 @@ import { generateCanvasImage, type CanvasImageGeneration, type CanvasImageSettin
 import { readCanvasReferenceImages, type CanvasMediaAdapter } from "./media";
 import type { CanvasImportedImage } from "./contracts";
 import type { CanvasNodeTaskSubmitter } from "./node-task-submission";
+import { compositeCanvasMaskEdit } from "./mask-image";
 
 export function useCanvasImageEditExecution({
     projectId,
@@ -35,6 +36,7 @@ export function useCanvasImageEditExecution({
         settings,
         references,
         mask,
+        keepOutsideMask,
         sourceVersionId,
         fallbackMessage,
         onSuccess,
@@ -47,6 +49,7 @@ export function useCanvasImageEditExecution({
         settings: CanvasImageSettings;
         references: ReferenceImage[];
         mask?: ReferenceImage;
+        keepOutsideMask?: boolean;
         sourceVersionId?: string;
         fallbackMessage: string;
         onSuccess: (image: CanvasImportedImage) => void;
@@ -63,7 +66,10 @@ export function useCanvasImageEditExecution({
             const resolvedReferences = await readCanvasReferenceImages(media, projectId, references, controller.signal);
             const resolvedMask = mask ? (await readCanvasReferenceImages(media, projectId, [mask], controller.signal))[0] : undefined;
             const image = await generateCanvasImage(generation, { projectId, operation: "edit", editIntent, prompt, settings, references: resolvedReferences, mask: resolvedMask }, controller.signal);
-            const uploaded = await saveResultImage(image.dataUrl, `canvas-${targetNodeId}.png`, controller.signal);
+            const result = keepOutsideMask && resolvedMask
+                ? await compositeCanvasMaskEdit(resolvedReferences[0].dataUrl, image.dataUrl, resolvedMask.dataUrl, controller.signal)
+                : image.dataUrl;
+            const uploaded = await saveResultImage(result, `canvas-${targetNodeId}.png`, controller.signal);
             onSuccess(uploaded);
         } catch (error) {
             const outcome = resolveCanvasGenerationOutcome(error, controller.signal, fallbackMessage, isCanceled);

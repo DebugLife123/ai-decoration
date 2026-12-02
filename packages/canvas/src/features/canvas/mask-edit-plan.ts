@@ -4,9 +4,11 @@ import { createCanvasImageReference } from "./image-edit-reference";
 
 export type CanvasMaskEditPlan = { node: CanvasNodeData; references: ReferenceImage[]; mask: ReferenceImage; generationMetadata: Partial<CanvasNodeMetadata> };
 
-export function createCanvasMaskEditPlan({ source, maskDataUrl, childId, title, prompt, buildGenerationMetadata, generate }: {
+export function createCanvasMaskEditPlan({ source, maskDataUrl, reference, keepOutsideMask, childId, title, prompt, buildGenerationMetadata, generate }: {
     source: CanvasNodeData;
     maskDataUrl: string;
+    reference?: ReferenceImage;
+    keepOutsideMask?: boolean;
     childId: string;
     title: string;
     prompt: string;
@@ -16,8 +18,10 @@ export function createCanvasMaskEditPlan({ source, maskDataUrl, childId, title, 
     const sourceReference = createCanvasImageReference(source);
     const maskReference = maskDataUrl ? { id: childId, name: "mask.png", type: "image/png", dataUrl: maskDataUrl } : null;
     if (!sourceReference || !maskReference) return null;
-    const references: ReferenceImage[] = [sourceReference];
-    const generationMetadata = generate ? { ...buildGenerationMetadata(references), imageEditInputs: { source: sourceReference, mask: maskReference } } : {};
+    const references = reference ? [sourceReference, reference] : [sourceReference];
+    const generationMetadata = generate ? { ...buildGenerationMetadata(references), imageEditInputs: {
+        source: sourceReference, mask: maskReference, ...(reference ? { reference } : {}), ...(keepOutsideMask ? { keepOutsideMask } : {}),
+    } } : {};
     return {
         references,
         mask: maskReference,

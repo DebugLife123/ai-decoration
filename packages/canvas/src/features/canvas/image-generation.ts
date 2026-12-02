@@ -4,8 +4,11 @@ export type CanvasImageSettings = { model: string; quality: string; size: string
 export type CanvasImageInput = Pick<ReferenceImage, "id" | "name" | "type" | "dataUrl">;
 export type CanvasImageRequest = {
     projectId: string;
+    requestId?: string;
     operation: "generate" | "edit";
     editIntent?: "edit" | "fill";
+    /** The prompt already describes the order and roles of the input images. */
+    referenceDescriptionsIncluded?: boolean;
     prompt: string;
     settings: CanvasImageSettings;
     references: CanvasImageInput[];
@@ -29,6 +32,8 @@ export async function generateCanvasImage(adapter: CanvasImageGeneration | undef
     const { model, quality, size, background } = request.settings;
     const result = await adapter.execute({
         projectId: request.projectId, operation: request.operation, ...(request.editIntent ? { editIntent: request.editIntent } : {}), prompt: request.prompt,
+        ...(request.requestId ? { requestId: request.requestId } : {}),
+        ...(request.referenceDescriptionsIncluded ? { referenceDescriptionsIncluded: true } : {}),
         settings: { model, quality, size, background },
         references: request.references.map(({ id, name, type, dataUrl }) => ({ id, name, type, dataUrl })),
         ...(request.mask ? { mask: { id: request.mask.id, name: request.mask.name, type: request.mask.type, dataUrl: request.mask.dataUrl } } : {}),
