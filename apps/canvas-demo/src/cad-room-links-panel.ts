@@ -53,7 +53,7 @@ export const CadRoomLinksPanel = defineComponent({
             if (![...rooms, ...(scanned ?? [])].some(({ id }) => id === roomId.value)) roomId.value = rooms[0]?.id ?? scanned?.find(({ labelPoint }) => labelPoint)?.id ?? "";
         }, { immediate: true });
 
-        function useModel(action: (manager: AcApDocManager) => void) {
+        function withActiveModel(action: (manager: AcApDocManager) => void) {
             if (props.busy) return;
             const manager = AcApDocManager.instance;
             const { database } = props.doc;
@@ -67,7 +67,7 @@ export const CadRoomLinksPanel = defineComponent({
         }
 
         function focusRoom(room: InteriorWorkflowRoom) {
-            useModel(({ curView }) => {
+            withActiveModel(({ curView }) => {
                 const boundary = props.links.find((link) => link.roomId === room.id && link.role === "boundary");
                 const extents = boundary && resolveCadRoomEntity(props.doc, boundary)?.geometricExtents;
                 if (extents && !extents.isEmpty()) {
@@ -86,7 +86,7 @@ export const CadRoomLinksPanel = defineComponent({
         }
 
         function addSelection(room: InteriorWorkflowRoom, role: CadRoomRole) {
-            useModel(({ curView }) => {
+            withActiveModel(({ curView }) => {
                 const model = props.doc.database.tables.blockTable.modelSpace;
                 const selected = curView.selectionSet.ids;
                 if (role === "boundary") {
@@ -143,7 +143,7 @@ export const CadRoomLinksPanel = defineComponent({
         }
 
         function addFurnitureGroup(room: InteriorWorkflowRoom) {
-            useModel(({ curView }) => {
+            withActiveModel(({ curView }) => {
                 const category = symbol.value;
                 if (!category) { status.value = "请先选择家具类别。"; return; }
                 const model = props.doc.database.tables.blockTable.modelSpace;
@@ -181,7 +181,7 @@ export const CadRoomLinksPanel = defineComponent({
         }
 
         function showSelection(links: CadRoomLink[]) {
-            useModel(({ curView }) => {
+            withActiveModel(({ curView }) => {
                 const sources = links.flatMap(cadRoomLinkSources);
                 const handles = sources.filter((source) => resolveCadRoomEntity(props.doc, source)).map(({ handle }) => handle);
                 curView.selectionSet.clear();
@@ -192,7 +192,7 @@ export const CadRoomLinksPanel = defineComponent({
         }
 
         function removeSelection(room: InteriorWorkflowRoom) {
-            useModel(({ curView }) => {
+            withActiveModel(({ curView }) => {
                 const selection = curView.selectionSet;
                 const links = props.links.filter((link) => link.role === "boundary" || link.roomId !== room.id
                     || !cadRoomLinkSources(link).some(({ handle }) => selection.has(handle)));
@@ -223,7 +223,7 @@ export const CadRoomLinksPanel = defineComponent({
                 h("div", { class: "cad-room-link-toolbar cad-room-scan-controls" }, [
                     h("button", {
                         class: "cad-room-primary", disabled: props.busy,
-                        onClick: () => useModel(() => emit("scanRooms", false)),
+                        onClick: () => withActiveModel(() => emit("scanRooms", false)),
                     }, props.recognizing ? "正在识别…" : "识别房间"),
                     props.recognizing ? h("button", { onClick: () => emit("cancelRecognition") }, "取消") : null,
                 ]),
@@ -249,13 +249,13 @@ export const CadRoomLinksPanel = defineComponent({
                             if (!scanned?.labelPoint) return;
                             const { toCad } = cadFloorPlanTransform(props.registration);
                             const { x, y } = scanned.labelPoint;
-                            useModel(({ curView }) => curView.zoomTo(new AcGeBox2d().setFromPoints([
+                            withActiveModel(({ curView }) => curView.zoomTo(new AcGeBox2d().setFromPoints([
                                 toCad({ x: x - 0.09, y: y - 0.09 }), toCad({ x: x + 0.09, y: y + 0.09 }),
                             ])));
                         },
                     }, "定位"),
                     target && !boundary ? h("button", {
-                        disabled: props.busy, onClick: () => useModel(() => emit("pickRoomRange", target)),
+                        disabled: props.busy, onClick: () => withActiveModel(() => emit("pickRoomRange", target)),
                     }, hasRoomRange ? "调整范围" : "圈定范围") : null,
                 ]) : null,
                 scanData ? h("details", { key: (props.scan?.id ?? "") + roomId.value, class: "cad-room-disclosure" }, [
@@ -268,8 +268,8 @@ export const CadRoomLinksPanel = defineComponent({
                     props.scan?.issue ? h("p", props.scan.issue) : null,
                     (props.scan?.labelsWithoutRange?.length && !pending.length) ? h("p", "待圈定 · " + props.scan.labelsWithoutRange.join("、")) : null,
                     h("div", { class: "cad-room-link-toolbar" }, [
-                        h("button", { disabled: props.busy, onClick: () => useModel(() => emit("scanRooms", true)) }, "AI 辅助识别"),
-                        props.hasPlanVariant ? h("button", { disabled: props.busy, onClick: () => useModel(() => emit("addDivider")) }, "添加开放分界") : null,
+                        h("button", { disabled: props.busy, onClick: () => withActiveModel(() => emit("scanRooms", true)) }, "AI 辅助识别"),
+                        props.hasPlanVariant ? h("button", { disabled: props.busy, onClick: () => withActiveModel(() => emit("addDivider")) }, "添加开放分界") : null,
                     ]),
                     props.dividers?.length ? h("details", [
                         h("summary", "开放分界 · " + props.dividers.length + " 条"),

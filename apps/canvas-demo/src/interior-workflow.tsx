@@ -634,7 +634,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setWholeHomeAssetId(next.wholeHomeAssetId);
         setRooms(next.rooms);
     };
-    const useProjectCadFloorPlan = async () => {
+    const adoptProjectCadFloorPlan = async () => {
         if (!cadFloorPlanCrop || busy || controllerRef.current) return;
         const controller = new AbortController();
         const { signal } = controller;
@@ -2460,7 +2460,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         </div>
         {activeCadVariant ? <div className="mt-2">
             <p className="truncate text-[11px]" title={activeCadVariant.name} style={{ color: theme.node.muted }}>CAD 户型版次 · {activeCadVariant.name}</p>
-            {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} icon={<Layers className="size-3.5" />} onClick={() => void useProjectCadFloorPlan()}>{canRestoreCadWorkspace ? "采用 CAD 户型并恢复房间与机位" : "采用 CAD 户型"}</Button> : null}
+            {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} icon={<Layers className="size-3.5" />} onClick={() => void adoptProjectCadFloorPlan()}>{canRestoreCadWorkspace ? "采用 CAD 户型并恢复房间与机位" : "采用 CAD 户型"}</Button> : null}
         </div> : null}
         <div className="mt-2 flex flex-wrap items-center gap-1 border-b pb-2" style={{ borderColor: theme.toolbar.border }}><Button type="text" size="small" disabled={busy} icon={<Upload className="size-3.5" />} onClick={onUpload}>上传户型</Button><Button type="text" size="small" disabled={busy} icon={<MapIcon className="size-3.5" />} onClick={() => setCadOpen(true)}>{cadPlan ? "打开 CAD" : "导入 CAD"}</Button><Button type="text" size="small" disabled={busy || !floorPlan} icon={<Sparkles className="size-3.5" />} onClick={() => void detectRooms()}>AI 识别房间</Button></div>
         <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -2564,7 +2564,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             {activeRoomPlanOnly && !activeRoom.useFloorPlanLayout && projectCadDrawing && !activeRoomCadRevision
                 ? <div className="text-xs" style={{ color: theme.node.muted }}>
                     <p>{canAdoptCadCrop ? "CAD 圈选已保存，当前房间仍在旧底图上。采用后按新底图设置房间范围与机位。" : "当前户型缺少 CAD 配准。可在 CAD 平面编辑中配准当前户型。"}</p>
-                    {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => void useProjectCadFloorPlan()}>采用已圈选 CAD 户型</Button>
+                    {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => void adoptProjectCadFloorPlan()}>采用已圈选 CAD 户型</Button>
                         : <Button type="text" size="small" disabled={busy} onClick={(event) => onOpenCad(event.currentTarget)}>打开 CAD 平面编辑</Button>}
                 </div> : null}
             <Button type="primary" block disabled={!canReviewRoomInput || !imageGeneration} icon={<Sparkles className="size-4" />} onClick={() => void generateRoom(activeRoom)}>生成房间效果图 · {imageCount} 张</Button>
@@ -2640,7 +2640,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 description={activeRoomPreview.cadNotice}
                 action={!activeRoomPreview.cadRevision && canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => {
                     setRoomGenerationPreview(undefined);
-                    void useProjectCadFloorPlan();
+                    void adoptProjectCadFloorPlan();
                 }}>采用已圈选 CAD 户型</Button> : undefined} />
                 : activeRoomPreview.perspectiveUnavailable ? <Alert type="info" showIcon message={activeRoomPreview.cadFurnitureOnly
                     ? "当前房间仅关联 CAD 家具。将使用 CAD 家具平面和标注户型；关联墙体后可绘制透视底稿。"
