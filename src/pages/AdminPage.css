@@ -1274,3 +1274,6 @@ html.admin-sidebar-is-collapsed .admin-stage { width: calc(100% - 72px); margin-
   .admin-page .admin-stage .admin-platform-layout .admin-contact-panel,
   .admin-page .admin-stage .admin-platform-layout .admin-contact-preview { padding: 16px; }
 }
+
+.admin-notification-options label { display:flex; align-items:center; gap:10px; }
+.admin-notification-options input[type="checkbox"] { width:18px; height:18px; min-height:18px; flex:0 0 18px; margin:0; padding:0; }

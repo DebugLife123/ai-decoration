@@ -16,6 +16,7 @@ interface AdminNavItem {
 const navItems: AdminNavItem[] = [
   { section: '首页概览', path: '/admin', label: '平台总览', description: '运营数据与趋势', icon: 'budget' },
   { section: '业务管理', path: '/admin/accounts', paths: ['/admin/accounts', '/admin/credits'], label: '账号管理', description: '个人用户与企业账号', icon: 'partner' },
+  { section: '业务管理', path: '/admin/recharge-orders', label: '充值订单', description: '收款核实与积分入账', icon: 'orders' },
   { section: '业务管理', path: '/admin/certifications', label: '企业认证', description: '准入审核队列', icon: 'building' },
   { section: '业务管理', path: '/admin/marketplace', paths: ['/admin/marketplace', '/admin/assets', '/admin/style-materials'], label: '企业内容', description: '企业资料、报价与图片', icon: 'building' },
   { section: '内容运营', path: '/admin/ai-studio', label: 'AI创作配置', description: '模型、模板与生成积分', icon: 'spark' },

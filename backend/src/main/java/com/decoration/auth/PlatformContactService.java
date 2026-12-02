@@ -51,4 +51,16 @@ public class PlatformContactService {
         return notificationSettings();
     }
 
+    public int creditRechargeRate() {
+        return jdbc.queryForObject("select credit_recharge_rate from platform_contact_settings where id = 1", Integer.class);
+    }
+
+    @Transactional
+    public int updateCreditRechargeRate(UUID actorId, int rate) {
+        jdbc.update("update platform_contact_settings set credit_recharge_rate = ?, updated_at = now(), updated_by = ? where id = 1", rate, actorId);
+        audit.record(actorId, "CREDIT_RECHARGE_RATE_UPDATE", "PLATFORM_SETTINGS", null,
+                "设置积分充值比例为每元 " + rate + " 积分");
+        return rate;
+    }
+
 }

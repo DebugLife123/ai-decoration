@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import AdminCommerceSettings from '../components/AdminCommerceSettings';
 import AdminSidebar from '../components/AdminSidebar';
 import AdminTopbar from '../components/AdminTopbar';
 import { apiRequest } from '../services/authSession';
@@ -65,6 +66,7 @@ export default function AdminPlatformContactPage() {
         <footer><p>仅已填写的联系方式会展示在普通登录页和管理员登录页。</p><button type="submit" disabled={saving}>{saving ? '保存中…' : '保存设置'}</button></footer>
       </form>}
     </section>
+    <AdminCommerceSettings />
     <section className="admin-contact-preview" aria-label="登录页展示预览">
       <header><div><span className="admin-kicker">LOGIN PREVIEW</span><h2>停用账号提示预览</h2></div><span className="admin-contact-preview-note">实时预览未保存内容</span></header>
       <div className="admin-contact-preview-error"><strong>{draft.message || '账号已停用或删除，请联系平台管理员。'}</strong><dl>

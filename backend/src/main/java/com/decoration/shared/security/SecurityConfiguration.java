@@ -44,6 +44,10 @@ public class SecurityConfiguration {
                 .cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(org.springframework.http.HttpMethod.POST,
+                                "/api/v1/credits/payment-notify/wechat", "/api/v1/credits/payment-notify/alipay",
+                                "/api/v1/credits/payment-notify/wechat/{revision:[0-9]+}",
+                                "/api/v1/credits/payment-notify/alipay/{revision:[0-9]+}").permitAll()
                         .requestMatchers("/internal/wallet/**").permitAll() // authenticated by GatewayWalletController
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/auth/demo/login").permitAll()
                         .requestMatchers("/api/v1/health", "/api/v1/auth/captcha", "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/admin/login", "/api/v1/platform-contact", "/api/v1/styles/recommendations", "/api/v1/styles/generation-prompts", "/api/v1/styles/catalog", "/api/v1/budgets/style-references", "/api/v1/inspiration/submissions/public", "/api/v1/inspiration/submissions/*/images/*", "/actuator/health/**", "/actuator/info").permitAll()

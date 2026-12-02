@@ -1,4 +1,6 @@
 import BusinessStyleSubmissionsPage from './pages/BusinessStyleSubmissionsPage';
+import CreditsPage from './pages/CreditsPage';
+import AdminCreditsPage from './pages/AdminCreditsPage';
 import MyInquiriesPage from './pages/MyInquiriesPage';
 import InspirationSubmissionsPage from './pages/InspirationSubmissionsPage';
 import AdminBudgetSettingsPage from './pages/AdminBudgetSettingsPage';
@@ -101,6 +103,8 @@ function App() {
       {((isAuthenticated && role !== 'admin' && role !== 'reseller') || isPublicDisplay) && <Navbar />}
       <main className="app-main">
         <Routes>
+          <Route path="/credits" element={<RoleRoute role="consumer"><CreditsPage /></RoleRoute>} />
+          <Route path="/admin/recharge-orders" element={<AdminRoute><AdminCreditsPage view="orders" /></AdminRoute>} />
           <Route path="/admin/credits" element={<AdminRoute><Navigate to="/admin/accounts?view=credits" replace /></AdminRoute>} />
           <Route path="/admin/subscription-orders" element={<AdminRoute><AdminSubscriptionOrdersPage /></AdminRoute>} />
           <Route path="/admin/certification-payments" element={<AdminRoute><Navigate to="/admin/certifications?view=billing" replace /></AdminRoute>} />

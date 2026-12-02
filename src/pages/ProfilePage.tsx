@@ -427,7 +427,7 @@ export default function ProfilePage() {
         {section === 'credits' && (
           <div className="profile-panel">
             <header className="profile-panel-head">
-              <h2>积分与订单</h2>
+              <h2>积分与订单</h2><Link to="/credits">积分充值与充值订单 →</Link>
               <p>查看积分余额、获取记录与消耗明细。</p>
             </header>
 
