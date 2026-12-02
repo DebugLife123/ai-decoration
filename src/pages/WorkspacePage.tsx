@@ -1,3 +1,5 @@
+import { reportPreparation } from '../features/conceptReport/preparation';
+import { usePreparedReport } from '../features/conceptReport/usePreparedReport';
 import { prepareAutomaticPublicAnalysis } from '../features/conceptReport/automaticPublicAnalysis';
 import { prepareAutomaticPlanAnnotation } from '../features/conceptReport/automaticPlanAnnotation';
 import { reportAvailability } from '../features/conceptReport/availability';
@@ -151,6 +153,8 @@ export default function WorkspacePage() {
   const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
   const [publicAnalysis, setPublicAnalysis] = useState<{ key: string; url?: string; error?: string }>({ key: '' });
   const [analysisRetry, setAnalysisRetry] = useState(0);
+  const [annotationRetry, setAnnotationRetry] = useState(0);
+  const [documentRetry, setDocumentRetry] = useState(0);
   const [planAnnotation, setPlanAnnotation] = useState<{ key: string; url?: string; error?: string }>({ key: '' });
   const [editingRoomIndex, setEditingRoomIndex] = useState<number | null>(null);
   const [qualitySaving, setQualitySaving] = useState(false);
@@ -890,7 +894,7 @@ export default function WorkspacePage() {
   const archiveStatus = archiveState?.status;
   const archivingThis = archiveState !== null && archiveState.id === generationJobId;
   const archiveNotice = archivingThis ? <div className="desk-save" role="status">
-    {archiveStatus === 'saving' ? '正在保存到我的项目…' : archiveStatus === 'saved' ? '已保存到我的项目' : <>方案尚未保存，仍可查看汇报。<button className="desk-link" onClick={() => retryArchive.current?.()}>重试保存</button></>}
+    {archiveStatus === 'saving' ? '正在保存到我的项目…' : archiveStatus === 'saved' ? '已保存到我的项目' : <>方案保存暂未完成。<button className="desk-link" onClick={() => retryArchive.current?.()}>重试保存</button></>}
   </div> : null;
   const project = savedProjects.find(item => item.id === projectId);
   const retryAvailable = Boolean(generationJobId && (generationProgress?.failedRooms?.length || selectedRooms.some(name => !results.slice(1).some(r => r.name === name)))
@@ -931,7 +935,7 @@ export default function WorkspacePage() {
       .then(url => { if (active) setPlanAnnotation({ key: annotationKey, url }); })
       .catch(error => { if (active) setPlanAnnotation({ key: annotationKey, error: error instanceof Error ? error.message : '平面解析暂未完成。' }); });
     return () => { active = false; };
-  }, [canPrepareAnnotation, savedAnnotation, annotationKey, activeHistoryId, imageData, rooms, authUserId, projectId]);
+  }, [canPrepareAnnotation, savedAnnotation, annotationKey, activeHistoryId, imageData, rooms, authUserId, projectId, annotationRetry]);
   const publicRoom = quality.rooms.find(r => roomKind(r.name) === 'public');
   const publicSource = publicRoom ? canonicalAssetUrl(publicRoom.imageUrl) : '';
   const analysisKey = `${annotationKey}:${publicSource}`;
@@ -969,7 +973,27 @@ export default function WorkspacePage() {
       .catch(error => { if (active) setPublicAnalysis({ key: analysisKey, error: error instanceof Error ? error.message : '公共区爆炸分析暂未完成。' }); });
     return () => { active = false; };
   }, [canPrepareAnnotation, annotationUrl, publicSource, publicRoom?.name, activeStyle.name, activeHistoryId, savedAnalysisUrl, analysisKey, authUserId, projectId, analysisRetry]);
-  const reportReady = () => { if (!quality.canReport || isWorking || qualitySaving || nameSaving || !annotationUrl || (publicRoom && !publicAnalysisUrl)) return; setStage(4); window.scrollTo(0, 0); };
+  const reportProjectName = project?.name || projectName || history.find(r => r.id === activeHistoryId)?.name || '未命名项目';
+  const reportInput = useMemo(() => ({
+    projectName: reportProjectName, floorPlan: imageData,
+    planAnnotationUrl: annotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style: activeStyle,
+  }), [reportProjectName, imageData, annotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, activeStyle]);
+  const preparedReport = usePreparedReport(reportInput, annotationKey,
+    canPrepareAnnotation && !!annotationUrl && (!publicRoom || !!publicAnalysisUrl) && !qualitySaving && !nameSaving, documentRetry);
+  const preparation = reportPreparation({
+    enabled: stage >= 3 && !isWorking && quality.canReport, canStart: canPrepareAnnotation,
+    archiveError: archivingThis && archiveStatus === 'error' ? '项目保存暂未完成，请重试保存后继续整理汇报。' : undefined,
+    annotation: !!annotationUrl, annotationError, needsPublic: !!publicRoom,
+    publicAnalysis: !!publicAnalysisUrl, publicError: publicAnalysisError,
+    document: !!preparedReport?.doc, documentError: preparedReport?.error,
+  });
+  const retryReport = () => {
+    if (archivingThis && archiveStatus === 'error') { retryArchive.current?.(); return; }
+    if (annotationError) { setPlanAnnotation({ key: annotationKey }); setAnnotationRetry(n => n + 1); }
+    if (publicAnalysisError) { setPublicAnalysis({ key: analysisKey }); setAnalysisRetry(n => n + 1); }
+    if (preparedReport?.error) setDocumentRetry(n => n + 1);
+  };
+  const reportReady = () => { if (preparation.status !== 'ready' || qualitySaving || nameSaving) return; setStage(4); window.scrollTo(0, 0); };
   return <div className="workspace-page"><div className="workspace-main">
     {!draftLoaded && stage === 1 && <p role="status">正在恢复本地草稿…</p>}
     {stage < 4 && (stage !== 1 || draftLoaded) && <ResidentialBoard key={stage === 1 ? 'upload' : projectId || 'current'}
@@ -980,25 +1004,23 @@ export default function WorkspacePage() {
       identifiedRooms={rooms}
       floorPlan={imageData} fileLabel={file && `${file.name} · ${file.size}` || undefined}
       style={activeStyle} options={styleOptions} matched={matched} reference={matchedReference}
-      reportPreparing={annotationPending || publicAnalysisPending} reportError={annotationError || publicAnalysisError}
+      reportPreparation={preparation} onRetryReport={retryReport}
       results={results} progress={generationProgress} rooms={selectedRooms} issue={taskRecoveryError || message} recovery={Boolean(taskRecoveryError)}
       onFile={selectFile} onStyle={key => { setStyleOverride({ route: requestedStyle, value: key }); setSelectedStyle(key); setMatchedReference(undefined); setMatched(false); }}
       onGenerate={() => void prepareGeneration()} onReport={reportReady} onReset={reset}
       onEdit={stage === 3 && !isWorking && !qualitySaving && !nameSaving && !annotationPending && !publicAnalysisPending && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
-      qualityBusy={qualitySaving || nameSaving || annotationPending || publicAnalysisPending || !!publicAnalysisError || !annotationUrl || (archivingThis && archiveStatus !== 'saved')}
+      qualityBusy={qualitySaving || nameSaving}
       compare={cover => <PlanComparison original={imageData} render={cover} title="全屋"/>}
       resume={pendingResume && !isWorking ? resumeWithRecognition : undefined}
       retryRooms={stage === 3 && retryAvailable && !annotationPending && !publicAnalysisPending ? retryFailedRooms : undefined}
       archive={archiveNotice || (stage === 3 && project?.versions.some(v=>v.id === activeHistoryId) ? <div className="desk-save">已保存到我的项目</div> : null)}
-      extras={<>{stage >= 3 && publicAnalysisError && <p role="alert">{publicAnalysisError} <button onClick={() => setAnalysisRetry(n => n + 1)}>重试公共区分析</button></p>}{stage === 1 && !hasRouteTemplate && budgetSnapshot && <details><summary>已带入预算参考 · {budgetSnapshot.area}㎡</summary><p>{budgetSnapshot.finishLabel}档 · ¥{budgetSnapshot.lowWan.toFixed(1)}–{budgetSnapshot.highWan.toFixed(1)} 万　<Link to="/budget">重新试算</Link></p></details>}
+      extras={<>{stage === 1 && !hasRouteTemplate && budgetSnapshot && <details><summary>已带入预算参考 · {budgetSnapshot.area}㎡</summary><p>{budgetSnapshot.finishLabel}档 · ¥{budgetSnapshot.lowWan.toFixed(1)}–{budgetSnapshot.highWan.toFixed(1)} 万　<Link to="/budget">重新试算</Link></p></details>}
         {historyMessage && <p role="status">{historyMessage}</p>}
         {stage === 1 && history.length > 0 && <details><summary>最近生成 · {history.length} 份本地方案</summary><div className="design-history-list">{history.map(record => <article key={record.id} className="design-history-item"><button className="history-open" onClick={()=>openHistoryRecord(record)}><img src={record.results[0]?.imageUrl} alt=""/><span>{record.name}</span></button><button className="history-delete" aria-label={`删除${record.name}`} onClick={()=>void removeHistoryRecord(record.id)}>×</button></article>)}</div></details>}</>}
     />}
     {stage === 4 && archiveNotice}
-    {stage === 4 && quality.canReport && <ConceptReport
-      projectName={project?.name || projectName || history.find(r => r.id === activeHistoryId)?.name || '未命名项目'}
-      floorPlan={imageData} planAnnotationUrl={annotationUrl} publicAnalysisUrl={publicAnalysisUrl} rooms={rooms} selectedRooms={selectedRooms} results={results}
-      style={activeStyle} onBack={() => setStage(3)} />}
+    {stage === 4 && quality.canReport && <ConceptReport {...reportInput}
+      preparedDocument={preparedReport?.doc} onBack={() => setStage(3)} />}
     {editingRoomIndex !== null && results[editingRoomIndex + 1] && (() => { const item = results[editingRoomIndex + 1]; const versions = roomVersions(item, editingRoomIndex); const currentVersionId = item.currentVersionId || versions[versions.length - 1].id; return <RoomImageEditor key={`${activeHistoryId}-${editingRoomIndex}`} roomName={item.name} imageUrl={item.imageUrl} versions={versions} currentVersionId={currentVersionId} onClose={() => setEditingRoomIndex(null)} onGenerate={async (mask, instruction) => { const room = rooms.find(r => r.name === item.name); const roomCrop = room?.bounds ? await makeRoomReferenceCrop(imageData, room.bounds) : undefined; return editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name, floorPlan: imageData, room, roomCrop }); }} onAdopt={(version) => saveRoomVersion(version, editingRoomIndex)} onRestore={(version) => saveRoomVersion(version, editingRoomIndex, true)} />; })()}
   </div></div>;
 }

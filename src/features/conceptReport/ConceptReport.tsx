@@ -3,18 +3,19 @@ import type { ConceptDocument, ReportInput } from './document';
 import { prepareDocument, slideSvg, exportConceptPdf, exportConceptPpt } from './export';
 import './ConceptReport.css';
 
-export default function ConceptReport({ onBack, ...input }: ReportInput & { onBack: () => void }) {
+export default function ConceptReport({ onBack, preparedDocument, ...input }: ReportInput & { onBack: () => void; preparedDocument?: ConceptDocument }) {
   const [state, setState] = useState<{ doc?: ConceptDocument; error?: string }>({});
   const [busy, setBusy] = useState<'ppt' | 'pdf' | null>(null);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
   const { projectName, floorPlan, planAnnotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style } = input;
   useEffect(() => {
+    if (preparedDocument) return;
     let cancelled = false; setState({});
     prepareDocument({ projectName, floorPlan, planAnnotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style }).then(doc => { if (!cancelled) setState({ doc }); }).catch(e => { if (!cancelled) setState({ error: e instanceof Error ? e.message : '汇报准备失败' }); });
     return () => { cancelled = true; };
-  }, [projectName, floorPlan, planAnnotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style, retry]);
-  const doc = state.doc;
+  }, [projectName, floorPlan, planAnnotationUrl, publicAnalysisUrl, rooms, selectedRooms, results, style, retry, preparedDocument]);
+  const doc = preparedDocument || state.doc;
   async function download(type: 'ppt' | 'pdf') {
     if (!doc || busy) return;
     setBusy(type); setError('');

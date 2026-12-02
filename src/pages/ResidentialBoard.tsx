@@ -1,3 +1,5 @@
+import ReportPreparationCard from '../features/conceptReport/ReportPreparationCard';
+import type { ReportPreparation } from '../features/conceptReport/preparation';
 import { reportAvailability } from '../features/conceptReport/availability';
 import type { StructureReview } from '../features/designQuality/structureReview';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -6,6 +8,7 @@ import type { IdentifiedRoom, GenerationJob } from '../services/aiClient';
 import {
   Upload,
   FileText,
+  LoaderCircle,
   RotateCcw,
   Maximize,
   Minimize,
@@ -61,8 +64,8 @@ interface BoardProps {
   onReset: () => void;
   onEdit?: (index: number) => void;
   qualityBusy?: boolean;
-  reportPreparing?: boolean;
-  reportError?: string;
+  reportPreparation: ReportPreparation;
+  onRetryReport: () => void;
   compare: (cover: string) => ReactNode;
 }
 const coverName = '全屋总览';
@@ -104,6 +107,9 @@ export default function ResidentialBoard(p: BoardProps) {
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
   const quality = reportAvailability(p.results, p.rooms);
+  const reportPreparing = p.reportPreparation.status === 'preparing';
+  const reportFailed = p.reportPreparation.status === 'error';
+  const reportIsReady = p.reportPreparation.status === 'ready';
   const setup = p.stage === 1,
     final = p.stage === 3;
   const images = new Map<string, string>();
@@ -150,8 +156,8 @@ export default function ResidentialBoard(p: BoardProps) {
     return () => window.clearTimeout(timer);
   }, [watching, done, phase, images.size]);
   function feedback() {
-    if (p.reportPreparing) return '效果图已保存，正在制作分区动线与公共区爆炸分析。';
-    if (p.reportError) return '效果图已保存，汇报分析图暂未完成，完整汇报尚未就绪。';
+    if (reportPreparing) return '正在整理汇报方案，你可以继续浏览效果图。';
+    if (reportFailed) return '汇报整理暂未完成，请点击「重试整理汇报」。';
     if (p.reconnect) return `暂时无法更新进度，已返回 ${images.size} 张图。`;
     if (p.submitting) return '正在提交图纸…';
     if (p.recovery) return '任务需要处理，请查看任务记录。';
@@ -180,45 +186,22 @@ export default function ResidentialBoard(p: BoardProps) {
   const roomIndex = p.results.findIndex((r) => r.name === name) - 1;
   const paused = Boolean(p.reconnect || p.recovery || (!setup && !final && !p.busy));
   const scan = p.recognizing && !paused;
-  const complete = final && !p.busy && !p.reportPreparing && !p.reportError && !failed.length && quality.complete;
+  const complete = final && !p.busy && reportIsReady && !failed.length && quality.complete;
   const identified = !setup && !scan && !p.submitting && (total > 0 || !!cover);
+  const imagesDone = final && !p.busy;
   const stages = [
-    {
-      title: '识别原始户型',
-      done: identified,
-      note: identified ? `已识别 ${p.identifiedRooms.length} 个空间，自动确定 ${total} 个出图` : '读取墙体、门窗与房间分隔',
-    },
-    { title: '生成全屋总览', done: !!cover, note: cover ? '全屋效果图已返回' : '依据户型建立全屋视图' },
-    {
-      title: '生成空间效果图',
-      done: total > 0 && done >= total,
-      note: total ? `${done} / ${total} 个空间已出图` : '仅生成公共空间与卧室',
-    },
-    {
-      title: '生成概念汇报',
-      done: complete,
-      note: p.reportPreparing ? '制作平面解析与公共区爆炸分析' : p.reportError ? '汇报分析图暂未完成' : complete ? '完整汇报已就绪' : final ? `${quality.rooms.length} / ${total} 个空间已生成` : '整理总览与空间图纸',
-    },
+    { title: '识别户型', done: identified, note: identified ? `已识别 ${p.identifiedRooms.length} 个空间` : '读取墙体、门窗与房间分隔' },
+    { title: '生成效果图', done: imagesDone && quality.complete, note: `总览${cover ? '已返回' : '待返回'} · ${done} / ${total} 个空间已出图` },
+    { title: '整理汇报方案', done: reportIsReady, note: reportFailed ? '整理暂未完成，可直接重试' : reportIsReady ? '分析图与汇报页面已准备完成' : '制作分析图并准备汇报页面' },
+    { title: '方案就绪', done: reportIsReady, note: reportIsReady ? '可查看与导出汇报' : '汇报准备完成后开放查看' },
   ];
-  const active =
-    p.reportPreparing ? 3 : paused || setup || !p.busy ? -1 : !identified ? 0 : !cover && !done ? 1 : done < total ? 2 : !cover ? 1 : 3;
-  const stateLabel = p.reportPreparing ? '汇报分析中' : paused
-    ? '等待处理'
-    : complete
-      ? '方案完成'
-      : final && !p.busy
-        ? '待处理'
-        : setup
-          ? '准备设计'
-          : p.submitting
-            ? '提交中'
-            : scan
-              ? '识别中'
-              : '生成中';
+  const active = reportPreparing ? 2 : paused || setup || !p.busy ? -1 : !identified ? 0 : 1;
+  const stateLabel = reportFailed ? '汇报需重试' : reportPreparing ? '整理汇报中' : paused ? '等待处理'
+    : reportIsReady ? '汇报已就绪' : final && !p.busy && !quality.canReport ? '暂无效果图' : setup ? '准备设计' : p.submitting ? '提交中' : scan ? '识别中' : '生成中';
   const report = (
-    <button className="btn primary" disabled={!quality.canReport || p.busy || p.qualityBusy} onClick={p.onReport}>
-      <FileText />
-      {quality.complete ? '查看完整汇报' : '查看概念汇报'}
+    <button className="btn primary" disabled={p.busy || p.qualityBusy || (!reportFailed && !reportIsReady)} onClick={reportFailed ? p.onRetryReport : p.onReport}>
+      {reportFailed ? <RotateCcw /> : reportIsReady || (!p.busy && !quality.canReport) ? <FileText /> : <LoaderCircle className="report-spin" />}
+      {reportFailed ? '重试整理汇报' : reportIsReady ? '查看汇报方案' : p.busy ? '正在生成效果图…' : !quality.canReport ? '暂无可汇报的效果图' : '正在整理汇报方案…'}
     </button>
   );
   const start = (
@@ -265,10 +248,10 @@ export default function ResidentialBoard(p: BoardProps) {
           ) : setup ? (
             start
           ) : (
-            <span className="btn">
-              <ScanLine />
-              {stateLabel}
-            </span>
+            <button className="btn primary" disabled>
+              <LoaderCircle className="report-spin" />
+              {p.submitting ? '正在提交图纸…' : p.recognizing ? '正在识别户型…' : '正在生成效果图…'}
+            </button>
           )}
         </div>
         <input
@@ -286,6 +269,7 @@ export default function ResidentialBoard(p: BoardProps) {
       </header>
       <div className="layout">
         <div className="left">
+          <ReportPreparationCard progress={p.reportPreparation} complete={quality.complete} />
           <article className="card board" ref={board}>
             <div className="bar">
               <h2>户型设计图板</h2>
@@ -508,7 +492,7 @@ export default function ResidentialBoard(p: BoardProps) {
                 <span className="steptag">
                   <ProgressMark
                     complete={s.done}
-                    label={active === i ? '进行中' : paused ? '已暂停' : failed.length && final ? '未完成' : '待处理'}
+                    label={i === 2 && reportFailed ? '需重试' : active === i ? '进行中' : paused ? '已暂停' : failed.length && final ? '未完成' : '待处理'}
                   />
                 </span>
               </li>
@@ -575,10 +559,6 @@ export default function ResidentialBoard(p: BoardProps) {
               </dialog>
             </>
           )}
-          {final && !p.busy && quality.canReport && <div className="desk-report-ready" role="status">
-            <CircleCheck size={22} /><div><strong>{p.reportPreparing ? '效果图已生成，正在准备汇报分析图' : p.reportError ? '汇报分析图暂未完成' : quality.complete ? '方案已生成，汇报已就绪' : '已有图片可汇报'}</strong>
-              <p>{p.reportPreparing ? '系统正在制作平面解析与公共区家具、材质、配色拆解图。完成后可查看汇报，无需额外操作或扣分。' : p.reportError ? `${p.reportError} 效果图已保存，重新打开方案时系统会自动继续。` : quality.complete ? '可以先查看效果图，再点击下方按钮进入汇报。无需逐张勾选。' : '部分空间尚未完成，可先查看概念汇报，或重试未完成空间。'}</p></div>
-          </div>}
           <div className="aside-action">{final ? report : setup ? start : null}</div>
           {p.archive}
           {p.issue && (

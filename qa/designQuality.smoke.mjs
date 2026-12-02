@@ -44,11 +44,11 @@ try {
  browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||'msedge'});
  const setup=await browser.newPage();const fixture=await setup.evaluate(()=>{const c=document.createElement('canvas');c.width=800;c.height=600;const ctx=c.getContext('2d');ctx.fillStyle='#f3f5fb';ctx.fillRect(0,0,800,600);ctx.strokeStyle='#56687f';ctx.lineWidth=10;ctx.strokeRect(50,50,700,500);ctx.fillStyle='#283b58';ctx.font='30px sans-serif';ctx.fillText('结构验收测试图',240,300);return c.toDataURL('image/png');});await setup.close();png=Buffer.from(fixture.split(',')[1],'base64');candidateImage=fixture;
  project={id:'quality-project',name:'结构质量测试',spaceType:'户型图全屋设计',style:'modern',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),status:'failed',floorPlanUrl:'/api/v1/projects/quality-project/assets/plan/content',photoUrls:[],materialIds:[],tasks:[],versions:[{id:'quality-version',mode:'floorplan',style:'modern',prompt:'test',createdAt:new Date().toISOString(),analysis:'测试户型',warning:'部分效果图未完成：待确认的复核长文',planAnnotationUrl:'/api/v1/projects/quality-project/assets/annotation/content',coverImageUrl:'/api/v1/projects/quality-project/assets/cover/content',coverReview:review('pass'),identifiedRooms:['客厅','卧室','厨房'].map(name=>({name,description:'原图可见结构'})),selectedRooms:['客厅','卧室','厨房'],images:[['客厅','pass'],['卧室','fail'],['厨房','unknown']].map(([title,status],index)=>({id:`i${index}`,title,imageUrl:`/api/v1/projects/quality-project/assets/room${index}/content`,review:review(status)}))}]};
- let page=await newPage();await page.goto(url);await page.getByRole('button',{name:'查看完整汇报'}).first().waitFor();
+ let page=await newPage();await page.goto(url);await page.getByRole('button',{name:'查看汇报方案'}).first().waitFor();
  await selectRoom(page,'卧室');assert.equal(await page.locator('.structure-review-panel').count(),0);assert.equal(await page.getByRole('button',{name:'确认并允许纳入汇报'}).count(),0);
  await selectRoom(page,'厨房');assert.equal(await page.getByRole('button',{name:'确认并允许纳入汇报'}).count(),0);
  assert.equal(await page.getByRole('checkbox',{name:'我已对照原图核对以上问题，确认没有明显结构错误'}).count(),0);
- await page.getByRole('button',{name:'查看完整汇报'}).first().click();await page.getByRole('heading',{name:'精选空间概念方案',exact:true}).waitFor();
+ await page.getByRole('button',{name:'查看汇报方案'}).first().click();await page.getByRole('heading',{name:'精选空间概念方案',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelectorAll('.concept-pages article').length>0);assert.equal(await page.locator('.concept-pages article').count(),11);
  assert.doesNotMatch(await page.locator('.concept-report').innerText(),/结构复核|结构不合格|待确认|自动复核意见/);
  assert.equal(project.versions[0].images.find(i=>i.title==='厨房').review.confirmedAt,undefined);

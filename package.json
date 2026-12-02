@@ -12,7 +12,7 @@
     "build:canvas-types": "npm run build:types --prefix packages/canvas",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test:concept-report": "node --experimental-strip-types --test src/features/conceptReport/document.test.mjs",
+    "test:concept-report": "node --experimental-strip-types --test src/features/conceptReport/document.test.mjs src/features/conceptReport/preparation.test.mjs",
     "test:concept-report:browser": "node --experimental-strip-types qa/conceptReport.smoke.mjs"
   },
   "dependencies": {
