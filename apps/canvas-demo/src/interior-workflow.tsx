@@ -282,7 +282,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setDocumentState(document);
     }, []);
     const documentDirtyRef = useRef(false);
-    const documentSaveRetryRef = useRef<InteriorDesignDocument>();
+    const documentSaveRetryRef = useRef<InteriorDesignDocument | undefined>(undefined);
     const [saveFailed, setSaveFailed] = useState(false);
     const [working, setBusy] = useState(false);
     const [{ message: error, kind: errorKind, resultUrl }, setWorkflowError] = useState<{ message: string; kind?: "roomDetection" | "roomLayout" | "furnitureMatching" | "roomInput" | "roomGateway" | "roomSave"; resultUrl?: string }>({ message: "" });
@@ -341,7 +341,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const missingDeliverables = [...(!floorPlan ? ["户型图"] : []), ...(!adoptedWholeHome ? ["全屋鸟瞰汇总"] : []), ...adoptedRooms.filter(({ candidate }) => !candidate).map(({ room }) => room.name || "未命名房间"), ...(!rooms.length ? ["房间清单"] : [])];
     const documentTitle = `${projectTitle}${workingCopyName ? ` · ${workingCopyName}` : ""}-${missingDeliverables.length ? "设计草案" : "设计文档"}`;
     const workingState = useMemo<InteriorWorkingState>(() => ({ stage, activeRoomId, floorPlanId, style, rooms: storedRooms, birdseyeAssetId, birdseyeCandidates, wholeHomeAssetId, wholeHomeCandidates, cadPlan, cadReference, workingCopyName, sourceSnapshotId, imageSettings, referenceAssetIds, floorPlanLayouts }), [stage, activeRoomId, floorPlanId, style, storedRooms, birdseyeAssetId, birdseyeCandidates, wholeHomeAssetId, wholeHomeCandidates, cadPlan, cadReference, workingCopyName, sourceSnapshotId, imageSettings, referenceAssetIds, floorPlanLayouts]);
-    const imageConfig = useMemo<CanvasGenerationConfig>(() => ({ ...defaultCanvasGenerationPreferences, model: imageSettings.model || imageModel, imageModel: imageSettings.model || imageModel, ...imageSettings }), [imageModel, imageSettings]);
+    const imageConfig = useMemo<CanvasGenerationConfig>(() => ({ ...defaultCanvasGenerationPreferences, ...imageSettings, model: imageSettings.model || imageModel, imageModel: imageSettings.model || imageModel }), [imageModel, imageSettings]);
     const perspectiveFrame = parsePixelSize(imageConfig.size) || parseAspectRatio(imageConfig.size) || { width: 1, height: 1 };
     const interiorGenerationPreferences = useMemo<CanvasGenerationPreferences>(() => ({ ...generationPreferences, models: { ...generationPreferences.models, image: generationPreferences.models.image.some((item) => item.value === imageModel) ? generationPreferences.models.image : [...generationPreferences.models.image, { value: imageModel, label: imageModel }] } }), [generationPreferences, imageModel]);
     const imageCount = Math.max(1, Math.min(15, Math.floor(Number(imageSettings.count) || 1)));
@@ -385,7 +385,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             add(currentAdoptedWholeHome?.assetId, "已采用全屋鸟瞰汇总");
             wholeHomeCandidatesRef.current.forEach((candidate) => add(candidate.assetId, "全屋汇总候选"));
         }
-        selectedIds.forEach((id) => add(id, "当前选区"));
+        for (const id of selectedIds) add(id, "当前选区");
         const snapshot = getAgentContext()?.snapshot;
         const selectedNodes = snapshot?.nodes.filter((node) => snapshot.selectedNodeIds.includes(node.id)) || [];
         selectedNodes.forEach((node) => [node.metadata?.assetId, ...(node.metadata?.images || []).filter((image: { status: string }) => image.status === "success").map((image: { assetId?: string }) => image.assetId)].forEach((id) => add(id, "当前选区节点")));
@@ -634,7 +634,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setWholeHomeAssetId(next.wholeHomeAssetId);
         setRooms(next.rooms);
     };
-    const adoptProjectCadFloorPlan = async () => {
+    const handleAdoptProjectCadFloorPlan = async () => {
         if (!cadFloorPlanCrop || busy || controllerRef.current) return;
         const controller = new AbortController();
         const { signal } = controller;
@@ -1376,7 +1376,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 const product = planOnly ? undefined : entity.product;
                 const category = planLabels.get(entity.id) ?? entity.name;
                 const cadProduct = product && cadProducts.get(product.assetId);
-                const asset = product && !cadProduct && findAsset(product.assetId);
+                const asset = product && !cadProduct ? findAsset(product.assetId) : undefined;
                 if (product && !cadProduct && !asset) throw new Error(`平面家具「${category}」的商品参考图已丢失，请重新绑定。`);
                 const seatView = planSeatView(entity, camera, floorPlan.width, floorPlan.height);
                 return [{ category, count: 1,
@@ -1391,7 +1391,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     } } : {}),
                 }];
             });
-            const directFurniture = cadLinework ? cadLinework.furniture.map(({ label, category, center, width, depth }) => ({
+            const directFurniture: RoomFurnitureMatch[] = cadLinework ? cadLinework.furniture.map(({ label, category, center, width, depth }) => ({
                 category: `${label} ${category}`,
                 count: 1,
                 relativePosition: `中心 ${planPositionMm(center, cadLinework.coordinateScale)}，${planViewPosition(center, camera, floorPlan.width, floorPlan.height)}`,
@@ -1809,7 +1809,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     assetId: asset.assetId,
                     sectionTitle: section.title,
                     name: asset.name,
-                    role: asset.assetId === floorPlanId ? "户型图；请自动判断其中是否含家具布置符号，并区分家具与建筑结构" : section.workflowRef?.kind === "room" ? `${rooms.find((room) => room.id === section.workflowRef?.roomId)?.name || section.title}已采用效果图` : section.title,
+                    role: asset.assetId === floorPlanId ? "户型图；请自动判断其中是否含家具布置符号，并区分家具与建筑结构" : section.workflowRef?.kind === "room" ? `${rooms.find((room) => section.workflowRef?.kind === "room" && room.id === section.workflowRef.roomId)?.name || section.title}已采用效果图` : section.title,
                     mimeType: asset.mimeType,
                     dataUrl,
                 }))];
@@ -2077,7 +2077,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     if (!roomReady(room)) throw new Error(`${op.roomName}的名称、类型或户型位置缺失，不能归档候选。`);
                     if (!selectedImageId || !selectedImage || selectionContext?.kind !== "design" || !selectionContext.derived || selectionContext.owners.length !== 1) throw new Error("当前选中图片没有唯一的画布来源候选，不能自动归档；请从候选列表选择来源后再精修。 ");
                     const owner = selectionContext.owners[0];
-                    const sourceKey = owner.target.kind === "birdseye" ? birdKey : owner.target.kind === "whole-home" ? wholeHomeKeyForRooms(operationRooms) : roomKey(operationRooms.find((item) => item.id === owner.target.roomId) || room);
+                    const sourceKey = owner.target.kind === "birdseye" ? birdKey : owner.target.kind === "whole-home" ? wholeHomeKeyForRooms(operationRooms) : roomKey(operationRooms.find((item) => owner.target.kind === "room" && item.id === owner.target.roomId) || room);
                     const snapshot = getProject(projectId);
                     const nodes = snapshot?.nodes || projectNodes;
                     const connections = snapshot?.connections || projectConnections;
@@ -2460,7 +2460,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         </div>
         {activeCadVariant ? <div className="mt-2">
             <p className="truncate text-[11px]" title={activeCadVariant.name} style={{ color: theme.node.muted }}>CAD 户型版次 · {activeCadVariant.name}</p>
-            {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} icon={<Layers className="size-3.5" />} onClick={() => void adoptProjectCadFloorPlan()}>{canRestoreCadWorkspace ? "采用 CAD 户型并恢复房间与机位" : "采用 CAD 户型"}</Button> : null}
+            {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} icon={<Layers className="size-3.5" />} onClick={() => void handleAdoptProjectCadFloorPlan()}>{canRestoreCadWorkspace ? "采用 CAD 户型并恢复房间与机位" : "采用 CAD 户型"}</Button> : null}
         </div> : null}
         <div className="mt-2 flex flex-wrap items-center gap-1 border-b pb-2" style={{ borderColor: theme.toolbar.border }}><Button type="text" size="small" disabled={busy} icon={<Upload className="size-3.5" />} onClick={onUpload}>上传户型</Button><Button type="text" size="small" disabled={busy} icon={<MapIcon className="size-3.5" />} onClick={() => setCadOpen(true)}>{cadPlan ? "打开 CAD" : "导入 CAD"}</Button><Button type="text" size="small" disabled={busy || !floorPlan} icon={<Sparkles className="size-3.5" />} onClick={() => void detectRooms()}>AI 识别房间</Button></div>
         <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -2564,7 +2564,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             {activeRoomPlanOnly && !activeRoom.useFloorPlanLayout && projectCadDrawing && !activeRoomCadRevision
                 ? <div className="text-xs" style={{ color: theme.node.muted }}>
                     <p>{canAdoptCadCrop ? "CAD 圈选已保存，当前房间仍在旧底图上。采用后按新底图设置房间范围与机位。" : "当前户型缺少 CAD 配准。可在 CAD 平面编辑中配准当前户型。"}</p>
-                    {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => void adoptProjectCadFloorPlan()}>采用已圈选 CAD 户型</Button>
+                    {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => void handleAdoptProjectCadFloorPlan()}>采用已圈选 CAD 户型</Button>
                         : <Button type="text" size="small" disabled={busy} onClick={(event) => onOpenCad(event.currentTarget)}>打开 CAD 平面编辑</Button>}
                 </div> : null}
             <Button type="primary" block disabled={!canReviewRoomInput || !imageGeneration} icon={<Sparkles className="size-4" />} onClick={() => void generateRoom(activeRoom)}>生成房间效果图 · {imageCount} 张</Button>
@@ -2640,7 +2640,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 description={activeRoomPreview.cadNotice}
                 action={!activeRoomPreview.cadRevision && canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => {
                     setRoomGenerationPreview(undefined);
-                    void adoptProjectCadFloorPlan();
+                    void handleAdoptProjectCadFloorPlan();
                 }}>采用已圈选 CAD 户型</Button> : undefined} />
                 : activeRoomPreview.perspectiveUnavailable ? <Alert type="info" showIcon message={activeRoomPreview.cadFurnitureOnly
                     ? "当前房间仅关联 CAD 家具。将使用 CAD 家具平面和标注户型；关联墙体后可绘制透视底稿。"

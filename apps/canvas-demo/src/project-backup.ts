@@ -1,7 +1,7 @@
 import { nanoid } from "nanoid";
 import { cadFurnitureProductIds, isCadFurnitureProduct } from "./cad-furniture-product";
 import { isCadFloorPlanRegistration } from "./cad-floor-plan-registration";
-import { areCadRoomLinks } from "./cad-room-links";
+import { areCadRoomLinks, type CadRoomLink } from "./cad-room-links";
 import type { ProjectCadDrawing, ProjectCadFloorPlanCrop, ProjectCadPlanVariant } from "./project-cad-drawing";
 import { normalizeRoomPolygon } from "./room-location";
 
@@ -78,7 +78,7 @@ export async function createInteriorProjectBackup(input: {
         return { ...variant, registration, roomLinks, roomScan: scan, adoptedFromRevision: registration ? variant.adoptedFromRevision : undefined };
     });
     const roomLinks = registration && drawing?.roomLinks?.filter(({ roomId }) => roomIds.has(roomId));
-    const variantLinks = variants.flatMap(({ roomLinks }) => roomLinks ?? []);
+    const variantLinks = variants.flatMap(({ roomLinks }: ProjectCadPlanVariant) => roomLinks ?? []);
     const productIds = cadFurnitureProductIds([...(roomLinks ?? []), ...variantLinks]);
     const furnitureProducts = drawing?.furnitureProducts?.filter(({ catalogId }) => productIds.has(catalogId));
     if ((furnitureProducts?.length ?? 0) !== productIds.size) throw new Error("CAD 图纸缺少已绑定的家具商品图，无法导出完整备份。");
@@ -249,14 +249,14 @@ function validateBackup(value: unknown): asserts value is InteriorProjectBackup 
         }
         for (const variant of drawing.floorPlanVariants ?? []) {
             if (variant.roomLinks !== undefined && (!variant.registration || !areCadRoomLinks(variant.roomLinks)
-                || variant.roomLinks.some(({ roomId }) => !roomIds.has(roomId)))) fail("CAD 版本家具关联无效。");
+                || variant.roomLinks.some(({ roomId }: CadRoomLink) => !roomIds.has(roomId)))) fail("CAD 版本家具关联无效。");
         }
         if (drawing.roomLinks !== undefined) {
             if (!drawing.registration || !areCadRoomLinks(drawing.roomLinks)
-                || drawing.roomLinks.some(({ roomId }) => !roomIds.has(roomId))) fail("CAD 房间图元关联无效。");
+                || drawing.roomLinks.some(({ roomId }: CadRoomLink) => !roomIds.has(roomId))) fail("CAD 房间图元关联无效。");
         }
         const productIds = cadFurnitureProductIds([...(drawing.roomLinks ?? []),
-            ...(drawing.floorPlanVariants ?? []).flatMap(({ roomLinks }) => roomLinks ?? [])]);
+            ...(drawing.floorPlanVariants ?? []).flatMap(({ roomLinks }: ProjectCadPlanVariant) => roomLinks ?? [])]);
         const products = drawing.furnitureProducts === undefined ? [] : drawing.furnitureProducts;
         if (!Array.isArray(products) || products.length !== productIds.size
             || products.some((product) => !isCadFurnitureProduct(product) || !productIds.delete(product.catalogId))) {

@@ -2,7 +2,7 @@ import type { InteriorWorkingState } from "./interior-workflow-persistence";
 import { interiorWorkingAssetIds } from "./interior-asset-references";
 import { Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
 
-export type InteriorDocumentWorkflowRef = { kind: "birdseye" | "whole-home" } | { kind: "room"; roomId: string };
+export type InteriorDocumentWorkflowRef = { kind: "birdseye" } | { kind: "whole-home" } | { kind: "room"; roomId: string };
 export type InteriorDocumentSection = { title: string; imageAssetId?: string; workflowRef?: InteriorDocumentWorkflowRef; details: string[] };
 
 export type InteriorDesignDocument = {

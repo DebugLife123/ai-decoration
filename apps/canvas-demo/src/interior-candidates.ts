@@ -20,7 +20,7 @@ export type InteriorCandidate = {
     refinement?: { sourceAssetId: string; nodeId?: string; relation: "recorded" | "manual"; note: string };
 };
 
-export type InteriorRefinementTarget = { kind: "birdseye" | "whole-home" } | { kind: "room"; roomId: string };
+export type InteriorRefinementTarget = { kind: "birdseye" } | { kind: "whole-home" } | { kind: "room"; roomId: string };
 
 export function birdseyeInputKey(floorPlanId: string, style: string) {
     return JSON.stringify([floorPlanId, style]);

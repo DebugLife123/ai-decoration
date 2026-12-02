@@ -9,7 +9,7 @@ import { readCadRoomStructure, readProjectCadPlanSource } from "./cad-room-struc
 import { cadEnclosedRooms } from "./cad-room-topology";
 import { cadOpenRoomBays, traceCadRooms } from "./cad-room-trace";
 import { dxfUnitMillimeters, plainCadText } from "./dxf-floor-plan";
-import { planPositionMm, planStructurePrompt, pointInPlanPolygon } from "./floor-plan-editor/layout";
+import { planPositionMm, planStructurePrompt, pointInPlanPolygon, type PlanFurniture } from "./floor-plan-editor/layout";
 import { detectInteriorRooms, type InteriorRoomSuggestion } from "./interior-room-detection-ai";
 import type { InteriorWorkflowRoom } from "./interior-workflow-persistence";
 import type { ProjectCadDrawing } from "./project-cad-drawing";
@@ -289,7 +289,7 @@ export async function scanCadRooms(
         const vertical = Math.round((bounds.bottom - bounds.top) * height * coordinateScale);
         const rawFurniture = linework.furniture.filter(({ rootHandle }) => !addedHandles.has(rootHandle.toUpperCase()));
         const newFurniture = additions.filter(({ roomId }) => roomId === room.id);
-        const knownFurniture = known?.layout.entities.filter(({ kind }) => kind === "furniture") ?? [];
+        const knownFurniture = known?.layout.entities.filter((entity): entity is PlanFurniture => entity.kind === "furniture") ?? [];
         const proposed = furnitureByRoom.get(room.id)?.length ?? 0;
         const building = [["墙", linework.structure.wall], ["门", linework.structure.door], ["窗", linework.structure.window]] as const;
         details.set(room.id, {

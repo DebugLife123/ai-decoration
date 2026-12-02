@@ -110,3 +110,5 @@ export { createCanvasRequestGuard, type CanvasRequestToken } from "./request-gua
 export { CanvasApiError } from "./contracts";
 export { getCanvasTaskStateViolation } from "./contracts";
 export type { AcceptedCanvasTask, CancelCanvasUpload, CanvasApi, CanvasApiErrorDto, CanvasAsset, CanvasAssetApi, CanvasAssetBase, CanvasAssetCatalogApi, CanvasAssetContentApi, CanvasAssetUploadAdapter, CanvasAudioAsset, CanvasAudioImporter, CanvasDocumentApi, CanvasEditorAssetCommand, CanvasImageAsset, CanvasImageImporter, CanvasImportedAudio, CanvasImportedImage, CanvasImportedVideo, CanvasProjectAsset, CanvasProjectDocument, CanvasProjectInfo, CanvasStorageReference, CanvasTask, CanvasTaskApi, CanvasTaskResultApi, CanvasTaskStatus, CanvasVersion, CanvasVersionDocument, CanvasVideoAsset, CanvasVideoImporter, CompleteCanvasUpload, CreateCanvasUploadTicket, RegisterCanvasAsset, SubmitCanvasTask, SubmitCanvasTaskOptions, UploadCanvasAsset } from "./contracts";
+
+export type { CanvasAgentOp } from "../../lib/canvas/canvas-agent-ops";
