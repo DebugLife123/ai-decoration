@@ -1,4 +1,3 @@
-import FloorplanRecognitionPage from './pages/FloorplanRecognitionPage';
 import BusinessStyleSubmissionsPage from './pages/BusinessStyleSubmissionsPage';
 import MyInquiriesPage from './pages/MyInquiriesPage';
 import InspirationSubmissionsPage from './pages/InspirationSubmissionsPage';
@@ -108,7 +107,6 @@ function App() {
           <Route path="/admin/login" element={isAuthenticated ? <Navigate to={role === 'admin' ? '/admin' : role === 'business' ? '/business' : '/'} replace /> : <AdminLoginPage />} />
           <Route path="/" element={isAuthenticated ? <RoleRoute role="consumer"><LandingPage /></RoleRoute> : <LandingPage />} />
           <Route path="/inspiration" element={<PublicDisplayRoute><InspirationPage /></PublicDisplayRoute>} />
-          <Route path="/floorplan-recognition" element={<RoleRoute role="consumer"><FloorplanRecognitionPage /></RoleRoute>} />
           <Route path="/workspace" element={<RoleRoute role="consumer"><WorkspacePage /></RoleRoute>} />
           <Route path="/cad-workflow" element={<Navigate to="/workspace?source=cad" replace />} />
           <Route path="/canvas" element={<CanvasRoute><CanvasPage /></CanvasRoute>} />
