@@ -25,7 +25,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import './ResidentialBoard.css';
-import FloorPlanUploadGuide from '../components/FloorPlanUploadGuide';
+import FloorPlanUploadGuide, { PlanExample } from '../components/FloorPlanUploadGuide';
 
 type Style = { key: DesignStyle; name: string; image: string; materials: string[]; note: string };
 type Plate = { name: string; imageUrl: string; review?: StructureReview };
@@ -301,6 +301,20 @@ export default function ResidentialBoard(p: BoardProps) {
                 )}
               </div>
             </div>
+            {setup && <aside className="desk-upload-advice" aria-label="户型图纸上传建议">
+              <p className="desk-advice-label">推荐上传以下任一图纸</p>
+              <div className="desk-advice-types">
+                <div className="desk-advice-type">
+                  <div className="desk-advice-drawing" aria-hidden="true"><PlanExample furnished={false} /></div>
+                  <div><h3>原始户型结构图</h3><p>标明房间名称、墙体轮廓和门窗位置。</p></div>
+                </div>
+                <div className="desk-advice-type">
+                  <div className="desk-advice-drawing" aria-hidden="true"><PlanExample furnished /></div>
+                  <div><h3>平面家具布置图</h3><p>标明房间名称与家具位置，保留清晰墙体和门窗。</p></div>
+                </div>
+              </div>
+              <p className="desk-advice-note">请上传一张完整的单层户型图，房间名称和墙线清晰可辨；有尺寸标注更佳。</p>
+            </aside>}
             <div
               className="field"
               onDragOver={setup ? (e) => e.preventDefault() : undefined}
@@ -335,7 +349,7 @@ export default function ResidentialBoard(p: BoardProps) {
                     <img src="/residential-drawing.svg" alt="" />
                     <div>
                       <h2>放入你的户型图</h2>
-                      <p>推荐原始户型结构图或平面家具布置图</p>
+                      <p>点击上传，或将图纸拖入这里</p>
                       <p>JPG、PNG 或 WEBP</p>
                       <button className="btn" onClick={openUploadGuide}>
                         <Upload />

@@ -65,6 +65,17 @@ try{
  await page.getByRole('heading',{name:'设计工作台',exact:true}).waitFor();
  await expect(dialog).toBeHidden();assert.equal(analysisCalls,0);assert.equal(generationCalls,0);
  await page.reload();await page.getByRole('heading',{name:'设计工作台',exact:true}).waitFor();await expect(dialog).toBeHidden();
+ const advice=page.getByRole('complementary',{name:'户型图纸上传建议'});
+ await expect(advice).toBeVisible();
+ await expect(advice.getByRole('heading',{name:'原始户型结构图',exact:true})).toBeVisible();
+ await expect(advice.getByRole('heading',{name:'平面家具布置图',exact:true})).toBeVisible();
+ await expect(advice).toContainText('房间名称、墙体轮廓和门窗位置');
+ await page.screenshot({path:resolve(out,'workspace-upload-guidance-desktop.png')});
+ await page.setViewportSize({width:390,height:844});
+ await expect(advice).toBeVisible();await expect(dialog).toBeHidden();
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+ await page.screenshot({path:resolve(out,'workspace-upload-guidance-mobile.png')});
+ await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'上传户型图',exact:true}).first().click();await dialog.waitFor();
  await page.getByRole('button',{name:'关闭上传引导'}).click();await expect(dialog).toBeHidden();
  await page.locator('.card.board').getByRole('button',{name:'上传户型图',exact:true}).click();await dialog.waitFor();

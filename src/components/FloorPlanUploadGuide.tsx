@@ -3,7 +3,7 @@ import { ArrowRight, Check, X } from 'lucide-react';
 import './FloorPlanUploadGuide.css';
 import type { DesignStyle } from '../stores/appStore';
 
-function PlanExample({ furnished }: { furnished: boolean }) {
+export function PlanExample({ furnished }: { furnished: boolean }) {
   return <svg viewBox="0 0 320 180" role="img" aria-label={furnished ? '带床、沙发和餐桌的平面家具布置示意图' : '标出墙体、门洞与窗户的原始户型结构示意图'}>
     <rect x="35" y="15" width="250" height="150" fill="#fff" />
     {furnished && <g fill="#e7edf8" stroke="#8b9bb5" strokeWidth="1.5">
@@ -74,11 +74,11 @@ export default function FloorPlanUploadGuide({ open, hasPendingFile, onClose, on
       <div className="fug-examples">
         <article className="fug-example">
           <div className="fug-drawing"><PlanExample furnished={false} /><span>类型示意</span></div>
-          <div className="fug-caption"><span className="fug-number">01</span><div><h3>原始户型结构图</h3><p>开发商提供的二维户型图，清楚展示墙体、门窗和房间分隔。</p></div></div>
+          <div className="fug-caption"><span className="fug-number">01</span><div><h3>原始户型结构图</h3><p>标明房间名称、墙体轮廓和门窗位置，房间分隔清晰可辨。</p></div></div>
         </article>
         <article className="fug-example">
           <div className="fug-drawing"><PlanExample furnished /><span>类型示意</span></div>
-          <div className="fug-caption"><span className="fug-number">02</span><div><h3>平面家具布置图</h3><p>带床、沙发等简单家具布置，墙体与门窗仍清晰可辨的平面图。</p></div></div>
+          <div className="fug-caption"><span className="fug-number">02</span><div><h3>平面家具布置图</h3><p>标明房间名称与家具位置，保留清晰的墙体轮廓和门窗。</p></div></div>
         </article>
       </div>
       <div className="fug-tips" aria-label="图纸准备建议">
