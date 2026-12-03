@@ -367,21 +367,13 @@ export async function generatePlanAnnotation(config: GatewayConfig, floorPlan: s
   const labels = rooms.slice(0, 20).map(r => ({ name: r.name, description: r.description, adjacentTo: r.adjacentTo }));
   const routes = planRoutes(rooms).filter(route => route.rooms.length > 1).map(route => ({ label: route.label, path: route.text }));
   const prompt = `在提供的原始住宅户型图上直接制作“功能分区与日常动线”分析图。只做二维平面标注，禁止生成鸟瞰、透视、装修效果图或更换户型。完整保留原图墙体轮廓、门窗开口、房间布局、文字尺寸与图片比例，不新增、不删除、不移动结构。原图是定位依据，不依赖外部坐标。可见空间参考：${JSON.stringify(labels)}。公共区（客厅、餐厅、玄关、过道、阳台）填半透明浅米色#E9DCC8；卧室填浅灰绿#D5DFD2；厨房、卫生间填浅蓝灰#D1DFE0，按照真实墙内边缘填色，不使用覆盖室外或跨墙的粗略矩形。保留黑色线稿可读。绘制清晰带箭头的日常通行动线：起居棕色#956C49、归寝绿色#687C64、备餐蓝灰色#4E7A83，分别连接实际可见的公共区、卧室、厨房，沿门洞和开放通道走，不穿墙。已有连接信息支持的动线必须与汇报文字一致：${JSON.stringify(routes)}；没有连接信息时仅依据原图可见通道绘制。未出现的空间不虚构。不在图外添加标题、说明栏、图例、水印，输出完整高质量原图标注图，供汇报左侧大图使用。`;
-  let feedback = '', lastError: unknown;
+  let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const result = await edit(config, floorPlan, prompt + feedback, { ...context, operation: 'plan-annotation', stage: 'plan-annotation-image', maxAttempts: 1 });
+      const result = await edit(config, floorPlan, prompt, { ...context, operation: 'plan-annotation', stage: 'plan-annotation-image', maxAttempts: 1 });
       if (result.imageUrl === floorPlan) throw new Error('图像模型返回了未标注的原图。');
-      const review = await callApi({ ...config, analysisTimeoutMs: config.reviewTimeoutMs || 60_000 }, '/chat/completions', {
-        method: 'POST', body: JSON.stringify({ model: config.visionModel, temperature: 0, messages: [{ role: 'user', content: [
-          { type: 'text', text: `检查第二张平面标注图对比第一张原图：墙体/门窗/空间布局是否保留；是否有清楚可见且不覆盖室外的功能分区填色；是否有沿门洞或开放通道连接空间的箭头且不穿墙。不是要求施工级精度，但错误户型、空白图、只有原图或箭头明显穿墙都不通过。只返回JSON：{"structurePreserved":true,"zonesVisible":true,"routesValid":true,"reason":"简短具体理由"}。不确定用false。若给出了汇报动线，箭头连接的房间与方向也应一致：${JSON.stringify(routes)}。` },
-          { type: 'image_url', image_url: { url: floorPlan, detail: 'high' } }, { type: 'image_url', image_url: { url: result.imageUrl, detail: 'high' } },
-        ] }] }),
-      }, { ...context, operation: 'plan-annotation', stage: 'plan-annotation-review', maxAttempts: 1 });
-      const checked = JSON.parse(textFrom(review).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
-      if (checked.structurePreserved === true && checked.zonesVisible === true && checked.routesValid === true) return result;
-      feedback = ` 上一张未通过检查：${String(checked.reason || '结构、分区或动线不完整').slice(0, 400)}。重新依据原图纠正，必须画出分区色和可通行箭头。`;
-      lastError = new Error('平面解析图未通过结构与标注检查。');
+      // The generated annotation is used directly; no vision review or review-driven regeneration.
+      return result;
     } catch (error) {
       lastError = error;
       if (error instanceof UpstreamError && [400, 401, 403].includes(error.status)) throw error;

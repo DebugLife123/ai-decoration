@@ -80,7 +80,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   s = page('平面图解析');
   if (planAnnotationUrl) image(s, planAnnotationUrl, 64, 190, 840, 620, '原图标注 · 功能分区与示意动线');
   else text(s, '平面解析图正在自动准备', 180, 450, 650, 28, C.muted);
-  s.notes += '图像模型在原始户型图上绘制分区色和动线，自动检查结构与标注后纳入汇报；图面上下左右不代表地理朝向，非施工定位。';
+  s.notes += '图像模型在原始户型图上绘制分区色和动线，生成后纳入汇报；图面上下左右不代表地理朝向，非施工定位。';
   const zones = [['公共区', 'public'], ['卧室区', 'bedroom'], ['厨卫区', 'service']] as const;
   zones.forEach(([label, kind], i) => {
     const y = 207 + i * 124;
