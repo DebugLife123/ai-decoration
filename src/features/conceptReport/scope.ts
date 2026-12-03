@@ -4,11 +4,10 @@ export function roomKind(name: string): 'bedroom' | 'public' | 'other' {
   if (/客厅|起居|餐厅|客餐|living|dining/i.test(name)) return 'public';
   return 'other';
 }
-/** Select existing rooms only: never merge rooms or invent a connecting opening. */
+/** Render every identified space except a standalone entrance; preserve combined rooms and corridors. */
 export function defaultRenderRooms(rooms: { name: string; status?: 'confirmed' | 'identified' | 'unknown' }[]): string[] {
-  const known = rooms.filter(r => r.status !== 'unknown');
-  const living = known.find(r => /客餐|客厅|起居|living/i.test(r.name)) || known.find(r => roomKind(r.name) === 'public');
-  return [...new Set([...(living ? [living.name] : []), ...known.filter(r => roomKind(r.name) === 'bedroom').map(r => r.name)])];
+  const entrance = /^(?:(?:入户)?玄关(?:区|空间)?|入户区|门厅|foyer|entry(?:way)?|entrance(?: hall)?)[\s\d一二三四五六七八九十]*$/i;
+  return [...new Set(rooms.filter(room => room.status !== 'unknown' && room.name.trim() && !entrance.test(room.name.trim())).map(room => room.name))];
 }
 export function validProjectName(value: string): string {
   const name = value.trim();

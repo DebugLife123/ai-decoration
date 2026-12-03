@@ -463,14 +463,14 @@ export default function ResidentialBoard(p: BoardProps) {
             <dt>项目名称</dt>
             <dd>{p.projectName}</dd>
             <dt>设计范围</dt>
-            <dd>全屋分析 · 精选空间展示</dd>
+            <dd>全屋分析 · 各空间效果展示</dd>
             <dt>户型依据</dt>
             <dd>{p.floorPlan ? '已上传平面图' : '待上传'}</dd>
           </dl>
           {setup && <section className="desk-render-scope">
             <h3>自动生成的方案内容</h3>
-            <p>全屋鸟瞰总览、一个主要公共空间（优先客厅）和全部已识别卧室。识别后直接生成，无需选择空间。</p>
-            <p>厨房、卫生间、玄关等纳入平面解析，不单独生成效果图。</p>
+            <p>全屋鸟瞰总览，以及每个已识别空间的效果图（玄关除外）。识别后直接生成，无需选择空间。</p>
+            <p>厨房、卫生间、阳台、餐厅等均单独出图；玄关保留在全屋总览和平面解析中。</p>
           </section>}
 
           <hr />

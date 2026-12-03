@@ -72,7 +72,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   text(s, style.name, 64, 493, 430, 30, C.green);
   text(s, short(style.materials.join(' · ') || style.note || '材质方向', 55), 64, 552, 430, 23, C.muted);
   image(s, floorPlan, 64, 664, 190, 147, '原始户型缩略图');
-  text(s, `重点空间 ${selectedRooms.length} 个\n${missing.length ? `${missing.length} 个待补齐` : '本次范围已完成'}`, 285, 694, 220, 23, C.green);
+  text(s, `出图空间 ${selectedRooms.length} 个\n${missing.length ? `${missing.length} 个待补齐` : '本次范围已完成'}`, 285, 694, 220, 23, C.green);
   if (!q.cover) text(s, '鸟瞰暂未生成，可返回工作台重试', 700, 430, 700, 28, C.muted);
   image(s, q.cover?.imageUrl || '', 602, 170, 930, 615, '全屋鸟瞰总览');
   text(s, '全屋鸟瞰总览', 602, 105, 900, 26, C.green);
@@ -101,7 +101,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   if (style.image) { image(s, style.image, 64, 205, 695, 535, '风格参考，非本户型效果图'); text(s, '风格意向参考 · 非本户型效果图', 64, 761, 695, 19, C.muted); }
   else { text(s, style.name, 85, 260, 640, 54, C.green); text(s, short(style.analysis || style.note || '沿用所选风格的材质与配色方向。', 150), 85, 385, 640, 29, C.muted); }
   text(s, style.name, 825, 210, 700, 42);
-  const principles = style.details?.principles?.slice(0, 3) || [{ title: '统一材质', body: style.materials.join('、') }, { title: '保留原有格局', body: '不为画面效果移动墙体与门窗。' }, { title: '精选空间表达', body: '其余空间通过平面与功能建议说明。' }];
+  const principles = style.details?.principles?.slice(0, 3) || [{ title: '统一材质', body: style.materials.join('、') }, { title: '保留原有格局', body: '不为画面效果移动墙体与门窗。' }, { title: '分空间表达', body: '按本次出图范围展示各空间效果，玄关结合全屋总览与平面解析说明。' }];
   principles.forEach((p, i) => { text(s, short(p.title, 24), 825, 305 + i * 145, 700, 28, C.green, true); text(s, short(p.body, 75), 825, 355 + i * 145, 700, 23, C.muted); });
   const publicRooms = accepted.filter(r => roomKind(r.name) !== 'bedroom');
   const bedrooms = accepted.filter(r => roomKind(r.name) === 'bedroom');
@@ -148,7 +148,7 @@ export function buildConceptDocument(input: ReportInput): ConceptDocument {
   palette.forEach(({ color: c, label }, i) => { const x = 64 + i % 3 * 230, y = 280 + Math.floor(i / 3) * 190; rect(s, x, y, 205, 110, c); text(s, short(label, 16), x, y + 128, 210, 20, C.muted); });
   text(s, '材质方向', 64, 693, 680, 28, C.green, true);
   text(s, short(style.materials.join(' · ') || '材质搭配', 60), 64, 742, 680, 23, C.muted);
-  const advice = [['公共区', '家具体量需结合实际通行；不因减少视图而改变原有隔墙。'], ['卧室', '床具、衣柜与门扇开启空间一并核对，延续全屋材质。'], ['玄关与厨卫', '提供收纳、用材方向；不默认生成独立效果图。'], ['选型边界', '色卡以实物样板为准；未确认尺寸、品牌、型号与报价。']];
+  const advice = [['公共区', '家具体量需结合实际通行；不因减少视图而改变原有隔墙。'], ['卧室', '床具、衣柜与门扇开启空间一并核对，延续全屋材质。'], ['厨卫与玄关', '厨卫结合效果图核对用材，玄关结合全屋总览与平面解析说明收纳。'], ['选型边界', '色卡以实物样板为准；未确认尺寸、品牌、型号与报价。']];
   advice.forEach(([a, b], i) => { text(s, a, 840, 220 + i * 145, 680, 28, C.green, true); text(s, b, 840, 270 + i * 145, 680, 24, C.muted); });
   s = page('全屋回顾｜平面与鸟瞰对照');
   text(s, '原始户型 · 格局依据', 64, 207, 700, 28, C.green);

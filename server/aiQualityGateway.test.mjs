@@ -90,3 +90,19 @@ test('public analysis edits the supplied room, deduplicates requests and does no
   assert.equal((await json(base+'/api/ai/public-space-analysis',{...body,roomName:null})).status,400);
  });
 });
+
+
+test('默认按已识别空间逐一出图，包含厨卫餐厅阳台，不生成独立玄关',async()=>{
+ await scenario({},async({base,calls})=>{
+  const names=['客厅','餐厅','厨房','卫生间','阳台','书房','走廊','主卧','玄关'];
+  const start=await json(base+'/api/ai/generate',{mode:'floorplan',style:'modern',floorPlan:image,analysis:'完整户型',rooms:names.map(name=>({name,description:name,status:'identified'}))});
+  assert.equal(start.status,202);
+  let job;
+  for(let i=0;i<100;i++){await delay(10);job=(await json(`${base}/api/ai/generation-jobs/${start.body.jobId}?summary=1&includeCover=1`)).body;if(['completed','partial','failed'].includes(job.status))break;}
+  assert.equal(job.status,'completed');assert.deepEqual(job.selectedRooms,names.filter(name=>name!=='玄关'));
+  assert.deepEqual(job.rooms.map(room=>room.name).sort(),names.filter(name=>name!=='玄关').sort());
+  assert.equal(calls.length,9);
+  for(const name of names.filter(name=>name!=='玄关'))assert.equal(calls.filter(call=>call.prompt.includes(`本张只生成“${name}”`)).length,1,name);
+  assert.ok(!calls.some(call=>call.prompt.includes('本张只生成“玄关”')));
+ });
+});

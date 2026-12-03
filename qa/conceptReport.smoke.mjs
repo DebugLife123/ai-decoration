@@ -35,7 +35,7 @@ const fallback=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lE
 async function asset(name){try{return await readFile(resolve('test-output/report-ppt-review-20261130/assets',name));}catch{return fallback;}}
 const plan=await asset('floorplan-original.png');const data=async name=>'data:image/'+(name.endsWith('png')?'png':'jpeg')+';base64,'+(await asset(name)).toString('base64');
 const annotatedPlan=await data('floorplan-zones.png');
-const imageByRoom={'客厅':await data('living.jpg'),'主卧':await data('master.jpg'),'次卧1':await data('bedroom-north.jpg'),'次卧2':await data('bedroom-south.jpg')};const cover=await data('whole-home-birdseye-v1.png');
+const imageByRoom={'餐厅':annotatedPlan,'厨房':annotatedPlan,'卫生间1':annotatedPlan,'卫生间2':annotatedPlan,'阳台':annotatedPlan,'客厅':await data('living.jpg'),'主卧':await data('master.jpg'),'次卧1':await data('bedroom-north.jpg'),'次卧2':await data('bedroom-south.jpg')};const cover=await data('whole-home-birdseye-v1.png');
 async function newPage(route='/workspace'){
  const context=await browser.newContext({viewport:{width:1500,height:1050},acceptDownloads:true});
  await context.addInitScript(({route})=>{Object.defineProperty(globalThis.crypto,'randomUUID',{value:undefined,configurable:true});sessionStorage.setItem('qa-route',route);sessionStorage.setItem('decoration-auth-session',JSON.stringify({accessToken:'test',issuedAt:Date.now(),expiresInSeconds:3600,user:{id:'concept-user',role:'PERSONAL_USER',accountType:'personal'}}));},{route});
@@ -122,23 +122,23 @@ try{
  await page.screenshot({path:resolve(out,'generation-ready.png')});
  await page.getByRole('button',{name:/查看.*汇报/}).first().click();
  await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
- assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(analysisCalls,1);assert.equal(generationCalls,1);assert.equal(project.name,'滨江壹号·王先生新居');assert.equal(project.versions[0].selectedRooms.length,4);assert.equal(project.versions[0].identifiedRooms.length,rooms.length);assert.ok(project.versions[0].planAnnotationUrl.startsWith('/api/v1/projects/'));assert.equal(annotationCalls,1);
+ assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2','餐厅','厨房','卫生间1','卫生间2','阳台']);assert.equal(analysisCalls,1);assert.equal(generationCalls,1);assert.equal(project.name,'滨江壹号·王先生新居');assert.equal(project.versions[0].selectedRooms.length,9);assert.equal(project.versions[0].identifiedRooms.length,rooms.length);assert.ok(project.versions[0].planAnnotationUrl.startsWith('/api/v1/projects/'));assert.equal(annotationCalls,1);
  const id=project.id;
  await page.context().close();page=await newPage('/workspace?projectId='+id);await page.goto(url);
  await page.waitForFunction(()=>document.querySelector('input[aria-label="项目名称"]')?.value==='滨江壹号·王先生新居');
  assert.equal(await page.getByRole('textbox',{name:'项目名称',exact:true}).inputValue(),'滨江壹号·王先生新居');
  await page.getByRole('textbox',{name:'项目名称',exact:true}).fill('滨江壹号·评审定稿');await page.getByRole('button',{name:'保存项目名称',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('input[aria-label="项目名称"]').disabled);assert.equal(project.name,'滨江壹号·评审定稿');
  await page.getByRole('button',{name:/查看.*汇报/}).first().click();await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='导出 PPT')?.disabled);
- assert.equal(await page.locator('.concept-pages article').count(),10);
+ assert.equal(await page.locator('.concept-pages article').count(),15);
  assert.equal(await page.getByText('本页文字与说明',{exact:true}).count(),0);assert.equal(publicAnalysisCalls,1);assert.ok(project.versions[0].publicAnalysis.imageUrl.startsWith('/api/v1/projects/'));
  const slideText=async n=>page.locator(`#concept-page-${n} img`).evaluate(im=>{const svg=new DOMParser().parseFromString(decodeURIComponent(im.src.split(',').slice(1).join(',')),'image/svg+xml');return [...svg.querySelectorAll('text')].map(e=>e.textContent).join(' ')});
- assert.ok((await slideText(6)).includes('公共区空间爆炸分析'));assert.ok(!(await slideText(6)).includes('简易装 / 全屋概念设计'));
+ assert.ok((await slideText(11)).includes('公共区空间爆炸分析'));assert.ok(!(await slideText(11)).includes('简易装 / 全屋概念设计'));
  const planText=await slideText(3);assert.ok(planText.includes('日常动线'));assert.ok(planText.includes('厨卫区'));assert.ok(planText.includes('起居'));assert.ok(!/\br\d+\b/.test(planText));
- assert.ok(!(await slideText(8)).includes('暂无色卡'));
- assert.ok((await slideText(8)).includes('浅木色'));
+ assert.ok(!(await slideText(13)).includes('暂无色卡'));
+ assert.ok((await slideText(13)).includes('浅木色'));
  await page.locator('#concept-page-3').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-plan.png')});
- await page.locator('#concept-page-6').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-public-analysis.png')});
- await page.locator('#concept-page-7').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-bedrooms.png')});
+ await page.locator('#concept-page-11').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-public-analysis.png')});
+ await page.locator('#concept-page-12').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-bedrooms.png')});
  for(const [button,ext] of [['导出 PPT','pptx'],['导出 PDF','pdf']]){
   const download=page.waitForEvent('download',{timeout:90000});await page.getByRole('button',{name:button,exact:true}).click();const d=await download;assert.ok(d.suggestedFilename().startsWith('滨江壹号·评审定稿'));await d.saveAs(resolve(out,'workflow-report.'+ext));
  }
@@ -147,7 +147,7 @@ try{
   return Promise.all(images.map(async im=>{const svg=decodeURIComponent(im.src.split(',').slice(1).join(','));const image=new Image();await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});const c=document.createElement('canvas');c.width=1600;c.height=900;c.getContext('2d').drawImage(image,0,0);return c.toDataURL('image/png')}));
  });
  for(let i=0;i<browserDoc.length;i++)await writeFile(resolve(out,`page-${String(i+1).padStart(2,'0')}.png`),Buffer.from(browserDoc[i].split(',')[1],'base64'));
- await page.setViewportSize({width:390,height:844});await page.locator('#concept-page-6').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-mobile.png')});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.setViewportSize({width:390,height:844});await page.locator('#concept-page-11').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(out,'report-mobile.png')});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.getByRole('button',{name:'返回工作台',exact:true}).click();
  // Preparation now checks assets on the workbench; failed assets never unlock the report.
  await page.context().close();failAsset=true;page=await newPage('/workspace?projectId='+id);await page.goto(url);
@@ -198,7 +198,7 @@ try{
  await page.getByRole('button',{name:/查看.*汇报/}).first().click();
  await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
- assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(request.taskId,'recovered-task');
+ assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2','餐厅','厨房','卫生间1','卫生间2','阳台']);assert.equal(request.taskId,'recovered-task');
  assert.equal(generationCalls,2);assert.equal(analysisCalls,1);assert.equal(taskCreates,1);
  await page.context().close();
  // No cached recognition: one explicit retry, then straight through generation to report.
@@ -211,7 +211,7 @@ try{
  await page.getByRole('button',{name:/查看.*汇报/}).first().click();
  await page.getByRole('button',{name:'导出 PPT',exact:true}).waitFor();
  await page.waitForFunction(()=>document.body.textContent.includes('已保存到我的项目'));
- assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2']);assert.equal(request.taskId,'unrecognized-task');
+ assert.deepEqual(request.selectedRooms,['客厅','主卧','次卧1','次卧2','餐厅','厨房','卫生间1','卫生间2','阳台']);assert.equal(request.taskId,'unrecognized-task');
  assert.equal(taskCreates,1);assert.equal(analysisCalls,2);assert.equal(generationCalls,3);
  // Uploading a new plan from a completed project remounts the setup board; the second step must survive it.
  await page.getByRole('button',{name:'返回工作台',exact:true}).click();
@@ -219,6 +219,6 @@ try{
  await page.getByRole('textbox',{name:'本次方案名称',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'确认并分析户型',exact:true}).isEnabled(),false);
  assert.equal(analysisCalls,2);assert.equal(generationCalls,3);
- assert.deepEqual(errors,[]);console.log('PASS: centered upload/setup wizard, explicit confirmation, no auto-navigation, automatic image-model plan annotation with null bounds, pending/failure gates, persistence and no separate charge or manual repair, name required, automatic public/bedroom scope, no room selection or image approval, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, ten pages, public-space analysis input/persistence/retry/cache, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
+ assert.deepEqual(errors,[]);console.log('PASS: centered upload/setup wizard, explicit confirmation, no auto-navigation, automatic image-model plan annotation with null bounds, pending/failure gates, persistence and no separate charge or manual repair, name required, all identified spaces except entrances, no room selection or image approval, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, fifteen pages, public-space analysis input/persistence/retry/cache, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
 }finally{await browser?.close();await vite.close()}
 

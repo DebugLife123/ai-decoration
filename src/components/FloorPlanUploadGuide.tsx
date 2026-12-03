@@ -64,7 +64,7 @@ export default function FloorPlanUploadGuide({ open, hasPendingFile, onClose, on
             {style.image && <img src={style.image} alt="" />}<span>{style.name}{style.key === setup.style && <Check size={16} />}</span>
           </button>)}
         </div><p className="fug-style-hint">上下滑动查看更多风格 · 当前：{setup.options.find(style => style.key === setup.style)?.name}</p></fieldset>
-        <p className="fug-note">自动生成：鸟瞰总览、一个公共空间及所有已识别卧室，无需逐个选择。</p>
+        <p className="fug-note">自动生成：鸟瞰总览及每个已识别空间的效果图（玄关除外），无需逐个选择。</p>
         <footer className="fug-footer"><p>确认后才开始分析<span>户型识别 1 积分，效果图 1 积分 / 张</span></p>
           <button className="fug-continue" type="submit" disabled={!setup.projectName.trim() || uploading}>确认并分析户型<ArrowRight size={17} /></button></footer>
       </form> : <>

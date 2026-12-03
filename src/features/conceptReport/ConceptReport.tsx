@@ -23,14 +23,14 @@ export default function ConceptReport({ onBack, preparedDocument, ...input }: Re
     catch (e) { setError(e instanceof Error ? e.message : '导出失败，请重试。'); }
     finally { setBusy(null); }
   }
-  return <section className="concept-report whole-home-report" aria-label="精选空间概念汇报">
+  return <section className="concept-report whole-home-report" aria-label="全屋空间概念汇报">
     <header className="concept-toolbar"><button onClick={onBack} disabled={!!busy}>返回工作台</button>
       <strong>{projectName}</strong><span>{doc ? `${doc.slides.length} 页 · ${doc.complete ? '本次范围已完成' : '部分空间汇报'}` : '正在准备汇报'}</span>
       <button disabled={!doc || !!busy} onClick={() => void download('ppt')}>{busy === 'ppt' ? '正在导出…' : '导出 PPT'}</button>
       <button disabled={!doc || !!busy} onClick={() => void download('pdf')}>{busy === 'pdf' ? '正在导出…' : '导出 PDF'}</button>
     </header>
     {state.error ? <div className="concept-notice" role="alert">{state.error}<button onClick={() => setRetry(n => n + 1)}>重新加载素材</button></div> : !doc ? <p className="concept-notice" role="status">正在准备图纸与效果图，不会重新调用生图模型。</p> : <>
-      <div className="concept-notice"><h1>{doc.complete ? '精选空间概念方案' : '部分空间概念方案'}</h1>
+      <div className="concept-notice"><h1>{doc.complete ? '全屋空间概念方案' : '部分空间概念方案'}</h1>
       </div>
       <nav className="concept-chapters" aria-label="汇报章节">{doc.slides.map((s, i) => <a key={i} href={`#concept-page-${i + 1}`}>{String(i + 1).padStart(2, '0')} {s.title || '封面'}</a>)}</nav>
       <div className="concept-pages">{doc.slides.map((slide, i) => <article key={i} id={`concept-page-${i + 1}`} aria-label={`第${i + 1}页 ${slide.title || '封面'}`}>

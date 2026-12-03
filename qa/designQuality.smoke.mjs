@@ -48,7 +48,7 @@ try {
  await selectRoom(page,'卧室');assert.equal(await page.locator('.structure-review-panel').count(),0);assert.equal(await page.getByRole('button',{name:'确认并允许纳入汇报'}).count(),0);
  await selectRoom(page,'厨房');assert.equal(await page.getByRole('button',{name:'确认并允许纳入汇报'}).count(),0);
  assert.equal(await page.getByRole('checkbox',{name:'我已对照原图核对以上问题，确认没有明显结构错误'}).count(),0);
- await page.getByRole('button',{name:'查看汇报方案'}).first().click();await page.getByRole('heading',{name:'精选空间概念方案',exact:true}).waitFor();
+ await page.getByRole('button',{name:'查看汇报方案'}).first().click();await page.getByRole('heading',{name:'全屋空间概念方案',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelectorAll('.concept-pages article').length>0);assert.equal(await page.locator('.concept-pages article').count(),11);
  assert.doesNotMatch(await page.locator('.concept-report').innerText(),/结构复核|结构不合格|待确认|自动复核意见/);
  assert.equal(project.versions[0].images.find(i=>i.title==='厨房').review.confirmedAt,undefined);
