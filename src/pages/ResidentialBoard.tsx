@@ -33,6 +33,8 @@ interface BoardProps {
   stage: 1 | 2 | 3;
   recognizing: boolean;
   canImport: boolean;
+  uploadSetupRequested: boolean;
+  onUploadSetupHandled: () => void;
   busy: boolean;
   submitting: boolean;
   recoverable: boolean;
@@ -81,10 +83,17 @@ function ProgressMark({ complete, label }: { complete: boolean; label: string })
   );
 }
 export default function ResidentialBoard(p: BoardProps) {
-  const [uploadGuideOpen, setUploadGuideOpen] = useState(p.stage === 1 && (!p.floorPlan || Boolean(p.fileLabel)));
+  const [uploadGuideOpen, setUploadGuideOpen] = useState(false);
   const [pendingUpload, setPendingUpload] = useState<File | null>(null);
   const [uploadStep, setUploadStep] = useState<'upload' | 'setup'>(p.stage === 1 && p.floorPlan ? 'setup' : 'upload');
   const [uploading, setUploading] = useState(false);
+  const { uploadSetupRequested, onUploadSetupHandled } = p;
+  // Only a successful user upload requests setup, including a replacement that remounts the board.
+  useEffect(() => {
+    if (!uploadSetupRequested) return;
+    setUploadStep('setup'); setUploadGuideOpen(true);
+    onUploadSetupHandled();
+  }, [uploadSetupRequested, onUploadSetupHandled]);
   const uploadLock = useRef(false);
   const acceptFile = async (file?: File) => {
     if (!file || !p.canImport || uploadLock.current) return;
@@ -238,7 +247,7 @@ export default function ResidentialBoard(p: BoardProps) {
         <div className="btns">
           <button className="btn" disabled={!p.canImport} onClick={openUploadGuide}>
             <Upload />
-            导入户型图
+            上传户型图
           </button>
           {setup && <button type="button" className="btn desk-style-entry" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
             <Palette />选择风格 · {p.style.name}
@@ -330,7 +339,7 @@ export default function ResidentialBoard(p: BoardProps) {
                       <p>JPG、PNG 或 WEBP</p>
                       <button className="btn" onClick={openUploadGuide}>
                         <Upload />
-                        选择图纸
+                        上传户型图
                       </button>
                     </div>
                   </div>

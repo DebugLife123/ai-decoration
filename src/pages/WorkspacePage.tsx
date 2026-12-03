@@ -140,6 +140,7 @@ export default function WorkspacePage() {
   const [sourceOverride, setSourceOverride] = useState<{ route: PlanSource; value: PlanSource } | null>(null);
   const sourceType = sourceOverride?.route === routeSourceType ? sourceOverride.value : routeSourceType;
   const [stage, setStage] = useState<Stage>(1);
+  const [uploadSetupRequested, setUploadSetupRequested] = useState(false);
   const [projectName, setProjectName] = useState('');
   const [preparedAnalysis, setPreparedAnalysis] = useState<GenerationInput | null>(null);
   const [nameSaving, setNameSaving] = useState(false);
@@ -561,7 +562,7 @@ export default function WorkspacePage() {
 
   const selectFile = async (nextFile?: File) => {
     if (!nextFile || !draftLoaded) return false;
-    try { const { data, meta } = await readImage(nextFile); if (stage === 3) reset(); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setPreparedAnalysis(null); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); return true; }
+    try { const { data, meta } = await readImage(nextFile); if (stage === 3) reset(); setMatched(false); setMatchedReference(undefined); setFile({ name: nextFile.name, size: formatSize(nextFile.size), preview: data }); setImageData(data); setImageMeta(meta); setPreparedAnalysis(null); setRooms([]); setSelectedRooms([]); setResults([]); setStage(1); setTaskRecoveryError(''); setMessage(''); setUploadSetupRequested(true); return true; }
     catch (error) { setMessage(error instanceof Error ? error.message : '图片读取失败。'); return false; }
   };
   const prepareGeneration = async () => {
@@ -997,6 +998,7 @@ export default function WorkspacePage() {
   return <div className="workspace-page"><div className="workspace-main">
     {!draftLoaded && stage === 1 && <p role="status">正在恢复本地草稿…</p>}
     {stage < 4 && (stage !== 1 || draftLoaded) && <ResidentialBoard key={stage === 1 ? 'upload' : projectId || 'current'}
+      uploadSetupRequested={uploadSetupRequested} onUploadSetupHandled={() => setUploadSetupRequested(false)}
       canImport={draftLoaded && !isWorking && !qualitySaving && !annotationPending && !publicAnalysisPending && (stage === 1 || (stage === 3 && (!archivingThis || archiveStatus === 'saved')))}
       stage={stage as 1|2|3} busy={isWorking || !draftLoaded} submitting={workKind === 'submitting'} reconnect={reconnect} recoverable={Boolean(project?.tasks.some(t => t.status === 'generating') && hasPersistentWorkspaceSession())} recognizing={workKind === 'recognizing'}
       projectName={projectName}

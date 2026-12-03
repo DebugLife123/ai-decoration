@@ -61,7 +61,13 @@ async function newPage(route='/workspace'){
 try{
  browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||'msedge'});
  let page=await newPage();await page.goto(url);
- const dialog=page.getByRole('dialog');await dialog.waitFor();
+ const dialog=page.getByRole('dialog');
+ await page.getByRole('heading',{name:'设计工作台',exact:true}).waitFor();
+ await expect(dialog).toBeHidden();assert.equal(analysisCalls,0);assert.equal(generationCalls,0);
+ await page.reload();await page.getByRole('heading',{name:'设计工作台',exact:true}).waitFor();await expect(dialog).toBeHidden();
+ await page.getByRole('button',{name:'上传户型图',exact:true}).first().click();await dialog.waitFor();
+ await page.getByRole('button',{name:'关闭上传引导'}).click();await expect(dialog).toBeHidden();
+ await page.locator('.card.board').getByRole('button',{name:'上传户型图',exact:true}).click();await dialog.waitFor();
  const centered=async()=>{await dialog.evaluate(e=>Promise.all(e.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{}))));const b=await dialog.boundingBox(), v=page.viewportSize();assert.ok(Math.abs(b.x+b.width/2-v.width/2)<2);assert.ok(Math.abs(b.y+b.height/2-v.height/2)<2);assert.ok(b.height<=v.height-30);};
  await centered();await page.screenshot({path:resolve(out,'upload-centered.png')});
  await page.setViewportSize({width:390,height:844});await centered();await page.screenshot({path:resolve(out,'upload-mobile.png')});
@@ -219,6 +225,6 @@ try{
  await page.getByRole('textbox',{name:'本次方案名称',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'确认并分析户型',exact:true}).isEnabled(),false);
  assert.equal(analysisCalls,2);assert.equal(generationCalls,3);
- assert.deepEqual(errors,[]);console.log('PASS: centered upload/setup wizard, explicit confirmation, no auto-navigation, automatic image-model plan annotation with null bounds, pending/failure gates, persistence and no separate charge or manual repair, name required, all identified spaces except entrances, no room selection or image approval, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, fifteen pages, public-space analysis input/persistence/retry/cache, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
+ assert.deepEqual(errors,[]);console.log('PASS: no automatic upload dialog on entry or reload, both upload buttons open guide, centered upload/setup wizard, explicit confirmation, no auto-navigation, automatic image-model plan annotation with null bounds, pending/failure gates, persistence and no separate charge or manual repair, name required, all identified spaces except entrances, no room selection or image approval, real style palettes, asset failure/retry, no duplicate recognition, selective generation, persistence/reopen, rename, fifteen pages, public-space analysis input/persistence/retry/cache, PPT/PDF download, responsive preview, interrupted task automatic scope without a duplicate task.');
 }finally{await browser?.close();await vite.close()}
 
