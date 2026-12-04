@@ -21,14 +21,27 @@ test('unknown and unavailable reviews never redraw', async () => {
     assert.equal(calls,1); assert.equal(result.review.status,'unverified');
   }
 });
-test('one correction only, with targeted issues, then pass or retain rejection', async () => {
-  for (const finalStatus of ['pass','fail','unknown']) {
-    const prompts=[]; let checks=0;
-    const result=await generateReviewedImage(async prompt=>{prompts.push(prompt);return {imageUrl:`image-${prompts.length}`};},async()=>review(++checks===1?'fail':finalStatus));
-    assert.equal(prompts.length,2);assert.match(prompts[1],/walls/);
-    assert.equal(checks,2);assert.equal(result.review.correctionAttempts,1);
-    assert.equal(result.review.status,finalStatus==='fail'?'check':finalStatus==='unknown'?'unverified':'pass');
-  }
+test('最多两次纠正、三次复核，保留最新证据与逐轮历史', async () => {
+ for (const finalStatus of ['pass','fail','unknown']) {
+  const prompts=[];let checks=0;
+  const result=await generateReviewedImage(async prompt=>{prompts.push(prompt);return {imageUrl:`image-${prompts.length}`};},async()=>review(++checks<3?'fail':finalStatus));
+  assert.equal(prompts.length,3);assert.match(prompts[1],/walls/);assert.match(prompts[2],/同等重要/);
+  assert.equal(checks,3);assert.equal(result.review.correctionAttempts,2);assert.equal(result.review.reviewAttempts,3);
+  assert.equal(result.review.attemptHistory.length,3);assert.equal(result.review.manualAttention,finalStatus!=='pass');
+  assert.equal(result.imageUrl,'image-3');
+ }
+});
+test('第一轮或第二轮通过立即结束',async()=>{
+ for(const stop of [1,2]){let images=0,checks=0;const result=await generateReviewedImage(async()=>({imageUrl:`i-${++images}`}),async()=>review(++checks===stop?'pass':'fail'));
+ assert.equal(images,stop);assert.equal(checks,stop);assert.equal(result.review.manualAttention,false);}
+});
+test('连续不可核验只复核同一张图三次，不盲目重绘',async()=>{
+ let images=0,checks=0;const result=await generateReviewedImage(async()=>({imageUrl:`i-${++images}`}),async()=>{checks++;return unknownReview();});
+ assert.equal(images,1);assert.equal(checks,3);assert.equal(result.review.correctionAttempts,0);assert.equal(result.review.manualAttention,true);
+});
+test('第二次纠正接口失败保留上一张图和对应意见，不错配证据',async()=>{
+ let images=0,checks=0;const result=await generateReviewedImage(async()=>{if(++images===3)throw Error('offline');return{imageUrl:`i-${images}`};},async()=>{checks++;return review('fail');});
+ assert.equal(result.imageUrl,'i-2');assert.equal(checks,2);assert.equal(result.review.correctionAttempts,2);assert.match(result.review.stopReason,/最近一次/);
 });
 test('correction failure keeps original rejected candidate and does not retry again',async()=>{
   let calls=0;

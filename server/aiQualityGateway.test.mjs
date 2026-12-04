@@ -26,7 +26,7 @@ async function scenario(statuses, work){
    assert.ok(kind,'review first image is the generated candidate');assert.equal(content[2].image_url.url,image);
    assert.equal(content[1].image_url.detail,'high');assert.match(content[0].text,/图片1是待验收效果图/);
    if(kind==='room'){assert.ok(content.at(-1).image_url.url.includes('base64,'));assert.equal(assets.get(content.at(-1).image_url.url),'cover');assert.match(content[0].text,/同等重要/);assert.match(content[0].text,/先统一依据/);}
-   const n=reviews.filter(r=>r===kind).length;reviews.push(kind);const status=statuses[kind]?.[n]||'pass';
+   const n=reviews.filter(r=>r===kind).length;reviews.push(kind);const status=statuses[kind]?.[n]||statuses[kind]?.at(-1)||'pass';
    const result=status==='malformed'?{status:'pass'}:{checks:['space','walls','openings','connections'].map(key=>({key,status,evidence:`${kind} 对照原图的${key}依据`,location:'右侧门洞',source:'both',suggestion:'核对门洞与走廊的连通，保留其他墙面'})),note:'test review'};
    return response({choices:[{message:{content:JSON.stringify(result)}}]});
   }
@@ -53,9 +53,9 @@ test('cover and room each correct once; only final outputs are billed and checkp
  });
 });
 test('unknown cover and persistently rejected room remain partial; quality rejection is not a network retry',async()=>{
- await scenario({cover:['unknown'],room:['fail','fail']},async({base,calls})=>{
+ await scenario({cover:['unknown'],room:['fail','fail','fail']},async({base,calls})=>{
   const job=await generate(base);assert.equal(job.status,'partial');assert.equal(job.coverReview.status,'unverified');assert.equal(job.rooms[0].review.status,'check');
-  assert.equal(calls.filter(c=>c.kind==='cover').length,1);assert.equal(calls.filter(c=>c.kind==='room').length,2);
+  assert.equal(calls.filter(c=>c.kind==='cover').length,1);assert.equal(calls.filter(c=>c.kind==='room').length,3);
   const retry=await json(`${base}/api/ai/generation-jobs/${job.id}/retry`,{});assert.equal(retry.status,409);
  });
 });

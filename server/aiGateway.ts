@@ -479,7 +479,7 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
   const cover = job?.cover ? { imageUrl: job.cover, review: job.coverReview } : await generateReviewedImage(
     correction => edit(config, request.floorPlan!, [coverPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'cover-generation' }, styleReference),
     candidate => reviewStructureImage(config, candidate, request.floorPlan, `这是全屋总览，重点检查房间分隔及主要连接。空间依据：${analysis}`, context),
-    stage => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'cover-correction' : 'cover-review', message: stage === 'correct' ? '全屋总览发现明确结构错误，正在自动纠正（1/1）。' : '正在复核全屋总览的房间分隔和主要连接。' }),
+    (stage, round) => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'cover-correction' : 'cover-review', message: stage === 'correct' ? `全屋总览发现明确结构错误，正在自动纠正（${round}/2）。` : `正在复核全屋总览的房间分隔和主要连接（${round}/3）。` }),
   );
   if (job) job.coverReview = cover.review;
   updateGenerationJobIfPresent(job, { cover: cover.imageUrl, stage: 'room-generation', message: `全屋总览已完成，正在生成空间效果图（${job?.completedRooms || 0}/${job?.totalRooms || selectedRooms.length}）。` });
@@ -495,7 +495,7 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
       const generated = await generateReviewedImage(
         correction => edit(config, references.images, [roomPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'room-image' }, styleReference, references.names),
         candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${room.name}。证据：${evidence}`, context, reference, cover.imageUrl),
-        stage => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'room-correction' : 'room-review', message: stage === 'correct' ? `正在纠正${room.name}的明显结构错误（1/1）。` : `正在复核${room.name}效果图。` }),
+        (stage, round) => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'room-correction' : 'room-review', message: stage === 'correct' ? `正在纠正${room.name}的明显结构错误（${round}/2）。` : `正在复核${room.name}效果图（${round}/3）。` }),
       );
       const result = { ...room, ...generated };
       if (job) {

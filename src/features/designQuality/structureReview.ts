@@ -9,6 +9,10 @@ export type StructureReview = {
   checks?: StructureCheck[];
   checkedAt?: string;
   correctionAttempts?: number;
+  reviewAttempts?: number;
+  manualAttention?: boolean;
+  stopReason?: string;
+  attemptHistory?: { round: number; status: StructureReview['status']; checks?: StructureCheck[]; note: string; checkedAt?: string }[];
   originalIssues?: string[];
   confirmedAt?: string;
   referenceOverviewHash?: string;
