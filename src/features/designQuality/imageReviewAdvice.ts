@@ -6,17 +6,18 @@ const shorten = (text: string, size: number) => text.length > size ? `${text.sli
 
 export function imageReviewAdvice(name: string, review?: StructureReview) {
   if (!review?.manualAttention || isReviewAccepted(review)) return undefined;
+  const isOverview = name === '全屋总览';
   const checks = (review.checks ?? []).filter(check => check.status !== 'pass');
   const issues = checks.map(check => ({
     ...check,
     title: check.location?.trim() || reviewLabels[check.key],
-    reference: check.source ? sources[check.source] : undefined,
+    reference: isOverview ? sources.floorplan : check.source ? sources[check.source] : undefined,
     suggestion: check.suggestion?.trim() || (check.status === 'fail' ? '对照参考图调整此处，保留无关区域。' : '先对照原图核对，未确认前不增删墙体或门窗。'),
   }));
   const errors = issues.filter(check => check.status === 'fail');
-  const structure = name === '全屋总览' ? '原始户型图' : '原始户型图与全屋鸟瞰';
+  const structure = isOverview ? sources.floorplan : sources.both;
   const intro = `修正「${shorten(name, 50)}」选区内已核实的结构问题：`;
-  const conflictRule = name === '全屋总览' ? '' : '如两份参考冲突，先统一依据，不擅自改动。';
+  const conflictRule = isOverview ? '' : '如两份参考冲突，先统一依据，不擅自改动。';
   const safeguards = `。以${structure}为布局依据。${conflictRule}只修改已核实的结构，不新增无依据的门窗或通路；保留选区外的布局、风格、材质和视角。`;
   const budget = Math.floor((limit - intro.length - safeguards.length - Math.max(0, errors.length - 1)) / Math.max(1, errors.length));
   const prompt = errors.length ? intro + errors.map(check => {

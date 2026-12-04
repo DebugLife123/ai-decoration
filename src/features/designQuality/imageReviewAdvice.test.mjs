@@ -20,7 +20,9 @@ test('copiable prompt preserves each actionable item, is bounded, and keeps refe
   assert.doesNotMatch(advice.prompt,/问题3/);
   assert.match(advice.prompt,/不新增无依据的门窗或通路/);
   assert.ok(imageReviewAdvice('客厅',review('fail')).prompt.length<=600);
-  assert.doesNotMatch(imageReviewAdvice('全屋总览',checked).prompt,/全屋鸟瞰|两份参考/);
+  const overview=imageReviewAdvice('全屋总览',checked);
+  assert.doesNotMatch(overview.prompt,/全屋鸟瞰|两份参考/);
+  assert.equal(overview.issues[0].reference,'原始户型图');
 });
 test('unverifiable items remain a check, never a speculative modification',()=>{
   const advice=imageReviewAdvice('客厅',review('unknown'));
