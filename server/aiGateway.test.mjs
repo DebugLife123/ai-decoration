@@ -104,8 +104,8 @@ test('generation keeps a completed cover and retries only failed rooms', async (
     assert.equal(calls.filter((call) => call === 'living').length, 1);
     assert.equal(calls.filter((call) => call === 'bedroom').length, 2);
     assert.ok(imageInputs.some((input) => input.stage === 'cover' && input.arrayCount === 0 && input.single));
-    assert.ok(imageInputs.some((input) => input.stage === 'living' && input.arrayCount === 0 && input.single));
-    assert.ok(imageInputs.filter((input) => input.stage === 'bedroom').every((input) => input.arrayCount === 2 && !input.single));
+    assert.ok(imageInputs.some((input) => input.stage === 'living' && input.arrayCount === 2 && !input.single));
+    assert.ok(imageInputs.filter((input) => input.stage === 'bedroom').every((input) => input.arrayCount === 3 && !input.single));
     assert.ok(imageInputs.filter((input) => input.stage === 'bedroom').every((input) => !input.prompt.includes('全图+房间局部放大')));
   } finally {
     await new Promise((resolve) => server.close(resolve));

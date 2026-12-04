@@ -1,5 +1,5 @@
 import { hasStructureError, type StructureReview } from '../features/designQuality/structureReview';
-import StructureReviewPanel from './StructureReviewPanel';
+import ImageReviewAdvice from './ImageReviewAdvice';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { createId } from '../utils/id';
 import './RoomImageEditor.css';
@@ -11,13 +11,14 @@ type Props = {
   imageUrl: string;
   versions: RoomImageVersion[];
   currentVersionId: string;
+  initialInstruction?: string;
   onClose: () => void;
   onGenerate: (mask: string, instruction: string) => Promise<{ imageUrl: string; model: string; review?: StructureReview }>;
   onAdopt: (version: RoomImageVersion) => Promise<void>;
   onRestore: (version: RoomImageVersion) => Promise<void>;
 };
 
-export default function RoomImageEditor({ roomName, imageUrl, versions, currentVersionId, onClose, onGenerate, onAdopt, onRestore }: Props) {
+export default function RoomImageEditor({ roomName, imageUrl, versions, currentVersionId, initialInstruction = '', onClose, onGenerate, onAdopt, onRestore }: Props) {
   const imageRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activeStroke = useRef<Stroke | null>(null);
@@ -25,7 +26,7 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
   const [redo, setRedo] = useState<Stroke[]>([]);
   const [brushSize, setBrushSize] = useState(38);
   const [tool, setTool] = useState<'paint' | 'erase'>('paint');
-  const [instruction, setInstruction] = useState('');
+  const [instruction, setInstruction] = useState(initialInstruction);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [candidate, setCandidate] = useState<RoomImageVersion | null>(null);
@@ -170,7 +171,8 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
         </div>
         <aside className="room-editor-side">
           {!candidate ? <><label className="room-editor-prompt" htmlFor="room-edit-instruction"><span>修改要求</span><textarea id="room-edit-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={600} placeholder="例如：仅将圈选墙面改为低饱和雾霾蓝乳胶漆，保留家具、灯光和拍摄视角。" /></label><small className="room-editor-guidance">仅编辑涂抹选区；模型可能对边缘与光照做少量融合，生成结果请对比确认。</small><button type="button" className="room-editor-generate" onClick={() => void generate()} disabled={busy || !instruction.trim()}>{busy ? <><i />正在生成候选…</> : '生成编辑候选'}</button></> : <><div className="room-editor-candidate-heading"><span>候选结果</span><strong>{candidate.instruction}</strong></div><div className="room-editor-candidate-actions"><button type="button" onClick={() => { setCandidate(null); setError(''); }} disabled={saving}>继续修改</button><button type="button" className="primary" onClick={() => void handleAdopt()} disabled={saving || hasStructureError(candidate.review)}>{saving ? '正在保存…' : '采用此版本'}</button></div></>}
-          {candidate && <StructureReviewPanel key={candidate.id} review={candidate.review} />}
+          {candidate && hasStructureError(candidate.review) && <p className="room-editor-error">请先修正明确的结构问题，再采用候选图。</p>}
+          {candidate && <ImageReviewAdvice key={candidate.id} name={roomName} review={candidate.review} />}
           {error && <p className="room-editor-error" role="alert">{error}</p>}
           {versions.length > 0 && <div className="room-editor-history"><h3>版本记录 <span>{versions.length}</span></h3>{[...versions].reverse().map((version) => { const isCurrent = version.id === currentVersionId; return <article key={version.id}><div><strong>{isCurrent ? '当前采用版本' : '历史版本'}</strong><small>{new Date(version.createdAt).toLocaleString('zh-CN')}</small>{version.instruction && <p>{version.instruction}</p>}</div>{!isCurrent && <button type="button" onClick={() => { setSaving(true); setError(''); void onRestore(version).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '恢复版本失败。')).finally(() => setSaving(false)); }} disabled={saving || busy}>恢复</button>}</article>; })}</div>}
         </aside>

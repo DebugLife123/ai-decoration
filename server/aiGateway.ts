@@ -24,7 +24,7 @@ type IdentifiedRoom = { id?: string; name: string; description: string; suggeste
 type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
 type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
 type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
-type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; room?: IdentifiedRoom; roomCrop?: string };
+type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string };
 type ImageResult = { imageUrl: string };
 type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; maxAttempts?: number };
 type GenerationJob = {
@@ -395,20 +395,31 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   if (imageSize > 12 * 1024 * 1024 || maskSize > 8 * 1024 * 1024) throw new Error('图片或选区过大，请缩小图片后重试。');
   const form = new FormData();
   form.append('model', config.imageModel);
-  form.append('prompt', `仅修改“${roomName.trim()}”中用户遮罩选中的区域。用户要求：${instruction.trim()}。整体设计风格：${style || '沿用原图'}。严格保持未遮罩区域、房间布局、镜头视角、透视、家具、门窗和整体光照不变；仅允许选区边缘必要的自然融合。`);
+  const references = request.floorPlan && request.overview ? roomReferences(request.floorPlan, request.overview, request.roomCrop, false, 1) : undefined;
+  const referenceBytes = references?.images.reduce((total, source) => total + imageByteLength(source), 0) ?? 0;
+  if (referenceBytes > 24 * 1024 * 1024) throw new Error('结构参考图片过大，请重新打开或缩小图片后重试。');
+  const referencePrompt = references ? `图片1是被编辑的空间效果图，遮罩仅作用于图片1。其后的图片依次是参考图：\n${references.prompt}` : '';
+  form.append('prompt', `${referencePrompt}\n仅修改“${roomName.trim()}”中用户遮罩选中的区域。用户要求：${instruction.trim()}。整体设计风格：${style || '沿用原图'}。严格保持未遮罩区域、镜头视角、透视和整体光照不变；选区内只有在请求明确要求且有结构参考支持时才修正布局、墙体或门窗。仅允许选区边缘必要的自然融合。`);
   form.append('n', '1');
   form.append('size', '1024x1024');
   form.append('response_format', 'b64_json');
-  form.append('image', imageBlob(image), 'room-image.png');
+  const imageField = references ? 'image[]' : 'image';
+  const appendSource = (source: string, name: string) => {
+    const blob = imageBlob(source);
+    const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
+    form.append(imageField, blob, `${name}.${extension}`);
+  };
+  appendSource(image, 'room-image');
+  references?.images.forEach((source, index) => appendSource(source, references.names[index]));
   form.append('mask', imageBlob(mask), 'mask.png');
   const basePrompt = String(form.get('prompt'));
   const result = await generateReviewedImage(async correction => {
     form.set('prompt', [basePrompt, correction].filter(Boolean).join('\n'));
-    const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize });
+    const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
     const imageUrl = imageFrom(payload);
     if (!imageUrl) throw new Error('图片编辑接口没有返回图片。');
     return { imageUrl };
-  }, candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${roomName}。原始识别证据：${JSON.stringify(request.room || {})}`, context, request.roomCrop));
+  }, candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${roomName}。原始识别证据：${JSON.stringify(request.room || {})}`, { ...context, operation: 'room-image-edit' }, request.roomCrop, request.overview));
   return { ...result, model: config.imageModel };
 }
 

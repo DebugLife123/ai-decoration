@@ -157,7 +157,7 @@ export default function WorkspacePage() {
   const [annotationRetry, setAnnotationRetry] = useState(0);
   const [documentRetry, setDocumentRetry] = useState(0);
   const [planAnnotation, setPlanAnnotation] = useState<{ key: string; url?: string; error?: string }>({ key: '' });
-  const [editingRoomIndex, setEditingRoomIndex] = useState<number | null>(null);
+  const [editingRoom, setEditingRoom] = useState<{ index: number; instruction?: string } | null>(null);
   const [qualitySaving, setQualitySaving] = useState(false);
   const [historyMessage, setHistoryMessage] = useState('');
   const [workKind, setWorkKind] = useState<WorkKind>(null);
@@ -889,7 +889,7 @@ export default function WorkspacePage() {
       next.delete('upload');
       return next;
     }, { replace: true });
-    setProjectName(''); setPreparedAnalysis(null); setFile(null); setImageData(''); setImageMeta(null); setRooms([]); setSelectedRooms([]); setResults([]); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setActiveHistoryId(null); setEditingRoomIndex(null); setStage(1); setMessage('');
+    setProjectName(''); setPreparedAnalysis(null); setFile(null); setImageData(''); setImageMeta(null); setRooms([]); setSelectedRooms([]); setResults([]); setGenerationProgress(null); setGenerationJobId(null); setTaskRecoveryError(''); setActiveHistoryId(null); setEditingRoom(null); setStage(1); setMessage('');
   };
 
   const archiveStatus = archiveState?.status;
@@ -1010,7 +1010,7 @@ export default function WorkspacePage() {
       results={results} progress={generationProgress} rooms={selectedRooms} issue={taskRecoveryError || message} recovery={Boolean(taskRecoveryError)}
       onFile={selectFile} onStyle={key => { setStyleOverride({ route: requestedStyle, value: key }); setSelectedStyle(key); setMatchedReference(undefined); setMatched(false); }}
       onGenerate={() => void prepareGeneration()} onReport={reportReady} onReset={reset}
-      onEdit={stage === 3 && !isWorking && !qualitySaving && !nameSaving && !annotationPending && !publicAnalysisPending && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? setEditingRoomIndex : undefined}
+      onEdit={stage === 3 && !isWorking && !qualitySaving && !nameSaving && !annotationPending && !publicAnalysisPending && (!archivingThis || archiveStatus === 'saved') && history.some(r => r.id === activeHistoryId) ? (index, instruction) => setEditingRoom({ index, instruction }) : undefined}
       qualityBusy={qualitySaving || nameSaving}
       compare={cover => <PlanComparison original={imageData} render={cover} title="全屋"/>}
       resume={pendingResume && !isWorking ? resumeWithRecognition : undefined}
@@ -1023,6 +1023,19 @@ export default function WorkspacePage() {
     {stage === 4 && archiveNotice}
     {stage === 4 && quality.canReport && <ConceptReport {...reportInput}
       preparedDocument={preparedReport?.doc} onBack={() => setStage(3)} />}
-    {editingRoomIndex !== null && results[editingRoomIndex + 1] && (() => { const item = results[editingRoomIndex + 1]; const versions = roomVersions(item, editingRoomIndex); const currentVersionId = item.currentVersionId || versions[versions.length - 1].id; return <RoomImageEditor key={`${activeHistoryId}-${editingRoomIndex}`} roomName={item.name} imageUrl={item.imageUrl} versions={versions} currentVersionId={currentVersionId} onClose={() => setEditingRoomIndex(null)} onGenerate={async (mask, instruction) => { const room = rooms.find(r => r.name === item.name); const roomCrop = room?.bounds ? await makeRoomReferenceCrop(imageData, room.bounds) : undefined; return editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name, floorPlan: imageData, room, roomCrop }); }} onAdopt={(version) => saveRoomVersion(version, editingRoomIndex)} onRestore={(version) => saveRoomVersion(version, editingRoomIndex, true)} />; })()}
+    {editingRoom && results[editingRoom.index + 1] && (() => {
+      const { index, instruction: initialInstruction } = editingRoom;
+      const item = results[index + 1];
+      const versions = roomVersions(item, index);
+      const currentVersionId = item.currentVersionId || versions[versions.length - 1].id;
+      return <RoomImageEditor key={`${activeHistoryId}-${index}`} roomName={item.name} imageUrl={item.imageUrl}
+        versions={versions} currentVersionId={currentVersionId} initialInstruction={initialInstruction}
+        onClose={() => setEditingRoom(null)} onGenerate={async (mask, instruction) => {
+          const room = rooms.find(r => r.name === item.name);
+          const roomCrop = room?.bounds ? await makeRoomReferenceCrop(imageData, room.bounds) : undefined;
+          return editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name,
+            floorPlan: imageData, overview: results[0]?.imageUrl, room, roomCrop });
+        }} onAdopt={version => saveRoomVersion(version, index)} onRestore={version => saveRoomVersion(version, index, true)} />;
+    })()}
   </div></div>;
 }

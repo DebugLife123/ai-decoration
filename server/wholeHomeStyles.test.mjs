@@ -9,7 +9,7 @@ import { wholeHomeStyles } from '../src/features/styleLibrary/wholeHomeStyles.ts
 
 function jsonRequest(url, body) {
   return new Promise((resolve, reject) => {
-    const req = httpRequest(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' } } : {}, res => {
+    const req = httpRequest(url, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-user' } }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks)) }));
@@ -25,14 +25,16 @@ test('whole-home templates send their own prompts and two ordered reference imag
   const calls = [];
   console.info = () => {};
   globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith('/auth/me')) return Response.json({ data: { id: 'test-user', displayName: 'QA', role: 'PERSONAL_USER' } });
+    if (String(url).includes('/internal/wallet/')) return Response.json({ data: { id: 'test-hold' } });
     if (String(url).endsWith('/images/edits')) {
       calls.push(init.body);
       return Response.json({ data: [{ b64_json: 'iVBORw0KGgo=' }] });
     }
-    return Response.json({ choices: [{ message: { content: '{"status":"pass","note":"ok"}' } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ checks: ['space','walls','openings','connections'].map(key => ({ key, status: 'pass', evidence: 'verified' })) }) } }] });
   };
   const routes = [];
-  createAiGatewayPlugin({ AI_API_KEY: 'test-only', AI_BASE_URL: 'http://mock.invalid' }).configureServer({ middlewares: { use(path, handler) { routes.push([path, handler]); } } });
+  createAiGatewayPlugin({ AI_API_KEY: 'test-only', AI_BASE_URL: 'http://mock.invalid', CREDIT_GATEWAY_SECRET: 'a'.repeat(32) }).configureServer({ middlewares: { use(path, handler) { routes.push([path, handler]); } } });
   const server = createServer((req, res) => {
     const route = routes.find(([path]) => req.url === path || req.url.startsWith(path + '/'));
     if (!route) { res.writeHead(404).end(); return; }
@@ -60,16 +62,17 @@ test('whole-home templates send their own prompts and two ordered reference imag
       }
       assert.equal(result.status, 'completed', style.name + ': ' + result.error);
       assert.equal(calls.length - start, 2, 'cover and room must both use the style');
-      for (const form of calls.slice(start)) {
+      for (const [index, form] of calls.slice(start).entries()) {
         const prompt = form.get('prompt');
         assert.ok(prompt.includes(style.prompt));
         assert.ok(prompt.includes(style.negativePrompt));
         assert.ok(prompt.includes(style.reference.direction));
-        assert.ok(prompt.includes('不得用参考图的户型替代用户户型'));
+        assert.match(prompt, index === 0 ? /只提取材质、配色、家具与光线，不照搬其结构/ : /风格参考.*不提供户型结构/);
         const images = form.getAll('image[]');
-        assert.equal(images.length, 2);
+        assert.equal(images.length, 2 + index);
+        if (index === 1) assert.equal(images[1].name, 'overview.png');
         assert.equal(await images[0].text(), 'hello');
-        assert.deepEqual(Buffer.from(await images[1].arrayBuffer()), image);
+        assert.deepEqual(Buffer.from(await images.at(-1).arrayBuffer()), image);
         assert.equal(form.get('image'), null);
       }
     }
@@ -86,6 +89,7 @@ test('whole-home templates send their own prompts and two ordered reference imag
       assert.equal(calls.length - start, 2);
       assert.ok(calls[start].get('image'));
       assert.equal(calls[start].getAll('image[]').length, 0);
+      assert.deepEqual(calls[start+1].getAll('image[]').map(file => file.name), ['floorplan.png', 'overview.png']);
     }
     const start = calls.length;
     for (const overrides of [

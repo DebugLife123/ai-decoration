@@ -1,3 +1,4 @@
+import ImageReviewAdvice from '../components/ImageReviewAdvice';
 import ReportPreparationCard from '../features/conceptReport/ReportPreparationCard';
 import type { ReportPreparation } from '../features/conceptReport/preparation';
 import { reportAvailability } from '../features/conceptReport/availability';
@@ -64,7 +65,7 @@ interface BoardProps {
   onGenerate: () => void;
   onReport: () => void;
   onReset: () => void;
-  onEdit?: (index: number) => void;
+  onEdit?: (index: number, instruction?: string) => void;
   qualityBusy?: boolean;
   reportPreparation: ReportPreparation;
   onRetryReport: () => void;
@@ -192,6 +193,7 @@ export default function ResidentialBoard(p: BoardProps) {
   }
   const mode = preferred ?? (!name ? 'plan' : name === coverName && p.floorPlan ? 'compare' : 'effect');
   const photo = p.reference || p.style.image;
+  const activePlate = p.results.find((r) => r.name === name);
   const roomIndex = p.results.findIndex((r) => r.name === name) - 1;
   const paused = Boolean(p.reconnect || p.recovery || (!setup && !final && !p.busy));
   const scan = p.recognizing && !paused;
@@ -425,7 +427,10 @@ export default function ResidentialBoard(p: BoardProps) {
               )}
             </div>
           </article>
-          {final && !quality.canReport && <p className="structure-review-panel">尚无可展示的效果图，请重试生成。</p>}
+          {final && mode !== 'plan' && activePlate && <ImageReviewAdvice key={activePlate.name}
+            name={activePlate.name} review={activePlate.review}
+            onEdit={roomIndex >= 0 && p.onEdit ? prompt => p.onEdit?.(roomIndex, prompt) : undefined} />}
+          {final && !quality.canReport && <p className="desk-advice-note">尚无可展示的效果图，请重试生成。</p>}
           <section className="card strip">
             <div className="striphead">
               <h2>方案预览</h2>

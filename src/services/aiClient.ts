@@ -75,10 +75,13 @@ export async function toSupportedImageDataUrl(image: string): Promise<string> {
   });
 }
 
-export async function editRoomImage(input: { image: string; mask: string; instruction: string; roomName: string; style: string; floorPlan?: string; room?: IdentifiedRoom; roomCrop?: string }): Promise<{ imageUrl: string; model: string; review?: StructureReview }> {
-  const image = await toSupportedImageDataUrl(input.image);
-  const floorPlan = input.floorPlan ? await toSupportedImageDataUrl(input.floorPlan) : undefined;
-  const response = await fetch('/api/ai/edit-room-image', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ ...input, image, floorPlan }) });
+export async function editRoomImage(input: { image: string; mask: string; instruction: string; roomName: string; style: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string }): Promise<{ imageUrl: string; model: string; review?: StructureReview }> {
+  const [image, floorPlan, overview] = await Promise.all([
+    toSupportedImageDataUrl(input.image),
+    input.floorPlan ? toSupportedImageDataUrl(input.floorPlan) : undefined,
+    input.overview ? toSupportedImageDataUrl(input.overview) : undefined,
+  ]);
+  const response = await fetch('/api/ai/edit-room-image', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ ...input, image, floorPlan, overview }) });
   const payload = await response.json() as { imageUrl?: string; model?: string; review?: StructureReview; error?: string };
   if (!response.ok || !payload.imageUrl) throw new Error(payload.error || '局部编辑失败，请稍后重试。');
   return { imageUrl: payload.imageUrl, model: payload.model || 'configured-image-model', review: payload.review };

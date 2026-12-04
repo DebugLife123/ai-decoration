@@ -26,6 +26,7 @@ async function scenario(statuses, work){
    assert.ok(kind,'review first image is the generated candidate');assert.equal(content[2].image_url.url,image);
    assert.equal(content[1].image_url.detail,'high');assert.match(content[0].text,/图片1是待验收效果图/);
    if(kind==='room'){assert.ok(content.at(-1).image_url.url.includes('base64,'));assert.equal(assets.get(content.at(-1).image_url.url),'cover');assert.match(content[0].text,/同等重要/);assert.match(content[0].text,/先统一依据/);}
+   if(kind==='edit' && content.length>3){assert.equal(content.at(-1).image_url.url,'data:image/png;base64,b3ZlcnZpZXc=');assert.match(content[0].text,/同等重要/);}
    const n=reviews.filter(r=>r===kind).length;reviews.push(kind);const status=statuses[kind]?.[n]||statuses[kind]?.at(-1)||'pass';
    const result=status==='malformed'?{status:'pass'}:{checks:['space','walls','openings','connections'].map(key=>({key,status,evidence:`${kind} 对照原图的${key}依据`,location:'右侧门洞',source:'both',suggestion:'核对门洞与走廊的连通，保留其他墙面'})),note:'test review'};
    return response({choices:[{message:{content:JSON.stringify(result)}}]});
@@ -62,10 +63,11 @@ test('unknown cover and persistently rejected room remain partial; quality rejec
 test('malformed review never marks a job completed or causes blind image regeneration',async()=>{
  await scenario({cover:['malformed'],room:['malformed']},async({base,calls})=>{const job=await generate(base);assert.equal(job.status,'partial');assert.equal(calls.length,2);assert.equal(job.rooms[0].review.status,'unverified');});
 });
-test('local edit is reviewed against original plan, corrected only once, and charged once',async()=>{
+test('local edit uses floorplan and overview as references and charges once despite an automatic correction',async()=>{
  await scenario({edit:['fail','pass']},async({base,calls,settlements})=>{
-  const result=await json(base+'/api/ai/edit-room-image',{image,mask:image,instruction:'修改墙面颜色',roomName:'客厅',style:'modern',floorPlan:image,room:rooms[0]});
-  assert.equal(result.status,200);assert.equal(result.body.review.status,'pass');assert.equal(result.body.review.correctionAttempts,1);assert.equal(calls.length,2);
+  const result=await json(base+'/api/ai/edit-room-image',{image,mask:image,instruction:'修改墙面颜色',roomName:'客厅',style:'modern',floorPlan:image,overview:'data:image/png;base64,b3ZlcnZpZXc=',room:rooms[0]});
+  assert.equal(result.status,200);assert.ok(result.body.review.referenceOverviewHash);
+  for(const call of calls){assert.deepEqual(call.images.map(i=>i.name),['room-image.png','floorplan.png','overview.png']);assert.match(call.prompt,/图片2（floorplan）/);assert.match(call.prompt,/图片3（overview）/);}assert.equal(result.body.review.status,'pass');assert.equal(result.body.review.correctionAttempts,1);assert.equal(calls.length,2);
   await delay(20);assert.equal(settlements.length,1);assert.equal(settlements[0].consumed,50);
  });
 });
