@@ -1,3 +1,4 @@
+import { roomReferences } from './roomReferences.ts';
 import { planRoutes } from '../src/features/conceptReport/planAnalysis.ts';
 import { createHash } from 'node:crypto';
 import { defaultRenderRooms } from '../src/features/conceptReport/scope.ts';
@@ -336,7 +337,7 @@ async function mapConcurrent<T, R>(items: T[], limit: number, mapper: (item: T) 
   }));
   return results;
 }
-async function edit(config: GatewayConfig, images: string | string[], prompt: string, context: AiCallContext = {}, styleReference?: Blob): Promise<ImageResult> {
+async function edit(config: GatewayConfig, images: string | string[], prompt: string, context: AiCallContext = {}, styleReference?: Blob, sourceNames?: string[]): Promise<ImageResult> {
   const form = new FormData();
   const sources = Array.isArray(images) ? images : [images];
   if (!sources.length) throw new Error('图片编辑请求缺少结构参考图。');
@@ -345,7 +346,7 @@ async function edit(config: GatewayConfig, images: string | string[], prompt: st
   sources.forEach((image, index) => {
     const source = imageBlob(image);
     const extension = source.type === 'image/jpeg' ? 'jpg' : source.type === 'image/webp' ? 'webp' : 'png';
-    const filename = index === 0 ? `floorplan.${extension}` : `room-reference-${index}.${extension}`;
+    const filename = `${sourceNames?.[index] || (index === 0 ? 'floorplan' : `room-reference-${index}`)}.${extension}`;
     form.append(sources.length > 1 || styleReference ? 'image[]' : 'image', source, filename);
   });
   if (styleReference) form.append('image[]', styleReference, 'style-reference.jpg');
@@ -470,9 +471,9 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
   const libraryStyle = validateStyleReference(request);
   const stylePrompt = libraryStyle ? wholeHomePrompt(libraryStyle) : catalogDirection(request.style)?.[1] || stylePrompts[request.style] || stylePrompts.modern;
   const styleReference = request.styleReferenceImage ? imageBlob(request.styleReferenceImage) : libraryStyle ? new Blob([await readFile(resolve(process.cwd(), 'public', `.${libraryStyle.reference.image}`))], { type: 'image/jpeg' }) : undefined;
-  const common = `第一张输入图是完整户型结构依据，只用于确认全屋外轮廓、房间位置、方向、邻接关系、墙体、门窗和固定设施。若存在第二张输入图，它是目标空间的原始裁剪图，只用于确认该空间的局部墙体、门窗、固定设施和比例。${styleReference ? '最后一张输入图是风格参考图，只提取材质、配色、家具轮廓与光线，绝不能使用其户型结构。' : ''}所有结构输入图都必须服从原始户型图；若文字摘要与图片冲突，以图片中可见结构为准。识别结构摘要：${analysis}\n基于同一套住宅户型，保持${request.style}风格并统一材质色彩。${stylePrompt}\n用户补充偏好：${request.prompt || '无'}。${libraryStyle ? libraryStyle.negativePrompt : ''}不得移动、增删或合并墙体、门窗和房间，不得改变空间比例及房间连接；家具只放在对应房间可用区域内，不遮挡门窗和主要动线；不确定结构不要擅自补造。这是室内设计效果图，不是施工图；画面真实、完整、适合方案沟通。不要文字、水印或人物。`;
+  const common = `识别结构摘要：${analysis}\n基于同一套住宅户型，保持${request.style}风格并统一材质色彩。${stylePrompt}\n用户补充偏好：${request.prompt || '无'}。${libraryStyle ? libraryStyle.negativePrompt : ''}不得移动、增删或合并墙体、门窗和房间，不得改变空间比例及房间连接；家具只放在对应房间可用区域内，不遮挡门窗和主要动线；不确定结构不要擅自补造。这是室内设计效果图，不是施工图；画面真实、完整、适合方案沟通。不要文字、水印或人物。`;
   if (!job?.cover) updateGenerationJobIfPresent(job, { analysis, totalRooms: selectedRooms.length, stage: 'cover-generation', message: '正在生成全屋总览。' });
-  const coverPrompt = `${common}基于第一张完整户型图生成严格对应原布局的全屋俯视轴测室内效果图，保持方位、房间分隔、门窗和主要连接，完整呈现所有房间，不裁掉边缘空间。`;
+  const coverPrompt = `图片1是原始完整户型图，是鸟瞰生成的结构依据。${styleReference ? '图片2是风格参考，只提取材质、配色、家具与光线，不照搬其结构。' : ''}${common}基于第一张完整户型图生成严格对应原布局的全屋俯视轴测室内效果图，保持方位、房间分隔、门窗和主要连接，完整呈现所有房间，不裁掉边缘空间。`;
   const cover = job?.cover ? { imageUrl: job.cover, review: job.coverReview } : await generateReviewedImage(
     correction => edit(config, request.floorPlan!, [coverPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'cover-generation' }, styleReference),
     candidate => reviewStructureImage(config, candidate, request.floorPlan, `这是全屋总览，重点检查房间分隔及主要连接。空间依据：${analysis}`, context),
@@ -485,12 +486,12 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
     updateGenerationJobIfPresent(job, { stage: 'room-generation', message: `正在生成${room.name}效果图（已完成 ${job?.completedRooms || 0}/${selectedRooms.length}）。` });
     const reference = request.roomReferenceImages?.find((item) => item.name === room.name)?.image;
     // Always use this task's final overview, regardless of its review status; retries reuse job.cover.
-    const roomImages = [request.floorPlan!, ...(reference ? [reference] : []), cover.imageUrl];
+    const references = roomReferences(request.floorPlan!, cover.imageUrl, reference, !!styleReference);
     const evidence = [room.description, room.evidence?.map((item) => `${item.type}: ${item.detail}`).join('；'), room.adjacentTo?.length ? `相邻空间：${room.adjacentTo.join('、')}` : '', room.confidence !== null && room.confidence !== undefined ? `识别置信度：${Math.round(room.confidence * 100)}%` : ''].filter(Boolean).join('；');
-    const roomPrompt = `${common}本张只生成“${room.name}”这一个明确空间${room.suggestedName ? `（识别候选为${room.suggestedName}，功能尚未确认，按可见布局保守表达）` : ''}。第一张图用于确认该空间在全屋中的位置、方向和相邻关系，第二张图（如有）用于确认该空间原始墙体、门窗、固定设施和空间比例。不得生成全屋图、户型图、拼图或其他房间。不得新增、删除、移动或合并墙体、门窗和房间；不得生成楼梯、夹层、台阶、挑空、错层或高差；不得出现第二个目标空间、第二张床位区域、额外门洞或额外窗户；不得改变房间长宽比例和门窗开口位置。家具只能放入目标房间可用区域，不得穿过墙体、门洞或窗户。房间证据包：${evidence}。镜头为人在房间内部的室内摄影视角，视线高度约 1.5 米，自然广角不过度变形；清楚表现目标房间的墙面、地面、门窗、固定设施及合适家具。不得把相邻客餐厅合并；客厅突出沙发与电视主墙，餐厅突出餐桌椅，卧室突出床及床头背景，厨房突出橱柜与操作台，卫生间突出洁具与淋浴区。不得臆造证据包没有支持的门窗和固定结构。`;
+    const roomPrompt = `${references.prompt}\n${common}本张只生成“${room.name}”这一个明确空间${room.suggestedName ? `（识别候选为${room.suggestedName}，功能尚未确认，按可见布局保守表达）` : ''}。按上述图片角色同时核对完整户型、目标房间局部结构和鸟瞰布局。不得生成全屋图、户型图、拼图或其他房间。不得新增、删除、移动或合并墙体、门窗和房间；不得生成楼梯、夹层、台阶、挑空、错层或高差；不得出现第二个目标空间、第二张床位区域、额外门洞或额外窗户；不得改变房间长宽比例和门窗开口位置。家具只能放入目标房间可用区域，不得穿过墙体、门洞或窗户。房间证据包：${evidence}。镜头为人在房间内部的室内摄影视角，视线高度约 1.5 米，自然广角不过度变形；清楚表现目标房间的墙面、地面、门窗、固定设施及合适家具。不得把相邻客餐厅合并；客厅突出沙发与电视主墙，餐厅突出餐桌椅，卧室突出床及床头背景，厨房突出橱柜与操作台，卫生间突出洁具与淋浴区。不得臆造证据包没有支持的门窗和固定结构。`;
     try {
       const generated = await generateReviewedImage(
-        correction => edit(config, roomImages, [roomPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'room-image' }, styleReference),
+        correction => edit(config, references.images, [roomPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'room-image' }, styleReference, references.names),
         candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${room.name}。证据：${evidence}`, context, reference),
         stage => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'room-correction' : 'room-review', message: stage === 'correct' ? `正在纠正${room.name}的明显结构错误（1/1）。` : `正在复核${room.name}效果图。` }),
       );
