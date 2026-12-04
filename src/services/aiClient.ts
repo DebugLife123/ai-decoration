@@ -130,7 +130,6 @@ export async function resumeGenerationJob(jobId: string, previous: Partial<Floor
 }
 
 async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgress?: (job: GenerationJob) => void, previousRooms: RoomGeneration[] = [], previousCover = '', waitForReconnect?: ReconnectWait, previous: Partial<FloorPlanGeneration> = {}): Promise<FloorPlanGeneration & { warning?: string; jobId: string }> {
-  const startedAt = Date.now();
   let reconnectNow = false;
   let consecutiveErrors = 0;
   let notFoundSince: number | null = null;
@@ -142,7 +141,8 @@ async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgr
   let selectedRooms = previous.selectedRooms;
   let analysis = initialAnalysis;
   const rooms: RoomGeneration[] = [...previousRooms];
-  while (Date.now() - startedAt < 30 * 60 * 1000) {
+  // Long-running jobs finish on gateway status, not a client-side elapsed-time limit.
+  while (true) {
     if (!reconnectNow) await new Promise((resolve) => window.setTimeout(resolve, 2000));
     reconnectNow = false;
     let job: GenerationJob;
@@ -186,5 +186,4 @@ async function pollGenerationJob(jobId: string, initialAnalysis: string, onProgr
       throw new Error(`${job.error || '生成失败，请稍后重试。'}（任务编号：${job.requestId}）`);
     }
   }
-  throw new Error(`生成任务等待超过 30 分钟，请记录任务编号 ${jobId} 并联系管理员排查。`);
 }

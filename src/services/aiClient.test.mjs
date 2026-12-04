@@ -111,3 +111,43 @@ test('resuming a task tolerates a temporary not-found while the gateway register
     globalThis.window = originalWindow;
   }
 });
+
+
+test('generation keeps polling beyond thirty minutes and preserves received images', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalNow = Date.now;
+  let now = originalNow();
+  let polls = 0;
+  const cursors = [];
+  Date.now = () => now;
+  globalThis.window = { setTimeout: (callback) => setTimeout(callback, 0) };
+  globalThis.fetch = async (url) => {
+    polls += 1;
+    assert.ok(polls <= 3, 'polling must stop after completion');
+    const query = new URL(url, 'http://localhost').searchParams;
+    cursors.push([query.get('afterRooms'), query.get('includeCover')]);
+    now += 16 * 60 * 1000;
+    return Response.json({
+      id: 'long-job', requestId: 'long-request',
+      status: polls === 3 ? 'completed' : 'running',
+      stage: polls === 3 ? 'completed' : 'room-generation', message: '',
+      completedRooms: polls === 3 ? 2 : 1, totalRooms: 2,
+      ...(polls === 1 ? { cover: 'cover-image' } : {}),
+      rooms: polls === 1 ? [{ name: '客厅', imageUrl: 'living-image', description: '' }]
+        : polls === 3 ? [{ name: '卧室', imageUrl: 'bedroom-image', description: '' }] : [],
+    });
+  };
+  try {
+    const result = await resumeGenerationJob('long-job');
+    assert.equal(polls, 3);
+    assert.equal(result.jobId, 'long-job');
+    assert.equal(result.cover, 'cover-image');
+    assert.deepEqual(result.rooms.map(room => room.imageUrl), ['living-image', 'bedroom-image']);
+    assert.deepEqual(cursors, [['0', '1'], ['1', '0'], ['1', '0']]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    Date.now = originalNow;
+  }
+});
