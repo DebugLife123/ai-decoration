@@ -484,7 +484,8 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
   const generatedRooms = await mapConcurrent(selectedRooms, 2, async (room) => {
     updateGenerationJobIfPresent(job, { stage: 'room-generation', message: `正在生成${room.name}效果图（已完成 ${job?.completedRooms || 0}/${selectedRooms.length}）。` });
     const reference = request.roomReferenceImages?.find((item) => item.name === room.name)?.image;
-    const roomImages = reference ? [request.floorPlan!, reference] : [request.floorPlan!];
+    // Always use this task's final overview, regardless of its review status; retries reuse job.cover.
+    const roomImages = [request.floorPlan!, ...(reference ? [reference] : []), cover.imageUrl];
     const evidence = [room.description, room.evidence?.map((item) => `${item.type}: ${item.detail}`).join('；'), room.adjacentTo?.length ? `相邻空间：${room.adjacentTo.join('、')}` : '', room.confidence !== null && room.confidence !== undefined ? `识别置信度：${Math.round(room.confidence * 100)}%` : ''].filter(Boolean).join('；');
     const roomPrompt = `${common}本张只生成“${room.name}”这一个明确空间${room.suggestedName ? `（识别候选为${room.suggestedName}，功能尚未确认，按可见布局保守表达）` : ''}。第一张图用于确认该空间在全屋中的位置、方向和相邻关系，第二张图（如有）用于确认该空间原始墙体、门窗、固定设施和空间比例。不得生成全屋图、户型图、拼图或其他房间。不得新增、删除、移动或合并墙体、门窗和房间；不得生成楼梯、夹层、台阶、挑空、错层或高差；不得出现第二个目标空间、第二张床位区域、额外门洞或额外窗户；不得改变房间长宽比例和门窗开口位置。家具只能放入目标房间可用区域，不得穿过墙体、门洞或窗户。房间证据包：${evidence}。镜头为人在房间内部的室内摄影视角，视线高度约 1.5 米，自然广角不过度变形；清楚表现目标房间的墙面、地面、门窗、固定设施及合适家具。不得把相邻客餐厅合并；客厅突出沙发与电视主墙，餐厅突出餐桌椅，卧室突出床及床头背景，厨房突出橱柜与操作台，卫生间突出洁具与淋浴区。不得臆造证据包没有支持的门窗和固定结构。`;
     try {

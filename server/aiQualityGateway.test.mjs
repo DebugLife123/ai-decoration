@@ -18,7 +18,7 @@ async function scenario(statuses, work){
    const prompt=String(init.body.get('prompt'));
    const kind=init.body.has('mask')?'edit':prompt.includes('本张只生成“客厅”')?'room':'cover';
    const index=counters[kind]=(counters[kind]||0)+1;
-   calls.push({kind,prompt});const b64=Buffer.from(`${kind}-${index}`).toString('base64');assets.set(`data:image/png;base64,${b64}`,kind);
+   calls.push({kind,prompt,images:await Promise.all(init.body.getAll('image[]').map(async file=>({name:file.name,text:await file.text()})))});const b64=Buffer.from(`${kind}-${index}`).toString('base64');assets.set(`data:image/png;base64,${b64}`,kind);
    return response({data:[{b64_json:b64}]});
   }
   if(path.endsWith('/chat/completions')){
@@ -104,5 +104,15 @@ test('默认按已识别空间逐一出图，包含厨卫餐厅阳台，不生�
   assert.equal(calls.length,9);
   for(const name of names.filter(name=>name!=='玄关'))assert.equal(calls.filter(call=>call.prompt.includes(`本张只生成“${name}”`)).length,1,name);
   assert.ok(!calls.some(call=>call.prompt.includes('本张只生成“玄关”')));
+ });
+});
+
+test('房间图始终携带本任务鸟瞰，不以复核状态决定是否采用',async()=>{
+ for(const state of ['pass','unknown','fail']) await scenario({cover:[state,state,state]},async({base,calls})=>{
+  const job=await generate(base);const overview=Buffer.from(job.cover.split(',')[1],'base64').toString();
+  for(const call of calls.filter(c=>c.kind==='room')) {
+   assert.equal(call.images[0].text,'hello');assert.equal(call.images.filter(i=>i.name!=='style-reference.jpg').at(-1).text,overview);
+  }
+  assert.ok(calls.some(c=>c.kind==='room'));
  });
 });
