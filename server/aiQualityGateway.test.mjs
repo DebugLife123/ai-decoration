@@ -25,8 +25,9 @@ async function scenario(statuses, work){
    const body=JSON.parse(init.body);const content=body.messages[0].content;const kind=assets.get(content[1].image_url.url);
    assert.ok(kind,'review first image is the generated candidate');assert.equal(content[2].image_url.url,image);
    assert.equal(content[1].image_url.detail,'high');assert.match(content[0].text,/图片1是待验收效果图/);
+   if(kind==='room'){assert.ok(content.at(-1).image_url.url.includes('base64,'));assert.equal(assets.get(content.at(-1).image_url.url),'cover');assert.match(content[0].text,/同等重要/);assert.match(content[0].text,/先统一依据/);}
    const n=reviews.filter(r=>r===kind).length;reviews.push(kind);const status=statuses[kind]?.[n]||'pass';
-   const result=status==='malformed'?{status:'pass'}:{checks:['space','walls','openings','connections'].map(key=>({key,status,evidence:`${kind} 对照原图的${key}依据`})),note:'test review'};
+   const result=status==='malformed'?{status:'pass'}:{checks:['space','walls','openings','connections'].map(key=>({key,status,evidence:`${kind} 对照原图的${key}依据`,location:'右侧门洞',source:'both',suggestion:'核对门洞与走廊的连通，保留其他墙面'})),note:'test review'};
    return response({choices:[{message:{content:JSON.stringify(result)}}]});
   }
   throw Error(`Unexpected request: ${path}`);
@@ -46,6 +47,7 @@ test('cover and room each correct once; only final outputs are billed and checkp
  await scenario({cover:['fail','pass'],room:['fail','pass']},async({base,calls,reviews,settlements})=>{
   const job=await generate(base);assert.equal(job.status,'completed');assert.equal(job.coverReview.correctionAttempts,1);assert.equal(job.rooms[0].review.correctionAttempts,1);
   assert.deepEqual(calls.map(c=>c.kind),['cover','cover','room','room']);assert.equal(reviews.length,4);
+  assert.match(job.rooms[0].review.referenceOverviewHash,/^[a-f0-9]{64}$/);assert.equal(job.rooms[0].review.checks[0].location,'右侧门洞');assert.equal(job.rooms[0].review.checks[0].source,'both');
   assert.deepEqual(job.identifiedRooms,rooms);assert.deepEqual(job.selectedRooms,['客厅']);
   await delay(20);assert.equal(settlements.length,1);assert.equal(settlements[0].consumed,200);
  });

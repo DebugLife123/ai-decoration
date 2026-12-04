@@ -1,7 +1,7 @@
 /** Review belongs to one immutable image/version. Missing and legacy reviews fail closed. */
 export const reviewKeys = ['space', 'walls', 'openings', 'connections'] as const;
 export type ReviewKey = typeof reviewKeys[number];
-export type StructureCheck = { key: ReviewKey; status: 'pass' | 'fail' | 'unknown'; evidence: string };
+export type StructureCheck = { key: ReviewKey; status: 'pass' | 'fail' | 'unknown'; evidence: string; location?: string; suggestion?: string; source?: 'floorplan' | 'overview' | 'both' };
 export type StructureReview = {
   status: 'pass' | 'check' | 'unverified';
   note: string;
@@ -11,6 +11,8 @@ export type StructureReview = {
   correctionAttempts?: number;
   originalIssues?: string[];
   confirmedAt?: string;
+  referenceOverviewHash?: string;
+  promptVersion?: string;
 };
 export const reviewLabels: Record<ReviewKey, string> = { space: '目标空间与房间分隔', walls: '可见墙体与新增结构', openings: '可见门洞与门窗', connections: '主要空间连接' };
 export function unknownReview(note = '复核不可用，请对照原图确认。'): StructureReview {
@@ -24,7 +26,10 @@ export function normalizeReview(value: unknown): StructureReview {
     const matches = Array.isArray(raw.checks) ? raw.checks.filter(c => c && c.key === key) : [];
     const item = matches.length === 1 ? matches[0] : null;
     const valid = item && ['pass', 'fail', 'unknown'].includes(item.status) && typeof item.evidence === 'string' && item.evidence.trim();
-    return { key, status: valid ? item.status : 'unknown', evidence: valid ? item.evidence.slice(0, 600) : '缺少可核验的结论或证据。' } as StructureCheck;
+    return { key, status: valid ? item.status : 'unknown', evidence: valid ? item.evidence.slice(0, 600) : '缺少可核验的结论或证据。',
+      ...(valid ? { location: typeof item.location === 'string' ? item.location.slice(0, 180) : undefined,
+        suggestion: typeof item.suggestion === 'string' ? item.suggestion.slice(0, 400) : undefined,
+        source: ['floorplan', 'overview', 'both'].includes(item.source) ? item.source : undefined } : {}) } as StructureCheck;
   });
   const status = checks.some(c => c.status === 'fail') ? 'check' : checks.some(c => c.status === 'unknown') ? 'unverified' : 'pass';
   return { schemaVersion: 1, status, checks, checkedAt: new Date().toISOString(), correctionAttempts: 0,

@@ -412,18 +412,20 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   return { ...result, model: config.imageModel };
 }
 
-export async function reviewStructureImage(config: GatewayConfig, image: string, floorPlan: string | undefined, subject: string, context: AiCallContext = {}, roomCrop?: string): Promise<StructureReview> {
+export async function reviewStructureImage(config: GatewayConfig, image: string, floorPlan: string | undefined, subject: string, context: AiCallContext = {}, roomCrop?: string, overview?: string): Promise<StructureReview> {
   if (!floorPlan) return unknownReview('缺少原始户型依据，需人工对照确认。');
   try {
     const payload = await callApi(config, '/chat/completions', { method: 'POST', body: JSON.stringify({
       model: config.visionModel, temperature: 0, messages: [{ role: 'user', content: [
-        { type: 'text', text: `你在核验概念设计的明显结构错误，不做施工精度验收，也不评价审美。图片1是待验收效果图；图片2是唯一原始户型结构依据；图片3（如果提供）是目标房间的原图裁剪。${subject}。逐项核对：space=目标空间、房间分隔是否明显错配或被合并；walls=可见墙体是否明显改变、是否凭空增加楼梯/夹层/高差；openings=可见门洞和门窗是否明显错位、增加或缺失；connections=主要空间连接是否明显与原图冲突（相邻不等于连通）。仅在原图有明确证据且效果图可见时判fail，必须指出两图的具体矛盾。视角外、遮挡、图纸模糊或证据不足判unknown，不能当作缺失或擅自判pass；轻微尺度、家具和装饰差异不判fail。只输出JSON：{"checks":[{"key":"space","status":"pass|fail|unknown","evidence":"原图和效果图对照依据"},{"key":"walls","status":"pass|fail|unknown","evidence":"依据"},{"key":"openings","status":"pass|fail|unknown","evidence":"依据"},{"key":"connections","status":"pass|fail|unknown","evidence":"依据"}],"note":"简短总结"}。` },
+        { type: 'text', text: `你在核验概念设计的明显结构错误，不做施工精度验收，也不评价审美。图片1是待验收效果图；图片2是原始户型结构依据。${roomCrop ? '图片3是目标房间的原图裁剪。' : ''}${overview ? `图片${roomCrop ? 4 : 3}是本任务全屋鸟瞰，与原始户型是同等重要的空间布局结构依据，必须分别核对并同时满足；重点核对该房间在鸟瞰中的墙体布局、门洞通向哪个空间、邻接是否被错误打通或合并，不得把两图之间的结构冲突当通过。发现两份依据明确冲突时判对应项fail，source填both，并提出先统一依据的建议；不得自行选择一份来宣布另一份正确。鸟瞰的剖切、去顶仅是展示手段，不代表实际缺墙。` : ''}${subject}。逐项核对：space=目标空间、房间分隔是否明显错配或被合并；walls=可见墙体是否明显改变、是否凭空增加楼梯/夹层/高差；openings=可见门洞和门窗是否明显错位、增加或缺失；connections=主要空间连接是否明显与原图冲突（相邻不等于连通）。仅在参考依据有明确证据且对应结构可见时判fail，必须指出对应图片和具体位置的矛盾。视角外、遮挡、图纸模糊或证据不足判unknown，不能当作缺失或擅自判pass；轻微尺度、家具和装饰差异不判fail。只输出JSON：{"checks":[{"key":"space","status":"pass|fail|unknown","evidence":"户型/鸟瞰与效果图的具体对照依据","location":"图中可定位的问题区域","source":"floorplan|overview|both","suggestion":"具体修改动作；无法核验时给出补充查看或人工核对建议，不编造结构"},{"key":"walls","status":"pass|fail|unknown","evidence":"依据"},{"key":"openings","status":"pass|fail|unknown","evidence":"依据"},{"key":"connections","status":"pass|fail|unknown","evidence":"依据"}],"note":"简短总结"}。` },
         { type: 'image_url', image_url: { url: image, detail: 'high' } },
         { type: 'image_url', image_url: { url: floorPlan, detail: 'high' } },
         ...(roomCrop ? [{ type: 'image_url', image_url: { url: roomCrop, detail: 'high' } }] : []),
+        ...(overview ? [{ type: 'image_url', image_url: { url: overview, detail: 'high' } }] : []),
       ] }] }),
     }, { ...context, operation: context.operation || 'whole-home-generation', stage: 'room-review', model: config.visionModel });
-    return normalizeReview(JSON.parse(textFrom(payload).replace(/^```json\s*/i, '').replace(/```$/i, '').trim()));
+    return { ...normalizeReview(JSON.parse(textFrom(payload).replace(/^```json\s*/i, '').replace(/```$/i, '').trim())),
+      ...(overview ? { referenceOverviewHash: createHash('sha256').update(overview).digest('hex') } : {}), promptVersion: 'dual-reference-v1' };
   } catch { return unknownReview(); }
 }
 
@@ -492,7 +494,7 @@ async function floorPlanFlow(config: GatewayConfig, request: GenerateRequest, jo
     try {
       const generated = await generateReviewedImage(
         correction => edit(config, references.images, [roomPrompt, correction].filter(Boolean).join('\n'), { ...context, stage: 'room-image' }, styleReference, references.names),
-        candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${room.name}。证据：${evidence}`, context, reference),
+        candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${room.name}。证据：${evidence}`, context, reference, cover.imageUrl),
         stage => updateGenerationJobIfPresent(job, { stage: stage === 'correct' ? 'room-correction' : 'room-review', message: stage === 'correct' ? `正在纠正${room.name}的明显结构错误（1/1）。` : `正在复核${room.name}效果图。` }),
       );
       const result = { ...room, ...generated };
