@@ -6,7 +6,7 @@ import { reportAvailability } from '../features/conceptReport/availability';
 import { scopeDraftKey, loadScopeDraft, saveScopeDraft, clearScopeDraft } from '../features/conceptReport/scopeDraft';
 import ConceptReport from '../features/conceptReport/ConceptReport';
 import { defaultRenderRooms, validProjectName, roomKind } from '../features/conceptReport/scope';
-import { hasStructureError, reportQuality, type StructureReview } from '../features/designQuality/structureReview';
+import { reportQuality, type StructureReview } from '../features/designQuality/structureReview';
 import { catalogDirections } from '../features/styleLibrary/catalogDirections';
 import { readImage, takeInspirationPlan, type PlanImageMeta } from '../services/inspirationPlan';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
@@ -846,7 +846,6 @@ export default function WorkspacePage() {
     setMessage('');
   };
   const saveRoomVersion = async (version: RoomImageVersion, index: number, restore = false) => {
-    if (hasStructureError(version.review)) throw new Error('该版本存在明确结构错误，请修改后重新复核。');
     if (!activeHistoryId) throw new Error('当前方案记录尚未就绪，请重新打开方案后再编辑。');
     const record = history.find((item) => item.id === activeHistoryId);
     if (!record) throw new Error('未找到当前方案记录，未修改原图。');

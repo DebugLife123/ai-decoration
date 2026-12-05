@@ -30,7 +30,7 @@ async function newPage(){
  });
  await context.route('**/api/ai/public-space-analysis',route=>route.fulfill({json:{imageUrl:'data:image/png;base64,'+Buffer.concat([png,Buffer.from('analysis')]).toString('base64')}}));
  await context.route('**/api/ai/annotate-floorplan',route=>route.fulfill({json:{imageUrl:candidateImage}}));
- await context.route('**/api/ai/edit-room-image',async route=>{const body=route.request().postDataJSON();assert.ok(body.floorPlan?.startsWith('data:image/'),'edit includes original floorplan');assert.equal(body.room.name,body.editMode==='advice'?'卧室':'客厅');if(body.editMode==='advice')assert.equal(body.mask,undefined);else assert.ok(body.mask);assert.ok(body.overview?.startsWith('data:image/'),'edit includes this project’s overview');return route.fulfill({json:{imageUrl:candidateImage,model:'mock',review:editReview}});});
+ await context.route('**/api/ai/edit-room-image',async route=>{const body=route.request().postDataJSON();assert.ok(body.floorPlan?.startsWith('data:image/'),'edit includes original floorplan');assert.equal(body.room.name,body.roomName);if(body.editMode==='advice')assert.equal(body.mask,undefined);else assert.ok(body.mask);assert.ok(body.overview?.startsWith('data:image/'),'edit includes this project’s overview');return route.fulfill({json:{imageUrl:candidateImage,model:'mock',review:editReview}});});
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));return page;
 }
 async function selectRoom(page,name){await page.getByRole('button',{name:`${name} · 已出图`,exact:true}).click();}
@@ -62,7 +62,7 @@ try {
  assert.doesNotMatch(await page.locator('.concept-report').innerText(),/结构复核|结构不合格|待确认|自动复核意见/);
  assert.equal(project.versions[0].images.find(i=>i.title==='厨房').review.confirmedAt,undefined);
  await page.getByRole('button',{name:'返回工作台'}).click();
- editReview=review('fail');await edit(page);assert.equal(await page.getByRole('button',{name:'采用此版本',exact:true}).isEnabled(),false);await page.getByRole('button',{name:'关闭编辑器'}).click();
+ editReview=review('fail');await edit(page);assert.equal(await page.getByRole('button',{name:'采用此版本',exact:true}).isEnabled(),true);assert.equal(await page.locator('.room-editor-error').count(),0);await page.getByText('AI 复核仍有修改建议，可查看后决定是否采用。',{exact:true}).waitFor();await page.getByRole('button',{name:'关闭编辑器'}).click();
  editReview=unknownReview('编辑后需重新确认');await edit(page);rejectUpload=true;await page.getByRole('button',{name:'采用此版本',exact:true}).click();await page.getByText('测试：资产上传失败',{exact:true}).waitFor();assert.equal(project.versions[0].images.find(i=>i.title==='客厅').review.status,'pass');
  await page.getByRole('button',{name:'采用此版本',exact:true}).click();await page.getByRole('button',{name:'生成编辑候选'}).waitFor();await page.getByRole('button',{name:'关闭编辑器'}).click();
  assert.equal(project.versions[0].images.find(i=>i.title==='客厅').review.status,'unverified');assert.equal(project.versions[0].images.find(i=>i.title==='客厅').versions.length,2);
@@ -85,5 +85,29 @@ try {
  assert.equal(project.versions[0].images.find(i=>i.title==='卧室').versions.length,2);
  await page.context().close();page=await newPage();await page.goto(url);await selectRoom(page,'卧室');
  assert.equal(await page.locator('.desk-image-advice').count(),0);
- assert.deepEqual(errors,[]);console.log('PASS: unmasked advice generation, manual adoption, cross-session advice version history, mobile advice editor, concept report without confirmation, internal reviews preserved without visible review labels, cross-session persistence, edit rejection, failed upload safety, edit review invalidation, version restore, mobile layout, incremental task recovery.');
+ // A rejected review must not block adoption, restoration, or cross-session persistence.
+ editReview={...review('fail'),manualAttention:true,reviewAttempts:3,correctionAttempts:2};
+ await edit(page);await page.getByRole('button',{name:'采用此版本',exact:true}).click();
+ await page.getByRole('button',{name:'生成编辑候选'}).waitFor();
+ const adopted=project.versions[0].images.find(i=>i.title==='客厅');
+ assert.equal(adopted.review.status,'check');assert.equal(adopted.review.confirmedAt,undefined);assert.equal(adopted.versions.length,3);
+ const adoptedId=adopted.currentVersionId;
+ await page.locator('.room-editor-history article').last().getByRole('button',{name:'恢复',exact:true}).click();
+ await page.waitForFunction(()=>!document.querySelector('.room-editor-error') && document.querySelectorAll('.room-editor-history button:disabled').length===0);
+ assert.equal(project.versions[0].images.find(i=>i.title==='客厅').review.status,'pass');
+ await page.locator('.room-editor-history article').first().getByRole('button',{name:'恢复',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('.room-editor-history article strong')?.textContent==='当前采用版本');
+ assert.equal(project.versions[0].images.find(i=>i.title==='客厅').currentVersionId,adoptedId);
+ assert.equal(project.versions[0].images.find(i=>i.title==='客厅').review.status,'check');
+ await page.context().close();page=await newPage();await page.goto(url);await selectRoom(page,'客厅');
+ await page.getByRole('button',{name:'局部编辑',exact:true}).click();
+ assert.equal(await page.locator('.room-editor-history article').count(),3);
+ assert.equal(project.versions[0].images.find(i=>i.title==='客厅').review.status,'check');
+ await page.getByRole('button',{name:'关闭编辑器'}).click();
+ await page.locator('.desk-image-advice summary').click();await page.getByRole('button',{name:'按建议改图'}).click();
+ await page.getByRole('button',{name:'按建议生成候选'}).click();await page.getByRole('button',{name:'采用此版本',exact:true}).click();
+ await page.getByRole('button',{name:'按建议生成候选'}).waitFor();
+ assert.equal(project.versions[0].images.find(i=>i.title==='客厅').review.status,'check');
+ assert.equal(project.versions[0].images.find(i=>i.title==='客厅').versions.length,4);
+ assert.deepEqual(errors,[]);console.log('PASS: unmasked advice generation, manual adoption, cross-session advice version history, mobile advice editor, concept report without confirmation, internal reviews preserved without visible review labels, cross-session persistence, non-blocking failed-review adoption and restoration, failed upload safety, edit review invalidation, version restore, mobile layout, incremental task recovery.');
 } catch (error) { console.error('Browser errors:',errors); for (const context of browser?.contexts() || []) for (const page of context.pages()) { await page.screenshot({path:resolve(out,'failure.png'),fullPage:true}).catch(()=>{}); console.error((await page.locator('body').innerText()).slice(0,2000)); } throw error; } finally {await browser?.close();await vite.close();}
