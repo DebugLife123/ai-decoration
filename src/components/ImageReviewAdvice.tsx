@@ -24,13 +24,13 @@ export default function ImageReviewAdvice({ name, review, onEdit }: { name: stri
         <p><b>{issue.status === 'fail' ? '怎么改：' : '怎么核对：'}</b>{issue.suggestion}</p>
       </li>)}</ul>}
       {prompt && <div className="desk-advice-prompt">
-        <label>改图提示词<textarea rows={4} readOnly value={prompt} onFocus={event => event.currentTarget.select()} /></label>
+        <label>修改建议<textarea rows={4} readOnly value={prompt} onFocus={event => event.currentTarget.select()} /></label>
         <div className="desk-advice-actions">
           <button type="button" onClick={async () => {
             try { await navigator.clipboard.writeText(prompt); setCopyStatus('已复制'); }
             catch { setCopyStatus('未能自动复制，可选中上方提示词手动复制。'); }
-          }}><Clipboard size={15} aria-hidden="true" />复制提示词</button>
-          {onEdit && <button type="button" onClick={() => onEdit(prompt)}>带入局部编辑</button>}
+          }}><Clipboard size={15} aria-hidden="true" />复制修改建议</button>
+          {onEdit && <button type="button" onClick={() => onEdit(prompt)}>按建议改图</button>}
           <span role="status">{copyStatus}</span>
         </div>
       </div>}

@@ -151,3 +151,22 @@ test('generation keeps polling beyond thirty minutes and preserves received imag
     Date.now = originalNow;
   }
 });
+
+
+test('advice editing sends semantic instructions and references without a mask', async () => {
+  const originalFetch = globalThis.fetch;
+  let body;
+  globalThis.fetch = async (_url, options) => {
+    body = JSON.parse(options.body);
+    return Response.json({ imageUrl: 'candidate', model: 'test' });
+  };
+  try {
+    const image = 'data:image/png;base64,aGVsbG8=';
+    await editRoomImage({image, editMode:'advice', instruction:'依据原始户型图修正阳台', roomName:'阳台2', style:'modern', floorPlan:image, overview:image, roomCrop:image});
+    assert.equal(body.editMode,'advice');
+    assert.equal(Object.hasOwn(body,'mask'),false);
+    assert.equal(body.roomCrop,image);
+    assert.equal(body.floorPlan,image);
+    assert.equal(body.overview,image);
+  } finally { globalThis.fetch = originalFetch; }
+});

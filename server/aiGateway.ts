@@ -1,3 +1,4 @@
+import { describeReviewReferences } from '../src/features/designQuality/reviewReferences.ts';
 import { roomReferences } from './roomReferences.ts';
 import { planRoutes } from '../src/features/conceptReport/planAnalysis.ts';
 import { createHash } from 'node:crypto';
@@ -24,7 +25,7 @@ type IdentifiedRoom = { id?: string; name: string; description: string; suggeste
 type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: number; sentHeight: number; sourceBytes: number };
 type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
 type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
-type RoomImageEditRequest = { image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string };
+type RoomImageEditRequest = { editMode?: 'local' | 'advice'; image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string };
 type ImageResult = { imageUrl: string };
 type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; maxAttempts?: number };
 type GenerationJob = {
@@ -386,20 +387,26 @@ export async function generatePlanAnnotation(config: GatewayConfig, floorPlan: s
 
 async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEditRequest, context: AiCallContext = {}) {
   const { image, mask, instruction, roomName, style } = request;
-  if (!image || !mask || !instruction?.trim() || !roomName?.trim()) throw new Error('局部编辑请求缺少图片、选区或修改要求。');
+  const adviceMode = request.editMode === 'advice';
+  if (request.editMode && !['local', 'advice'].includes(request.editMode)) throw new Error('改图模式无效。');
+  if (adviceMode && (!request.floorPlan || !request.overview)) throw new Error('按建议改图需要原始户型图和全屋鸟瞰，请重新打开完整方案后重试。');
+  if (!image || (!adviceMode && !mask) || !instruction?.trim() || !roomName?.trim()) throw new Error('局部编辑请求缺少图片、选区或修改要求。');
   if (instruction.length > 600) throw new Error('修改要求不能超过 600 个字符。');
   if (!/^data:image\/(png|jpeg|webp);base64,/.test(image)) throw new Error('原图格式不支持，请使用 PNG、JPG 或 WEBP 图片。');
-  if (!/^data:image\/png;base64,/.test(mask)) throw new Error('选区遮罩格式无效，请重新涂抹选区。');
+  if (!adviceMode && !/^data:image\/png;base64,/.test(mask || '')) throw new Error('选区遮罩格式无效，请重新涂抹选区。');
   const imageSize = Buffer.from(image.slice(image.indexOf(',') + 1), 'base64').byteLength;
-  const maskSize = Buffer.from(mask.slice(mask.indexOf(',') + 1), 'base64').byteLength;
+  const maskSize = !adviceMode && mask ? Buffer.from(mask.slice(mask.indexOf(',') + 1), 'base64').byteLength : 0;
   if (imageSize > 12 * 1024 * 1024 || maskSize > 8 * 1024 * 1024) throw new Error('图片或选区过大，请缩小图片后重试。');
   const form = new FormData();
   form.append('model', config.imageModel);
   const references = request.floorPlan && request.overview ? roomReferences(request.floorPlan, request.overview, request.roomCrop, false, 1) : undefined;
   const referenceBytes = references?.images.reduce((total, source) => total + imageByteLength(source), 0) ?? 0;
   if (referenceBytes > 24 * 1024 * 1024) throw new Error('结构参考图片过大，请重新打开或缩小图片后重试。');
-  const referencePrompt = references ? `图片1是被编辑的空间效果图，遮罩仅作用于图片1。其后的图片依次是参考图：\n${references.prompt}` : '';
-  form.append('prompt', `${referencePrompt}\n仅修改“${roomName.trim()}”中用户遮罩选中的区域。用户要求：${instruction.trim()}。整体设计风格：${style || '沿用原图'}。严格保持未遮罩区域、镜头视角、透视和整体光照不变；选区内只有在请求明确要求且有结构参考支持时才修正布局、墙体或门窗。仅允许选区边缘必要的自然融合。`);
+  const referencePrompt = references ? `图片1是被编辑的空间效果图。${adviceMode ? '本次按修改建议改图，不使用选区遮罩。' : '遮罩仅作用于图片1。'}其后的图片依次是参考图：\n${references.prompt}` : '';
+  const editScope = adviceMode
+    ? `根据修改要求修正“${roomName.trim()}”的当前效果图，允许调整与问题相关的结构及相邻区域，不受局部选区限制。保留无关区域的设计、材质和整体风格，尽量保持镜头视角与光照。先核对参考依据；参考冲突或证据不足时，不擅自新增门窗、拆墙或打通空间。只输出当前空间修改后的效果图。`
+    : `仅修改“${roomName.trim()}”中用户遮罩选中的区域。严格保持未遮罩区域、镜头视角、透视和整体光照不变；选区内只有在请求明确要求且有结构参考支持时才修正布局、墙体或门窗。仅允许选区边缘必要的自然融合。`;
+  form.append('prompt', `${referencePrompt}\n${editScope}用户要求：${instruction.trim()}。整体设计风格：${style || '沿用原图'}。`);
   form.append('n', '1');
   form.append('size', '1024x1024');
   form.append('response_format', 'b64_json');
@@ -411,11 +418,11 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   };
   appendSource(image, 'room-image');
   references?.images.forEach((source, index) => appendSource(source, references.names[index]));
-  form.append('mask', imageBlob(mask), 'mask.png');
+  if (!adviceMode && mask) form.append('mask', imageBlob(mask), 'mask.png');
   const basePrompt = String(form.get('prompt'));
   const result = await generateReviewedImage(async correction => {
     form.set('prompt', [basePrompt, correction].filter(Boolean).join('\n'));
-    const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
+    const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: adviceMode ? 'advice-image-edit' : 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
     const imageUrl = imageFrom(payload);
     if (!imageUrl) throw new Error('图片编辑接口没有返回图片。');
     return { imageUrl };
@@ -428,14 +435,14 @@ export async function reviewStructureImage(config: GatewayConfig, image: string,
   try {
     const payload = await callApi(config, '/chat/completions', { method: 'POST', body: JSON.stringify({
       model: config.visionModel, temperature: 0, messages: [{ role: 'user', content: [
-        { type: 'text', text: `你在核验概念设计的明显结构错误，不做施工精度验收，也不评价审美。图片1是待验收效果图；图片2是原始户型结构依据。${roomCrop ? '图片3是目标房间的原图裁剪。' : ''}${overview ? `图片${roomCrop ? 4 : 3}是本任务全屋鸟瞰，与原始户型是同等重要的空间布局结构依据，必须分别核对并同时满足；重点核对该房间在鸟瞰中的墙体布局、门洞通向哪个空间、邻接是否被错误打通或合并，不得把两图之间的结构冲突当通过。发现两份依据明确冲突时判对应项fail，source填both，并提出先统一依据的建议；不得自行选择一份来宣布另一份正确。鸟瞰的剖切、去顶仅是展示手段，不代表实际缺墙。` : ''}${subject}。逐项核对：space=目标空间、房间分隔是否明显错配或被合并；walls=可见墙体是否明显改变、是否凭空增加楼梯/夹层/高差；openings=可见门洞和门窗是否明显错位、增加或缺失；connections=主要空间连接是否明显与原图冲突（相邻不等于连通）。仅在参考依据有明确证据且对应结构可见时判fail，必须指出对应图片和具体位置的矛盾。视角外、遮挡、图纸模糊或证据不足判unknown，不能当作缺失或擅自判pass；轻微尺度、家具和装饰差异不判fail。只输出JSON：{"checks":[{"key":"space","status":"pass|fail|unknown","evidence":"户型/鸟瞰与效果图的具体对照依据","location":"图中可定位的问题区域","source":"floorplan|overview|both","suggestion":"具体修改动作；无法核验时给出补充查看或人工核对建议，不编造结构"},{"key":"walls","status":"pass|fail|unknown","evidence":"依据"},{"key":"openings","status":"pass|fail|unknown","evidence":"依据"},{"key":"connections","status":"pass|fail|unknown","evidence":"依据"}],"note":"简短总结"}。` },
+        { type: 'text', text: `你在核验概念设计的明显结构错误，不做施工精度验收，也不评价审美。图片1是待验收效果图；图片2是原始户型结构依据。${roomCrop ? '图片3是目标房间的原图裁剪。' : ''}${overview ? `图片${roomCrop ? 4 : 3}是本任务全屋鸟瞰，与原始户型是同等重要的空间布局结构依据，必须分别核对并同时满足；重点核对该房间在鸟瞰中的墙体布局、门洞通向哪个空间、邻接是否被错误打通或合并，不得把两图之间的结构冲突当通过。发现两份依据明确冲突时判对应项fail，source填both，并提出先统一依据的建议；不得自行选择一份来宣布另一份正确。鸟瞰的剖切、去顶仅是展示手段，不代表实际缺墙。` : ''}${subject}。逐项核对：space=目标空间、房间分隔是否明显错配或被合并；walls=可见墙体是否明显改变、是否凭空增加楼梯/夹层/高差；openings=可见门洞和门窗是否明显错位、增加或缺失；connections=主要空间连接是否明显与原图冲突（相邻不等于连通）。仅在参考依据有明确证据且对应结构可见时判fail，必须指出对应图片和具体位置的矛盾。视角外、遮挡、图纸模糊或证据不足判unknown，不能当作缺失或擅自判pass；轻微尺度、家具和装饰差异不判fail。证据、位置和建议中使用“当前效果图”“原始户型图”“目标房间户型裁剪图”“全屋鸟瞰”等实际提供的图片名称，不使用图1、图2等编号，不假设用户已圈选区域。只输出JSON：{"checks":[{"key":"space","status":"pass|fail|unknown","evidence":"户型/鸟瞰与效果图的具体对照依据","location":"图中可定位的问题区域","source":"floorplan|overview|both","suggestion":"具体修改动作；无法核验时给出补充查看或人工核对建议，不编造结构"},{"key":"walls","status":"pass|fail|unknown","evidence":"依据"},{"key":"openings","status":"pass|fail|unknown","evidence":"依据"},{"key":"connections","status":"pass|fail|unknown","evidence":"依据"}],"note":"简短总结"}。` },
         { type: 'image_url', image_url: { url: image, detail: 'high' } },
         { type: 'image_url', image_url: { url: floorPlan, detail: 'high' } },
         ...(roomCrop ? [{ type: 'image_url', image_url: { url: roomCrop, detail: 'high' } }] : []),
         ...(overview ? [{ type: 'image_url', image_url: { url: overview, detail: 'high' } }] : []),
       ] }] }),
     }, { ...context, operation: context.operation || 'whole-home-generation', stage: 'room-review', model: config.visionModel });
-    return { ...normalizeReview(JSON.parse(textFrom(payload).replace(/^```json\s*/i, '').replace(/```$/i, '').trim())),
+    return { ...normalizeReview(JSON.parse(textFrom(payload).replace(/^```json\s*/i, '').replace(/```$/i, '').trim(), (_key, value) => typeof value === 'string' ? describeReviewReferences(value, ['当前效果图', '原始户型图', ...(roomCrop ? ['目标房间户型裁剪图'] : []), ...(overview ? ['全屋鸟瞰'] : [])]) : value)),
       ...(overview ? { referenceOverviewHash: createHash('sha256').update(overview).digest('hex') } : {}), promptVersion: 'dual-reference-v1' };
   } catch { return unknownReview(); }
 }
@@ -675,9 +682,9 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     const identity = await resolveIdentity(req);
     if (!identity) return sendJson(res, 401, { error: '请先登录后再使用 AI 生成功能。' });
     const requestId = crypto.randomUUID();
-    const hold = await holdCredits(identity, CREDIT_COSTS.roomEdit, '局部方案编辑');
+    const hold = await holdCredits(identity, CREDIT_COSTS.roomEdit, '方案图片编辑');
     if (!hold.ok) return insufficient(res, hold);
-    try { sendJson(res, 200, await editRoomImageRequest(config, await readBody(req) as RoomImageEditRequest, { requestId })); await settleHold(hold.holdId, CREDIT_COSTS.roomEdit, '局部方案编辑'); }
+    try { sendJson(res, 200, await editRoomImageRequest(config, await readBody(req) as RoomImageEditRequest, { requestId })); await settleHold(hold.holdId, CREDIT_COSTS.roomEdit, '方案图片编辑'); }
     catch (error) {
       await refundHold(hold.holdId);
       console.error('Room image edit request failed:', error instanceof Error ? error.message : error);

@@ -1029,11 +1029,11 @@ export default function WorkspacePage() {
       const versions = roomVersions(item, index);
       const currentVersionId = item.currentVersionId || versions[versions.length - 1].id;
       return <RoomImageEditor key={`${activeHistoryId}-${index}`} roomName={item.name} imageUrl={item.imageUrl}
-        versions={versions} currentVersionId={currentVersionId} initialInstruction={initialInstruction}
+        versions={versions} currentVersionId={currentVersionId} initialInstruction={initialInstruction} editMode={initialInstruction !== undefined ? 'advice' : 'local'}
         onClose={() => setEditingRoom(null)} onGenerate={async (mask, instruction) => {
           const room = rooms.find(r => r.name === item.name);
           const roomCrop = room?.bounds ? await makeRoomReferenceCrop(imageData, room.bounds) : undefined;
-          return editRoomImage({ image: item.imageUrl, mask, instruction, roomName: item.name, style: activeStyle.name,
+          return editRoomImage({ image: item.imageUrl, mask, editMode: initialInstruction !== undefined ? 'advice' : 'local', instruction, roomName: item.name, style: activeStyle.name,
             floorPlan: imageData, overview: results[0]?.imageUrl, room, roomCrop });
         }} onAdopt={version => saveRoomVersion(version, index)} onRestore={version => saveRoomVersion(version, index, true)} />;
     })()}

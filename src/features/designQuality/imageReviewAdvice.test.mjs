@@ -26,7 +26,18 @@ test('copiable prompt preserves each actionable item, is bounded, and keeps refe
 });
 test('unverifiable items remain a check, never a speculative modification',()=>{
   const advice=imageReviewAdvice('客厅',review('unknown'));
-  assert.equal(advice.prompt,undefined);assert.equal(advice.issues[0].status,'unknown');
+  assert.match(advice.prompt,/看不清或参考冲突时不臆造结构/);assert.equal(advice.issues[0].status,'unknown');
   const absent=imageReviewAdvice('客厅',{...unknownReview(),manualAttention:true,reviewAttempts:3});
   assert.deepEqual(absent.issues,[]);assert.equal(absent.useFallback,true);
+});
+
+
+test('advice uses semantic references and does not impose a mask', () => {
+  const checked = review('fail');
+  checked.checks = [{ key: 'walls', status: 'fail', location: '图1前方端墙', evidence: '图2与图4显示阳台延伸', suggestion: '依据图2和图3核对端墙' }];
+  const advice = imageReviewAdvice('阳台2', checked);
+  assert.doesNotMatch(advice.prompt, /图[1-4]|选区|已核实/);
+  assert.match(advice.prompt, /原始户型图/);
+  assert.match(advice.prompt, /全屋鸟瞰/);
+  assert.match(advice.issues[0].suggestion, /对应结构参考图/);
 });

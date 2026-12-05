@@ -16,9 +16,9 @@ async function scenario(statuses, work){
   if(path.endsWith('/settle')){settlements.push(JSON.parse(init.body));return response({data:{}});}
   if(path.endsWith('/images/edits')){
    const prompt=String(init.body.get('prompt'));
-   const kind=init.body.has('mask')?'edit':prompt.includes('本张只生成“客厅”')?'room':'cover';
+   const kind=init.body.has('mask') || prompt.includes('本次按修改建议改图')?'edit':prompt.includes('本张只生成“客厅”')?'room':'cover';
    const index=counters[kind]=(counters[kind]||0)+1;
-   calls.push({kind,prompt,images:await Promise.all(init.body.getAll('image[]').map(async file=>({name:file.name,text:await file.text()})))});const b64=Buffer.from(`${kind}-${index}`).toString('base64');assets.set(`data:image/png;base64,${b64}`,kind);
+   calls.push({kind,prompt,hasMask:init.body.has('mask'),images:await Promise.all(init.body.getAll('image[]').map(async file=>({name:file.name,text:await file.text()})))});const b64=Buffer.from(`${kind}-${index}`).toString('base64');assets.set(`data:image/png;base64,${b64}`,kind);
    return response({data:[{b64_json:b64}]});
   }
   if(path.endsWith('/chat/completions')){
@@ -28,7 +28,7 @@ async function scenario(statuses, work){
    if(kind==='room'){assert.ok(content.at(-1).image_url.url.includes('base64,'));assert.equal(assets.get(content.at(-1).image_url.url),'cover');assert.match(content[0].text,/同等重要/);assert.match(content[0].text,/先统一依据/);}
    if(kind==='edit' && content.length>3){assert.equal(content.at(-1).image_url.url,'data:image/png;base64,b3ZlcnZpZXc=');assert.match(content[0].text,/同等重要/);}
    const n=reviews.filter(r=>r===kind).length;reviews.push(kind);const status=statuses[kind]?.[n]||statuses[kind]?.at(-1)||'pass';
-   const result=status==='malformed'?{status:'pass'}:{checks:['space','walls','openings','connections'].map(key=>({key,status,evidence:`${kind} 对照原图的${key}依据`,location:'右侧门洞',source:'both',suggestion:'核对门洞与走廊的连通，保留其他墙面'})),note:'test review'};
+   const result=status==='malformed'?{status:'pass'}:{checks:['space','walls','openings','connections'].map(key=>({key,status,evidence:`${kind} 图1对照图2${content.length > 3 ? "及图3" : ""}的${key}依据`,location:'右侧门洞',source:'both',suggestion:'核对门洞与走廊的连通，保留其他墙面'})),note:'test review'};
    return response({choices:[{message:{content:JSON.stringify(result)}}]});
   }
   throw Error(`Unexpected request: ${path}`);
@@ -118,5 +118,32 @@ test('房间图始终携带本任务鸟瞰，不以复核状态决定是否采�
    assert.equal(call.images[0].text,'hello');assert.equal(call.images.filter(i=>i.name!=='style-reference.jpg').at(-1).text,overview);
   }
   assert.ok(calls.some(c=>c.kind==='room'));
+ });
+});
+
+
+test('advice edit sends reference images without a mask, reviews and settles once', async () => {
+ await scenario({edit:['fail','pass']}, async ({base,calls,settlements}) => {
+  const result = await json(base+'/api/ai/edit-room-image', {editMode:'advice',image,instruction:'依据原始户型修正阳台长度',roomName:'阳台2',floorPlan:image,overview:'data:image/png;base64,b3ZlcnZpZXc=',roomCrop:image});
+  assert.equal(result.status,200);
+  assert.equal(result.body.review.status,'pass');
+  assert.match(result.body.review.checks[0].evidence,/当前效果图对照原始户型图及目标房间户型裁剪图/);
+  assert.equal(calls.length,2);
+  for (const call of calls) {
+   assert.equal(call.hasMask,false);
+   assert.deepEqual(call.images.map(i=>i.name),['room-image.png','floorplan.png','room-crop.png','overview.png']);
+   assert.match(call.prompt,/不受局部选区限制/);
+   assert.doesNotMatch(call.prompt,/严格保持未遮罩区域/);
+  }
+  await delay(20);assert.equal(settlements.length,1);assert.equal(settlements[0].consumed,50);
+ });
+});
+test('advice edit with missing references and local edit without mask do not call the model', async () => {
+ await scenario({}, async ({base,calls}) => {
+  for (const editMode of ['advice','local']) {
+   const result = await json(base+'/api/ai/edit-room-image',{editMode,image,instruction:'修改结构',roomName:'客厅'});
+   assert.notEqual(result.status,200);
+  }
+  assert.equal(calls.length,0);
  });
 });
