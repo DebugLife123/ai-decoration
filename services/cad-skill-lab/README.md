@@ -1,7 +1,7 @@
 # 简易装 · CAD Skill 本地实验室
 
 > 本分支的独立、单用户验证入口。不是生产服务，不替换原设计工作台。
-> 最小范围：户型资料 → 本地 Codex 执行原版 Skill → 网页问答 → 一张鸟瞰 → 原版检查后预览。
+> 最小范围：户型资料 → 本地 Codex 执行本地适配的 Skill → 网页问答 → 一张鸟瞰 → 原版检查后预览。
 
 ## 启动
 
@@ -16,16 +16,14 @@ npm run dev:skill-lab
 
 首次运行时，Codex 可能在网页请求读取 Skill 或运行 Python 的单次工具授权；核对所列路径和命令后选择“允许一次”。不要授权访问无关文件或凭据。
 
-第一次建议选“先验证识别与问答”。上传你已有成功结果的 PDF / PNG / JPEG，填写相同需求，确认外发许可后开始。
-需要生图时选择“生成一张鸟瞰”，填写服务商实际单次费用上限、总预算与调用次数。通道未验证时可授权一次合成色块测试；它也占本次预算。推理模型费用另计，页面预算只统计图片请求的保守预留，不是账单。
+上传户型图、填写需求，点击“创建并开始验证”即可。默认生成一张鸟瞰；也可选“仅验证识别与问答”，不调用图片服务。图纸和需求由本机配置的远程 API 处理，不再逐项勾选或手填预算。本地不统计金额，不代表服务商免费。
 
 ## 已复用的内容
 
-- `vendor/cad-visual-consistency/` 是用户提供的 **v1.5.13 原包完整副本**（64 个文件）；`vendor/manifest.json` 为随包原始哈希清单。没有修改 Skill 的任何规则或脚本。
-- 启动逐项验证原包哈希，使用原版 `doctor.py` 做离线检查。
-- 每个任务通过原版 `project_tool.py init --recognition` 初始化，保存源图哈希和真实网页授权记录。
+- 基于 v1.5.13（64 个文件），仅对 `project_tool.py` 和 `relay.py` 增加本地执行模式。`vendor/manifest.upstream.json` 保留原包哈希，启动时按 `vendor/manifest.json` 校验实际安装的文件。
+- 使用 `doctor.py` 离线检查和 `project_tool.py init --recognition` 初始化。新生图任务记录通道、模型和上传文件摘要；仅识别任务不授予生图权限。
 - Codex 通过显式 `skill` 输入加载 Skill，并按需读取其参考资料、模板，执行识别核清、工单、复核及客户确认。
-- 图片调用执行原版 `relay.py probe/render`，不裁掉参考图，不降级为纯文生图，不自动重试。
+- 图片调用执行本地适配的 `relay.py probe/render`，不裁掉参考图，不降级为纯文生图，不自动重试。
 - 网页发布和每次下载前都运行原版 `production preview`，检查当前鸟瞰文件和来源摘要。审核依据变化即拒绝下载。
 - 模型说“完成”不等于方案验收完成；网页显示“本轮结束 · 可继续”。审核通过与客户批准分别记录。
 
@@ -59,7 +57,7 @@ Skill 是执行规范和辅助脚本，不是准确率保证。保留原包严�
 
 原包 relay 要求 HTTPS、多参考 `image[]`、同步返回单张静态 PNG 的 `b64_json`。URL 回包、异步图片任务或不支持该像素的提供方会被原包拒绝。不会在适配失败后偷偷绕过 Skill。只配置成功不能证明服务协议已经验证。
 
-图片 `doctor` 的 `credential_present=false` 是预期的密钥隔离，不代表宿主 relay 没有密钥。未验证通道/私审能力/实际费用仍需明确阻断，不能编造通过证据。
+图片 `doctor` 的 `credential_present=false` 是预期的密钥隔离，不代表宿主 relay 没有密钥。未验证通道/私审能力仍需明确阻断，不能编造通过证据。
 
 ## 目录与边界
 
@@ -70,7 +68,7 @@ services/cad-skill-lab/
   lab.mjs                 任务、原版 Skill、会话恢复、问答与工具适配
   server.mjs              仅 127.0.0.1 的 HTTP 入口
   public/                 独立验证页面（不进入主站构建）
-  vendor/                 原版 Skill + 原始 manifest
+  vendor/                 Skill + 本地与上游 manifest
   test/                   无网络单元测试
   browser-smoke.mjs       离线浏览器测试（模拟 Codex，真实 Skill 初始化）
   live-smoke.mjs          显式开启的远程推理协议测试，不生图
@@ -78,7 +76,7 @@ services/cad-skill-lab/
 .cad-skill-lab/            整体忽略，不提交、不作为公开目录
   codex-home/             隔离配置、凭据和 Codex 会话
   tasks/<uuid>/
-    task.json             状态、网页消息、预算与调用记录
+    task.json             状态、网页消息与调用记录
     work/project/         原版 Skill 项目结构、输入与私审候选
     published/            原版预览检查后的固定副本
 ```
@@ -90,12 +88,12 @@ services/cad-skill-lab/
 ## 状态与恢复
 
 - 网页每 2 秒读取持久化状态；刷新不会停止任务，也不会重新生成。
-- 一次只允许一个活动任务，防止验证阶段并发烧费。
+- 一次只允许一个活动任务。
 - `cad_lab_ask` 的问题在网页回答后，通过同一 RPC 请求返回同一 Codex 会话。问题与真实回答均保留。
 - 服务重启将活动任务标记“中断待恢复”，不会自动启动；用户点击继续时 `thread/resume` 原会话。旧问题令牌作废，用户通过补充消息继续，先核对待查工单。
 - 只有单次 RPC/脚本超时，没有前端整轮 30 分钟硬截止。
-- 已派发图片请求不能通过停止按钮撤销费用；请求进行中拒绝停止，以等待结果落账。进程被系统强杀或网络异常时可能结果不明，必须人工核对服务商和工单，禁止自动重新调用。
-- 预算在调用前持久化预留，失败也不自动退款。当前 MVP 不提供在线追加预算或账单对账操作。
+- 请求进行中需等待返回或单步超时后再停止。进程被系统强杀或网络异常时可能结果不明，必须人工核对服务商和工单，禁止自动重新调用。
+- 旧版生图任务在点击继续时切换为本地执行模式，保留已有工单和调用记录。
 - 本地文件可被机器用户手工改动，本工具不是审计防篡改产品。
 
 ## 验证
@@ -115,12 +113,13 @@ node services/cad-skill-lab/live-smoke.mjs --live
 npm run build
 ```
 
-原 Skill 三组离线回归：
+本地执行模式和原 Skill 的离线回归：
 
 ```powershell
 $env:PYTHONUTF8 = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $python = "$env:USERPROFILE\.cad-visual\1.5.13\Scripts\python.exe"
+& $python -X utf8 -B -m unittest discover -s services/cad-skill-lab/test -p test_local_relay.py -v
 $tests = 'services/cad-skill-lab/vendor/cad-visual-consistency/tests'
 & $python -X utf8 -B -m unittest discover -s $tests -p test_portable_relay.py -v
 & $python -X utf8 -B -m unittest discover -s $tests -p test_furniture_pose.py -v

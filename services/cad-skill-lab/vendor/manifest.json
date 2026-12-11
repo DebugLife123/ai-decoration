@@ -41,12 +41,12 @@
     "scripts/image_dimensions.py": "c1f82bf145d0eaa3dae00952ee8ba4f0d61f35f68d9b26531f7ec4c72a4805cf",
     "scripts/structure_review.py": "ab6ff864bdcc36cb809c61e5043759edce07e564f486447288d1b225149df373",
     "scripts/review_gate.py": "44cbd709fd0e0268fec7423ea8801167a445282f29c10832b5e52ba7438f49cc",
-    "scripts/project_tool.py": "a63f2bf0edc7e8cc97c623c879db2f787c248fa3e5097e3a37ede5cca508e5d7",
+    "scripts/project_tool.py": "e837732e301efa1fc8ae9d83900124b227b9256c0e565a9381414c22c4e1671e",
     "scripts/recognition_guard.py": "12f7ad655e571d119cb97cf1f04f37e2d457f86f171207cbb5a14cd4a2cf7e80",
     "scripts/spatial.py": "479d61b615b08ee604143358a630f5ec8f9edda1e11b70937199f30cf37be94f",
     "scripts/portable.py": "520116b58a7c18372c5bd17958d52a7a818bb13ca1cafc3243463ab253778cf9",
     "scripts/launch.py": "8c00d0434a76c5d3ca5c68316b30d465ab68d11094a5b93f1125cc4980d301cb",
-    "scripts/relay.py": "29f2337fe8658322e7fcd3b554405c81b8fc3a6aaf88779303717fc7164398b0",
+    "scripts/relay.py": "a8b563ab6474d0bbb663e3c9fecfb28cdccd57fea71395cf1178351fddbdc81b",
     "scripts/designer_defaults.py": "f1d3a1033a0552a309550e9ca5fbad56dc8224df65204b7a4633334b95c6d7a3",
     "scripts/provider_review.py": "89f698bda60bf8bc91f897fa6c15d8405e37997aaf74ae30c59fb20863d2d9f0",
     "scripts/quality.py": "f98f256c37cff033d96bc97db27bdb7b9e2e86e45519f8a8948efe014fa3330d",
@@ -65,5 +65,7 @@
     "assets/templates/style-brief.md": "2e5e7aff6d99181b95705311f6bc3f9ba7bf8ccb3b42daca2e1529b43d629dfe",
     "assets/templates/project-brief.md": "99107371b75f1dc1a2ed15c9d16f11379e097fb620cea9ddd819c35637c5a634",
     "assets/templates/recognition-memory.json": "da78fd54c46b0c036cf72d6a4c8be9dda915f597b1366464804f35773cd13f6f"
-  }
+  },
+  "local_profile": "local_test_no_cost",
+  "upstream_manifest": "manifest.upstream.json"
 }

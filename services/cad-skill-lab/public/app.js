@@ -22,7 +22,7 @@ async function history() {
 function render(task) {
   current = task; localStorage.setItem('cad-lab-task', task.id);
   $('status').textContent = statuses[task.status] || task.status;
-  $('task-meta').textContent = `${task.id.slice(0,8)} · ${task.generation ? '鸟瞰首件' : '仅识别'} · 已预留 ${task.usedCalls}/${task.budget.maxCalls} 次生图 / ${task.reservedCost} ${task.budget.currency}（非实际账单）`;
+  $('task-meta').textContent = `${task.id.slice(0,8)} · ${task.generation ? '鸟瞰首件' : '仅识别'} · 本地 Skill 模式`;
   const nextEvents = JSON.stringify(task.events);
   if (nextEvents !== eventKey) {
     const nearBottom = $('events').scrollHeight - $('events').scrollTop - $('events').clientHeight < 100;
@@ -79,17 +79,16 @@ function renderPending(pending) {
 }
 function readFile(file,role) { return new Promise((resolve,reject)=>{const reader=new FileReader(); reader.onload=()=>resolve({name:file.name,role,data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(new Error('文件读取失败'));reader.readAsDataURL(file);}); }
 $('plan').onchange=()=>{$('plan-names').textContent=[...$('plan').files].map(f=>f.name).join(' / ');};
-$('mode').onchange=()=>{$('budget').hidden=$('mode').value!=='generation';for(const id of ['max-calls','call-ceiling','max-cost'])$(id).required=$('mode').value==='generation';};
 $('create-form').onsubmit=e=>{e.preventDefault();busy($('create'),async()=>{
   const plans=[...$('plan').files],refs=[...$('references').files],all=[...plans,...refs];
   if(all.length>5||all.some(f=>f.size>16*1024*1024)||all.reduce((s,f)=>s+f.size,0)>28*1024*1024)throw new Error('最多 5 个文件；每个 ≤16 MB，合计 ≤28 MB');
   const files=await Promise.all([...plans.map(f=>readFile(f,'plan')),...refs.map(f=>readFile(f,'reference'))]);
-  const task=await api('/api/tasks',{brief:$('brief').value,files,externalApproved:$('consent').checked,generation:$('mode').value==='generation',maxCalls:$('max-calls').value,callCeiling:$('call-ceiling').value,maxCost:$('max-cost').value,currency:$('currency').value,probeApproved:$('probe').checked});
+  const task=await api('/api/tasks',{brief:$('brief').value,files,generation:$('mode').value==='generation'});
   resetKeys();render(task);render(await api(`/api/tasks/${task.id}/start`,{}));await history();
 });};
 $('reply-form').onsubmit=e=>{e.preventDefault();busy($('continue'),async()=>{render(await api(`/api/tasks/${current.id}/start`,{message:$('reply').value}));$('reply').value='';});};
 $('cancel').onclick=()=>busy($('cancel'),async()=>{render(await api(`/api/tasks/${current.id}/cancel`,{}));await history();});
-$('new-task').onclick=()=>{$('create-form').reset();$('budget').hidden=true;$('plan-names').textContent='';for(const id of ['max-calls','call-ceiling','max-cost'])$(id).required=false;$('brief').focus();};
+$('new-task').onclick=()=>{$('create-form').reset();$('plan-names').textContent='';$('brief').focus();};
 async function init(){
   const boot=await api('/api/bootstrap');token=boot.token;$('readiness').replaceChildren();
   for(const [text,warn] of [[`Skill v${boot.version} · ${boot.skillFiles} 个文件校验通过`,false],[boot.doctor.ok?'本地脚本自检通过':`自检待处理：${boot.doctor.message}`,!boot.doctor.ok],[boot.image.configured?`生图：${boot.image.model} · ${boot.image.baseUrl}`:'生图未配置 · 可先检查识别流程',!boot.image.configured]]) $('readiness').append(element('span',text,warn?'warn':''));

@@ -215,6 +215,20 @@ def digest_file(path):
     return digest.hexdigest()
 
 
+def local_run_receipt(root, auth):
+    name = 'evidence/local-run.json'
+    if auth.get('approval_evidence') != name or digest_file(safe(root, name, file=True)) != auth.get('approval_sha256'):
+        raise ValueError('Local run receipt changed')
+    receipt = read_json(root, name)
+    if not (receipt.get('generation') is True and receipt.get('executionProfile') == 'local_test_no_cost'
+            and receipt.get('service') == auth.get('service') and receipt.get('model') == auth.get('model')):
+        raise ValueError('Local run receipt does not match this channel')
+    files = receipt.get('inputFiles')
+    if not files or not all(f['relative'].startswith('inputs/') and
+            digest_file(safe(root, f['relative'], file=True)) == f['sha256'] for f in files):
+        raise ValueError('Uploaded drawings changed')
+
+
 def current_manifest(root, project):
     files = []
     for directory in ('inputs', 'references'):
@@ -337,23 +351,28 @@ def check(value):
                 blockers.append(f'Gate {gate}: {record["status"]}')
         auth = p['authorization']
         need(type(auth['external_upload_approved']) is bool, 'Invalid upload approval flag')
-        for key in ('max_paid_calls', 'paid_calls_used'):
-            need(type(auth[key]) is int and auth[key] >= 0, f'Invalid {key}')
-        for key in ('max_paid_cost', 'paid_cost_used'):
-            v = auth[key]
-            need((key == 'max_paid_cost' and v is None) or
-                 (type(v) in (int, float) and math.isfinite(v) and v >= 0), f'Invalid {key}')
-        if auth['approval_evidence'] is not None:
-            safe(root, auth['approval_evidence'], file=True)
-        if auth['paid_calls_used'] > auth['max_paid_calls']:
-            blockers.append('Paid call budget exceeded')
-        if auth['max_paid_cost'] is not None and auth['paid_cost_used'] > auth['max_paid_cost']:
-            blockers.append('Paid cost budget exceeded')
-        if auth['paid_calls_used'] or auth['paid_cost_used']:
-            if not auth['external_upload_approved'] or not auth['approval_evidence'] or not auth['service']:
-                blockers.append('Recorded service usage lacks upload/service authorization evidence')
-            if auth['max_paid_cost'] is None or not auth['currency']:
-                blockers.append('Recorded paid usage lacks a cost ceiling/currency')
+        if auth.get('execution_profile') == 'local_test_no_cost':
+            need(auth['external_upload_approved'] and auth.get('service') and auth.get('model'),
+                 'Local run service configuration missing')
+            local_run_receipt(root, auth)
+        else:
+            for key in ('max_paid_calls', 'paid_calls_used'):
+                need(type(auth[key]) is int and auth[key] >= 0, f'Invalid {key}')
+            for key in ('max_paid_cost', 'paid_cost_used'):
+                v = auth[key]
+                need((key == 'max_paid_cost' and v is None) or
+                     (type(v) in (int, float) and math.isfinite(v) and v >= 0), f'Invalid {key}')
+            if auth['approval_evidence'] is not None:
+                safe(root, auth['approval_evidence'], file=True)
+            if auth['paid_calls_used'] > auth['max_paid_calls']:
+                blockers.append('Paid call budget exceeded')
+            if auth['max_paid_cost'] is not None and auth['paid_cost_used'] > auth['max_paid_cost']:
+                blockers.append('Paid cost budget exceeded')
+            if auth['paid_calls_used'] or auth['paid_cost_used']:
+                if not auth['external_upload_approved'] or not auth['approval_evidence'] or not auth['service']:
+                    blockers.append('Recorded service usage lacks upload/service authorization evidence')
+                if auth['max_paid_cost'] is None or not auth['currency']:
+                    blockers.append('Recorded paid usage lacks a cost ceiling/currency')
         manifest = None
         current = current_manifest(root, p)
         if safe(root, 'state/input-manifest.json').exists():

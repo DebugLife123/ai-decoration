@@ -5,7 +5,7 @@ from pathlib import Path
 from decimal import Decimal
 from PIL import Image
 from portable import exclusive
-from project_tool import root_path, safe, read_json, atomic_json, digest_file, current_manifest, now, size_issue
+from project_tool import root_path, safe, read_json, atomic_json, digest_file, current_manifest, now, size_issue, local_run_receipt
 from recognition_guard import signature
 import layout_brief
 
@@ -39,6 +39,13 @@ def key():
 def authorize(root,p):
     a=p["authorization"]
     url,model=settings()
+    # Explicit local profile: no price assumptions, no budget forms, not a free channel.
+    if a.get("execution_profile")=="local_test_no_cost":
+        need(a.get("service")==url and a.get("model")==model and
+             a.get("external_upload_approved") is True,"本地任务与当前图片通道不一致")
+        local_run_receipt(root,a)
+        return dict(service=url,model=model,execution_profile="local_test_no_cost",
+                    policy=signature(a)),None
     need(a.get("service")==url and a.get("model")==model and
          a.get("external_upload_approved") is True and a.get("currency"),
          "中转地址、模型、图纸外发与费用须明确批准")
@@ -193,8 +200,9 @@ def render(root,ticket):
         target=safe(root,path)
         target.parent.mkdir(exist_ok=True)
         need(not target.exists(),"候选已存在，禁止覆盖")
-        p["authorization"]["paid_calls_used"]+=1
-        p["authorization"]["paid_cost_used"]=total
+        if total is not None:  # Legacy profile only.
+            p["authorization"]["paid_calls_used"]+=1
+            p["authorization"]["paid_cost_used"]=total
         row["relay_attempt"]=dict(started=now(),payload_hash=hashlib.sha256(body).hexdigest())
         atomic_json(root,PROJECT,p)
         atomic_json(root,LEDGER,record)

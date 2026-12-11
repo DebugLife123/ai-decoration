@@ -41,6 +41,7 @@ class FakeRpc extends EventEmitter {
   close(){this.closed=true;}
 }
 const config=await loadConfig();
+config.image={baseUrl:'https://fixture.invalid/v1',model:'fixture',key:'unused',size:'1536x864'};
 const root=path.join(DATA,'browser-qa',randomUUID());await fs.mkdir(root,{recursive:true});
 const lab=new Lab(config,{taskRoot:path.join(root,'tasks'),rpcFactory:()=>new FakeRpc()});
 const {server}=await createServer(config,lab);
@@ -55,7 +56,8 @@ try{
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
   await page.locator('#plan').setInputFiles({name:'合成测试.png',mimeType:'image/png',buffer:png});
   await page.locator('#brief').fill('这是离线协议测试，不是真实户型，请核对问题交互。');
-  await page.locator('#consent').check();
+  assert.equal(await page.locator('#consent, #budget, #max-calls, #call-ceiling, #max-cost').count(),0);
+  assert.equal(await page.locator('#mode').inputValue(),'generation');
   await page.locator('#create').click();
   await page.locator('#pending').getByText('合成协议测试：请确认客厅右侧是否为阳台？').waitFor();
   assert.equal((await page.locator('body').innerText()).includes('PRIVATE_'),false);
@@ -66,6 +68,9 @@ try{
   await page.getByText('已收到合成答复。此测试未调用生图，不代表真实识图验收。').waitFor();
   await page.getByText('本轮结束 · 可继续',{exact:true}).waitFor();
   const id=await page.evaluate(()=>localStorage.getItem('cad-lab-task'));
+  const project=lab.project(lab.get(id));
+  const {authorization}=JSON.parse(await fs.readFile(path.join(project,'state/project.json'),'utf8'));
+  assert.equal(authorization.execution_profile,'local_test_no_cost');assert.equal(authorization.max_paid_cost,undefined);
   assert.equal(lab.get(id).status,'awaiting_reply');assert.equal(lab.get(id).threadId,'synthetic-thread');
   // Stop runtime, reload persisted task into another Lab: resumes only on explicit user action.
   await lab.close();
