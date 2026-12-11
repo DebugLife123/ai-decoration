@@ -13,7 +13,9 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test:concept-report": "node --experimental-strip-types --test src/features/conceptReport/document.test.mjs src/features/conceptReport/preparation.test.mjs",
-    "test:concept-report:browser": "node --experimental-strip-types qa/conceptReport.smoke.mjs"
+    "test:concept-report:browser": "node --experimental-strip-types qa/conceptReport.smoke.mjs",
+    "dev:skill-lab": "node services/cad-skill-lab/server.mjs",
+    "test:skill-lab": "node --test services/cad-skill-lab/test/*.test.mjs"
   },
   "dependencies": {
     "@infinite-canvas/core": "file:./packages/canvas",

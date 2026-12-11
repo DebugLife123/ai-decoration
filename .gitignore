@@ -44,3 +44,7 @@ var/uploads/
 # Local QA artifacts (generated smoke-test images and screenshots)
 qa/fixtures/
 qa/screenshots/
+
+# Local CAD Skill experiment: credentials, uploads, Codex sessions and generated files
+.cad-skill-lab/
+services/cad-skill-lab/vendor/**/__pycache__/
