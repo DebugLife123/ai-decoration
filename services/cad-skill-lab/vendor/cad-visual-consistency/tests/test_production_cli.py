@@ -296,7 +296,7 @@ class ProductionCLI(unittest.TestCase):
             self.assertIn("blockers", self.action(action))
         self.assertIn("blockers", self.action("begin",view="room:Living"))
         repair = self.action("begin")
-        self.assertEqual(repair["action"],"repair_privately")
+        self.assertEqual(repair["action"],"repair_visible_draft")
         self.assertIn(issue["evidence"],repair["inputs"])
         self.assertEqual(repair["baseline_conflict"]["expected"],issue["expected"])
         self.candidate("birdseye", 3, ticket=repair)
@@ -421,12 +421,23 @@ class ProductionCLI(unittest.TestCase):
         self.assertIn("inputs",str(r))
         self.assertFalse(self.action("begin")["dispatch"])
 
-    def test_unknown_and_no_private_channel_block(self):
+    def test_mixed_bird_only_repairs_proven_boxes(self):
+        req=self.make_candidate_request('birdseye',1,'unknown')
+        req['layout_results']['outline']=dict(result='fail',observed='fixture exterior projection',box=[.1,.1,.2,.2])
+        prior=self.action('review',**req)
+        self.assertEqual(prior['status'],'unknown',prior)
+        self.assertIn('blockers',self.action('preview'))
+        job=self.action('begin')
+        self.assertTrue(job.get('dispatch'),job)
+        self.assertEqual(job['protection']['edit_boxes'],[[.1,.1,.2,.2]])
+        self.assertFalse(self.action('begin')['dispatch'])
+
+    def test_unknown_review_still_blocks_without_channel_file(self):
         result,req=self.candidate("birdseye",1,"unknown")
         self.assertEqual(result["status"],"unknown")
         self.assertIn("blockers",self.action("begin"))
         (self.root/"state/private-channel.json").unlink()
-        self.assertIn("PRIVATE_CHANNEL_UNVERIFIED",str(self.action("begin")))
+        self.assertIn("Source or review evidence required",str(self.action("begin")))
 
     def test_question_visibility_and_later_stage(self):
         self.rec.data["issues"]=[dict(id="ceiling",status="unknown",severity="noncritical",required_for=["room:Living"],
@@ -476,7 +487,7 @@ class ProductionCLI(unittest.TestCase):
         self.action("reconcile", ticket=first["ticket"], outcome="never_dispatched",
                     reviewer="fixture", notes="confirmed not submitted", evidence="evidence/review.txt")
         second = self.action("begin")
-        self.assertEqual((second["round"],second["action"]), (1,"generate_privately"))
+        self.assertEqual((second["round"],second["action"]), (1,"generate_visible_draft"))
         self.assertNotEqual(first["ticket"],second["ticket"])
         self.candidate("birdseye",1,"fail",ticket=second)
         self.candidate("birdseye",2,"fail")
@@ -492,7 +503,7 @@ class ProductionCLI(unittest.TestCase):
         self.assertIn("blockers",self.action("begin"))
         self.audit()
         result = self.action("begin")
-        self.assertEqual(result.get("action"),"generate_privately", result)
+        self.assertEqual(result.get("action"),"generate_visible_draft", result)
 
     def test_explicit_4k_is_bound_to_approval_and_blocks_small_candidate(self):
         old_scope = self.action("scope",source="inputs/fixture.pdf")

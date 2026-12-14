@@ -156,18 +156,8 @@ class Sight(unittest.TestCase):
         self.assertIn("blockers",f.action("pack"))
         self.assertIn("整扇餐厅窗",f.action("begin",view=ROOM)["prompt"])
 
-    def test_visible_drafts_require_recorded_consent(self):
+    def test_visible_drafts_are_not_approved(self):
         f=self.f
-        f.plan["views"]["birdseye"]["candidate_visibility"]="visible_drafts"
-        self.save_plan()
-        self.assertIn("blockers",f.action("begin"))
-        self.save_plan(accept_visible_drafts=True,visible_notice="fixture only")
-        self.assertIn("blockers",f.action("begin"))
-        path=f.root/"evidence/scope.json"
-        channel=dict(schema_version=1,reviewer="test",execution="builtin_gpt",extra_charge=False,
-            channel="chat",snapshot=f.action("brief")["snapshot"],same_client_chat=True,
-            evidence="evidence/scope.json",sha256=f.tool.digest_file(path))
-        f.f.write("state/visible-channel.json",json.dumps(channel))
         t=f.action("begin")
         self.assertEqual(t["action"],"generate_visible_draft")
         self.assertFalse(t["delivery_allowed"])

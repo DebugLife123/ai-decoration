@@ -20,7 +20,7 @@ npm run dev:skill-lab
 
 ## 已复用的内容
 
-- 基于 v1.5.13（64 个文件），仅对 `project_tool.py` 和 `relay.py` 增加本地执行模式。`vendor/manifest.upstream.json` 保留原包哈希，启动时按 `vendor/manifest.json` 校验实际安装的文件。
+- 基于 v1.5.13（64 个文件），仓库中的 Skill 已更新默认签单、待审稿与中转授权流程；本地执行模式仍兼容。`vendor/manifest.upstream.json` 保留原包哈希，启动时按 `vendor/manifest.json` 校验实际安装的文件。
 - 使用 `doctor.py` 离线检查和 `project_tool.py init --recognition` 初始化。新生图任务记录通道、模型和上传文件摘要；仅识别任务不授予生图权限。
 - Codex 通过显式 `skill` 输入加载 Skill，并按需读取其参考资料、模板，执行识别核清、工单、复核及客户确认。
 - 图片调用执行本地适配的 `relay.py probe/render`，不裁掉参考图，不降级为纯文生图，不自动重试。

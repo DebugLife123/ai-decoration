@@ -7,6 +7,17 @@ import test_production_cli as baseline
 
 
 class MainlineTests(unittest.TestCase):
+    def test_transport_without_pixels_is_not_an_image_round(self):
+        from quality import image_rounds
+        root=self.flow.root
+        empty=dict(status='reconciled',channel='relay',ticket='abc',relay_attempt={'started':'time'},reconciliation={'outcome':'quarantined'})
+        rows=[{'status':'failed'},empty,dict(empty,status='pending'),dict(empty,relay_receipt={'file':'result.png'}),{'status':'unknown'}]
+        self.assertEqual(image_rounds(root,rows),rows[:1]+rows[2:])
+        orphan=root/'state/private-candidates/relay-abc.png'
+        orphan.parent.mkdir(exist_ok=True)
+        orphan.write_bytes(b'orphan')
+        self.assertEqual(image_rounds(root,rows),rows)
+
     def setUp(self):
         self.flow = baseline.ProductionCLI()
         self.flow.setUp()
@@ -108,20 +119,22 @@ class MainlineTests(unittest.TestCase):
         self.assertIn("blockers",f.action("begin",max_rounds=5))
         self.assertIn("blockers",f.action("pack"))
 
-    def test_builtin_host_needs_existing_privacy_evidence_and_no_charge(self):
+    def test_builtin_first_article_without_channel_or_capability_proofs(self):
         f=self.flow
-        path=f.root/"state/private-channel.json"
-        channel=json.loads(path.read_text())
-        channel.update(execution="builtin_gpt",extra_charge=True)
-        path.write_text(json.dumps(channel))
-        self.assertIn("blockers",f.action("begin"))
-        channel["extra_charge"]=False
-        channel["hidden"]["chat"]["sha256"]="0"*64
-        path.write_text(json.dumps(channel))
-        self.assertIn("blockers",f.action("begin"))
-        channel["hidden"]["chat"]["sha256"]=f.tool.digest_file(f.root/"evidence/review.txt")
-        path.write_text(json.dumps(channel))
-        self.assertTrue(f.action("begin")["dispatch"])
+        (f.root/"state/private-channel.json").unlink()
+        p=f.f.project()
+        p["gates"]["capabilities"].update(status="pending",evidence=[])
+        for c in p["capabilities"].values():
+            c.update(status="unknown",evidence=[])
+        f.f.save(p)
+        t=f.action("begin")
+        self.assertTrue(t.get("dispatch"),t)
+        self.assertFalse(t["delivery_allowed"])
+
+    def test_native_framing_is_not_a_pixel_contract(self):
+        f=self.flow
+        result,_=f.candidate("birdseye",3,size=(192,128))
+        self.assertEqual(result["status"],"passed",result)
 
     def test_format_correction_can_recover_wrong_size(self):
         f=self.flow

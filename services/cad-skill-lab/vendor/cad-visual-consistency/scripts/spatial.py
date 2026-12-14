@@ -249,7 +249,7 @@ def inspect(ctx,request,row):
         local_only([d["box"] for d in changes.values()])
     return changes
 
-def style(row,request,view):
+def style(row,request,view,image_round=None):
     check(row["status"] in ("structure_passed","style_unknown"),"结构未通过，不能验收风格")
     check(request["ticket"]==row["ticket"] and request["sha256"]==row["sha256"],"风格复检候选不一致")
     check(request.get("structure_receipt")==row["receipt"],"须先核对当前结构复检回执")
@@ -277,7 +277,7 @@ def style(row,request,view):
     if any(d["result"]=="unknown" for d in changes.values()):
         status="style_unknown"
     elif changes:
-        status="QA_REVIEW_REQUIRED" if row["round"]>=(4 if view=="birdseye" else 3) else "failed"
+        status="QA_REVIEW_REQUIRED" if (image_round or row["round"])>=(4 if view=="birdseye" else 3) else "failed"
     else:
         status="passed"
     row.update(status=status,style_receipt=signature(request))

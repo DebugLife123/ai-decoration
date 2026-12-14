@@ -47,17 +47,22 @@ def authorize(root,p):
         return dict(service=url,model=model,execution_profile="local_test_no_cost",
                     policy=signature(a)),None
     need(a.get("service")==url and a.get("model")==model and
-         a.get("external_upload_approved") is True and a.get("currency"),
-         "中转地址、模型、图纸外发与费用须明确批准")
-    name=a["approval_evidence"]
+         a.get("external_upload_approved") is True,
+         "尚未授权本项目使用此中转地址与模型")
+    name=a.get("approval_evidence")
     need(isinstance(name,str) and name.startswith("evidence/"),"审批文件须位于 evidence")
     proof=safe(root,name,file=True)
     need(proof.stat().st_size and digest_file(proof)==a.get("approval_sha256"),"外发授权凭据无效")
     need(a.get("snapshot")==current_manifest(root,p)["snapshot_id"],"图纸已改变，重新确认外发范围")
-    need(all(type(a[k]) is int and a[k]>=0 for k in ("paid_calls_used","max_paid_calls"))
-         and a["paid_calls_used"]<a["max_paid_calls"],"可用调用次数不足")
+    if not any(k in a for k in ("max_paid_calls","max_paid_cost","call_cost_ceiling","currency","paid_calls_used","paid_cost_used")):
+        return dict(service=url,model=model,policy=signature(a)),None
+    need(a.get("currency"),"已配置费用限制但未指定币种")
+    need(all(type(a.get(k,0)) is int and a.get(k,0)>=0 for k in ("paid_calls_used","max_paid_calls"))
+         and a.get("paid_calls_used",0)<a.get("max_paid_calls",0),"可用调用次数不足")
+    a.setdefault("paid_cost_used",0)
+    a.setdefault("paid_calls_used",0)
     for k in ("paid_cost_used","max_paid_cost","call_cost_ceiling"):
-        need(type(a[k]) in (int,float) and math.isfinite(a[k]) and a[k]>=0,"须确认真实单次费用上限、币种与总预算")
+        need(type(a.get(k)) in (int,float) and math.isfinite(a[k]) and a[k]>=0,"须确认真实单次费用上限、币种与总预算")
     total=Decimal(str(a["paid_cost_used"]))+Decimal(str(a["call_cost_ceiling"]))
     need(total<=Decimal(str(a["max_paid_cost"])),"调用将超出项目预算")
     return dict(service=url,model=model,currency=a["currency"],ceiling=a["call_cost_ceiling"],
@@ -115,7 +120,7 @@ def multipart(model,prompt,size,images):
         buf.write((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"'+extra+'\r\n\r\n').encode())
         buf.write(data)
         buf.write(b"\r\n")
-    for name,text in (("model",model),("prompt",prompt),("size",size),("n","1")):
+    for name,text in (("model",model),("prompt",prompt),("size",size),("n","1"),("response_format","b64_json")):
         part(name,text.encode("utf-8"))
     need(images,"无参考图，禁止改用纯文本生成")
     for i,data in enumerate(images):
@@ -134,7 +139,19 @@ def send(url,token,body,mime):
         conn.request("POST",u.path+"/images/edits",body,
                      {"Authorization":"Bearer "+token,"Content-Type":mime})
         response=conn.getresponse()
-        need(response.status==200,"中转 HTTP "+str(response.status)+"，未跟随重定向或自动重试")
+        if response.status!=200:
+            # Only expose bounded, identifier-like diagnostic fields, not arbitrary
+            # remote text (which may echo customer material or credentials).
+            detail=""
+            if response.getheader("Content-Type", "").lower().startswith("application/json"):
+                try:
+                    err=json.loads(response.read(8192)).get("error",{})
+                    if isinstance(err,dict):
+                        detail=" "+" ".join(f"{k}={err[k]}" for k in ("type","code","param")
+                            if re.fullmatch(r"[a-zA-Z0-9_.\[\]-]{1,64}",str(err.get(k) or "")) and str(err[k])!=token)
+                except (ValueError,AttributeError):
+                    pass
+            raise ValueError("中转 HTTP "+str(response.status)+detail+"，未跟随重定向或自动重试")
         raw=response.read(LIMIT+1)
         need(len(raw)<=LIMIT,"回包超过上限")
         entries=json.loads(raw)["data"]
@@ -231,8 +248,6 @@ def probe(out):
     data=send(url,key(),body,mime)
     with out.open("xb") as f:
         f.write(data)
-    with Image.open(out) as im:
-        need("%dx%d"%im.size==size,"接口返回尺寸不符，请查看测试文件")
     return dict(file=str(out),transport="ok",next="请核对左红右蓝。不能据此判定建筑还原能力")
 
 if __name__=="__main__":

@@ -1,6 +1,6 @@
 # 本机生产入口 v1.5
 
-对话中的执行者负责操作 CLI，客户只需提供图纸、风格和决定。缺少已验证的私有通道且未获可见草稿授权时仍可完成读图与清单，向客户说明生图暂停的具体原因。只有客户明确要求全景时才登记该任务。客户批准的文字风格方案可代替图片参考，记录其范围、颜色、材质和光照。
+对话中的执行者负责操作 CLI，客户只需提供图纸、风格和决定。草稿可在当前对话展示。只有客户明确要求全景时才登记该任务。客户批准的文字风格方案可代替图片参考，记录其范围、颜色、材质和光照。
 
 ## 清单、依据与按阶段提问
 
@@ -27,13 +27,9 @@
 
 ## 候选通道与轮次
 
-每个机位按[机位与两阶段验收](spatial-review.md)登记 frame。私审为默认。只有同一客户的项目授权、机位、渠道和证据均已绑定时才启用可见待审稿。下段仅适用于私审。
+每个机位按[机位与两阶段验收](spatial-review.md)登记 frame。草稿可见，不代表通过。先按[审核与纠偏协议](quality.md)完成 audit-template 和 audit。内置通道无需登记；中转配置与一次授权见[运行与中转](portable.md)。
 
-先按[审核与纠偏协议](quality.md)完成 audit-template 和 audit。下列命令沿用原参数，并须补齐协议中的新字段。
-
-在真实客户账号分别查聊天、预览、通知、下载入口，覆盖初稿及失败修复。保留核查时间、宿主版本、账号角色、用的测试素材与所见。已验证私有且无额外费用的内置 GPT 或原有本地免费宿主，可以登记 state/private-channel.json。字段为 schema_version=1、execution=local_free（原通道）或 builtin_gpt（内置 GPT，另记 extra_charge=false）、channel、reviewer、hidden。hidden 的 chat、previews、notifications、downloads 各项填 file（evidence 内证据）及 sha256。宿主、展示或账户边界变化后立即使这份记录失效并重测。文件夹隐藏、客观上没有看到画面或测试夹具均不足以登记真实隐私。分发版另支持明确授权的 [中转站私审](portable.md)。运行环境只提供自动展示图片的工具时，保持该能力待核，不调用它。
-
-1. `begin` 请求 {"view":"birdseye"}。先检查资料、清单、批准、能力、已核准通道，持久化轮次才返回 dispatch=true、ticket 和 inputs。只有拿到新 ticket 的执行者可按授权向已验证宿主提交一次。actual_inputs 来自实际调用回执（含各路径和完整摘要）。重复 begin 返回已有 ticket，dispatch=false；对照宿主调用台账，结果不明继续等待。宿主需支持按 ticket 去重。核实此前确未调用或结果已被隔离后可 `reconcile`，记录 view、ticket、outcome=never_dispatched 或 quarantined、reviewer、notes、evidence；保留原始调用记录。经宿主核实且留有证据的 never_dispatched 不占出图次数；结果不明或已生成后隔离的调用不能按未发送处理。
+1. `begin` 请求 {"view":"birdseye"}。先检查资料、清单、批准、已知的工具故障和所选通道，持久化轮次才返回 dispatch=true、ticket 和 inputs。只有拿到新 ticket 的执行者可按授权向已验证宿主提交一次。actual_inputs 来自实际调用回执（含各路径和完整摘要）。重复 begin 返回已有 ticket，dispatch=false；对照宿主调用台账，结果不明继续等待。宿主需支持按 ticket 去重。核实此前确未调用或结果已被隔离后可 `reconcile`，记录 view、ticket、outcome=never_dispatched 或 quarantined、reviewer、notes、evidence；保留原始调用记录。经宿主核实且留有证据的 never_dispatched 不占出图次数；结果不明或已生成后隔离的调用不能按未发送处理。
 2. 每次候选放在 state/private-candidates 下单独文件，保留生成 ID、原生像素、实际规格、任何后处理授权与步骤。对每个候选先看原图与候选局部，再看整景和关联机位；记录具体位置、差异、动作、对应源图及边界，不可用统一“合格”代替。运行 `review`，提供 view、ticket、channel、actual_inputs、generation_id、file、sha256、reviewer、proof（evidence 下的报告）、notes、action_taken、local/scene/related（pass、fail、unknown）。像素由脚本解码。鸟瞰初图后最多自动局修三次，其他机位两次。自动修复沿用上次候选，达到上限报 QA_REVIEW_REQUIRED，仅鸟瞰可按[纠偏协议](quality.md)由客户选定底图。证据缺失提前停。内部合格图不是客户已批准图。
    结构通过后对同一实际文件执行 `style-review`，详见[验收字段](spatial-review.md)。未通过不得放行或申请下一张。
 3. `preview` 仅取当前已通过的鸟瞰，展示准确文件，询问客户一次。 `approve-bird` 请求带 preview 返回的 sha256、snapshot 及 provider、text、evidence。房间用自己的 view 依序执行 begin、review、style-review，禁止并行跳过复检。提供给生成器的文件包含同版原图、批准鸟瞰和对象/风格依据。只把通过的关联机位用作交叉核对和外观参考。
@@ -84,3 +80,6 @@
 逐件读实图填写 room_results 对应条目的 pose，禁止照抄 room_card。完整可见时五项必填，局部可见只填写有实据的子项。完全遮挡只填遮挡者 by，画外不得填写定位。关键事实不能核实填 unknown。程序逐项比较已登记的观察值，明确冲突即退回，缺字段先补证。程序不会自行从图片识别家具，也不能验证所有自然语言表述。
 
 开始前核对所读 SKILL.md 与实际 scripts/quality.py 中 VERSION 均为 1.5.13。版本不一致时暂停生产，明确选用同一完整版本，禁止把旧版记录直接标记为新版通过。
+
+### 鸟瞰混合退修（本地修订 3）
+原图和客户要求必须先核清。首件兼有已定位的失败和候选图上看不清的项目时，保留原审查 unknown 及完整台账，只允许同一签认基准一次按失败框局修。纯待核不派单。不得扩大到整幅、重置轮次或把待核当作通过；返图重验整套清单、改动区、边界及保护区。未通过结构和风格不得预览、打包或推进分房。

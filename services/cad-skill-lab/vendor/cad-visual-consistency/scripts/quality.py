@@ -207,7 +207,16 @@ def pixels(path):
     with Image.open(path) as image:
         return signature([image.size,sha256(image.convert("RGBA").tobytes()).hexdigest()])
 
+def image_rounds(root,rows):
+    def empty(r):
+        return (r.get('channel')=='relay' and r.get('status')=='reconciled'
+                and r.get('reconciliation',{}).get('outcome')=='quarantined'
+                and r.get('relay_attempt') and not r.get('relay_receipt') and not r.get('file')
+                and not (root/'state/private-candidates'/('relay-'+r['ticket']+'.png')).exists())
+    return [r for r in rows if not empty(r)]
+
 def shortlist(root,ctx,rows):
+    rows=image_rounds(root,rows)
     check(rows and rows[-1]["status"]=="QA_REVIEW_REQUIRED" and rows[-1].get("qa_version")==VERSION,
           "QA_REVIEW_REQUIRED: 尚未完成初图及三次自动局修")
     check(all(r.get("status") in ("failed","QA_REVIEW_REQUIRED") for r in rows[:4]) and len(rows)>=4,

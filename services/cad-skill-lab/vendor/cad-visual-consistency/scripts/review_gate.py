@@ -12,13 +12,11 @@ def question_action(source, affects_current_stage=True):
         raise ValueError("Unknown evidence classification")
     return "ask_once_with_location" if affects_current_stage else "defer"
 
-def image_action(rounds, *, sources_ready, private_staging, approved_budget=True):
+def image_action(rounds, *, sources_ready):
     """rounds is persisted per view and basis, never per file name.
     Each tuple is (complete artifact digest, object review, full-scene review).
     Caller verifies all cited evidence before constructing these records.
     """
-    if not private_staging:
-        return "block_visible_draft"
     if not sources_ready:
         return "block_source"
     if len(rounds) > 4:
@@ -36,9 +34,7 @@ def image_action(rounds, *, sources_ready, private_staging, approved_budget=True
             return "eligible_for_stage_check" if i==len(rounds)-1 else "block_round_evidence"
     if len(rounds)==4:
         return "manual_hold"
-    if not approved_budget:
-        return "block_budget"
-    return "repair_privately" if rounds else "generate_privately"
+    return "repair_visible_draft" if rounds else "generate_visible_draft"
 
 def verify_archive(archive, expected, sizes):
     problems=[]

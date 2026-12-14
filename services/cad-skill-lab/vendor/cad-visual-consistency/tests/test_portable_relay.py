@@ -74,6 +74,23 @@ class Relay(unittest.TestCase):
             call_cost_ceiling=.3,currency="USD")
         f.f.save(p)
 
+    def test_scoped_relay_without_price_or_surface_checks(self):
+        root=self.root
+        (root/"state/private-channel.json").unlink()
+        atomic_json(root,"state/channel.json",{"schema_version":1,"execution":"relay","channel":"relay"})
+        p=self.f.f.project()
+        for k in ("max_paid_calls","max_paid_cost","call_cost_ceiling","currency"):
+            del p["authorization"][k]
+        self.f.f.save(p)
+        t=self.f.raw("begin")
+        self.assertTrue(t.get("dispatch"),t)
+        with patch.dict(os.environ,CAD_IMAGE_MODEL="not-authorized"), patch.object(relay,"send") as send:
+            with self.assertRaises(ValueError): relay.render(root,t["ticket"])
+            send.assert_not_called()
+        with patch.object(relay,"send",return_value=picture(0)) as send:
+            self.assertEqual(relay.render(root,t["ticket"])["next"],"review")
+            self.assertEqual(send.call_count,1)
+
     def test_private_dispatch_and_room_review(self):
         f=self.f
         for i,view in enumerate(["birdseye","room:Living"]):

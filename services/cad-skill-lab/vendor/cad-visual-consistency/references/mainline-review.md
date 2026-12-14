@@ -10,7 +10,7 @@
 | 7 调用 | 仍从 production begin 取得 ticket、prompt、inputs、output_format。需要复核拟发送指令时传 request.prompt；字面遗漏、增加、改写都会阻断。将返回的 prompt 原样交给现有内置 GPT，按原授权附参考图；模型只能接收图片时从对应原页制取依据图并保留其来源。 | 保存真实宿主实际发送的文本。review.actual_prompt 与本轮登记原文必须一致。缺回执保持待查。鸟瞰由客户明确批准后才能制作分室图。 |
 | 8 全检 | 打开真实原图与真实候选，逐项看当轮 layout_checks、source_checks，检查整景、边界、相关机位和像素。补全[机位与空间验收](spatial-review.md)的 spatial_results。结构通过才可单独执行 style-review。 | layout_results 按原 ID 填 observed 和 result（pass/fail/unknown）。可修的 fail 另填在当前候选上的归一化 box=[左,上,右,下]。全局 local/scene/related 的 fail 或 unknown 在 review_details 同名项写 location、observed。看不清写 unknown 并定位补证，禁止代签通过。 |
 | 9 返修 | 逐房结构错误走[整张重生](production.md#逐房工单)，仅在局修时将同轮所有已见差异合并，指定修改范围及原件。通过既有 GPT 编辑工具处理，返回候选后每项重新检查。 | 保护矩形之外的像素；区外改变或区内零改动均判退。上轮破坏保护区时仍引用损坏前的底图。同画幅按实际解码像素比对。上一轮明确记录的整幅尺寸错误允许改回约定画幅，重新做全部视觉核验；跨分辨率无法声称像素一致。全幅尺寸错误单独复核，不用区域扩大掩盖局部失败。 |
-| 10 停止 | 复用原持久化轮次、私审和发布判断。 | 鸟瞰初图加三次自动局修，其他机位初图加两次。通过即停。耗尽后返回 QA_REVIEW_REQUIRED 和 differences。仅鸟瞰按[客户纠偏](quality.md)筛选两图；缺证据不进入兜底。单案五轮授权不迁移、不自动启用。 |
+| 10 停止 | 复用原持久化轮次、逐图复检和发布判断。 | 鸟瞰初图加三次自动局修，其他机位初图加两次。通过即停。耗尽后返回 QA_REVIEW_REQUIRED 和 differences。仅鸟瞰按[客户纠偏](quality.md)筛选两图；缺证据不进入兜底。单案五轮授权不迁移、不自动启用。 |
 
 ## 最小填写示例
 
@@ -31,6 +31,6 @@
 
 按[逐房结构与家具记录](spatial-review.md#逐房结构与家具记录)补齐所有房间的专属事实与设备位置。用原房间编号填各分房、全景计划机位的 layout_rooms 列表。较大开敞空间可由已有确证起点开始记录路径；door、opening、stair_access 必须有真实来源、两侧空间和位置，opening 对应同页墙。不要为了填表虚构通口。constraints 的状态可用 confirmed、pending、unverifiable。影响布局的待定项登记一次原 issues，确认后在同版清单更新。风格以原 scope 中签认的文本 brief 和 style_references 为准。模型自报收到资料或自报检查均不能代替真实调用和看图。
 
-原有 local_free 登记仍有效。使用内置 GPT 时宿主可登记 execution=builtin_gpt、extra_charge=false，沿用原四个可见性证据；工具会直接展示候选时，正式私审停在调用前。仅已按[同一对话待审稿规则](spatial-review.md)另行授权登记的机位可启用可见草稿。中转站 API 留给后续接入。本版不新增外部调用。
+当前宿主可直接显示待审稿，中转的项目授权见 [运行与中转](portable.md)。
 
 既有项目先在副本补录缺少字段、重新快照并按原流程确认。原输入、认可旧图和轮次保留。已扣轮次的旧候选缺实际指令时走原 reconcile 或人工核查，不伪补回执。普通的“继续”不能作为通过记录。

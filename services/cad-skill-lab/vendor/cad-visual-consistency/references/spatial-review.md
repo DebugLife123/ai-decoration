@@ -53,4 +53,4 @@
 
 ## 对话可见待审稿
 
-默认沿用私审。若本项目客户已明确接受在同一对话看到生成与修图待审稿，才允许在对应机位设 candidate_visibility 为 visible_drafts，随 scope 审批绑定。审批凭据增加 accept_visible_drafts=true 和 visible_notice（真实授权原文）。在 state/visible-channel.json 登记 schema_version=1、execution=builtin_gpt、extra_charge=false、same_client_chat=true、channel、reviewer、snapshot、evidence 和 sha256。缺证据不得启用。不得默认为新项目启用，不对第三方发送或公开。先明确“待审图，尚未验收”。显示的图片仍要逐张保存真实文件和调用回执，完成两阶段复检。宿主不能取得真实回执时只记录未验收，禁止猜测、伪造或手填虚假通过。
+默认可在同一对话展示待审稿，不向第三方公开。显示的图片仍要逐张保存真实文件和调用回执，完成两阶段复检。宿主不能取得真实回执时只记录未验收，禁止猜测、伪造或手填虚假通过。

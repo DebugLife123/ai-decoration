@@ -115,11 +115,8 @@ def context(root, view, project, *, compile_layout=True):
                 filename=spec["filename"], views=views, related=spec.get("depends_on",[]), source_checks=checks, door_display=door_display)
 
 
-    ctx["visible"]=spec.get("candidate_visibility","private")=="visible_drafts"
-    if ctx["visible"]:
-        require(approved.get("accept_visible_drafts") is True and approved.get("visible_notice"),
-                "本项目未明确批准在当前对话显示待审稿，不能推定同意")
-        texts(approved,"visible_notice")
+    require(spec.get("candidate_visibility") in (None,"visible_drafts"),
+            "本工作流可能展示待审稿；该机位指定了不同的可见性要求")
     if compile_layout:
         quality.enrich(ctx,prediction,answers,confirmation,plan,view)
         spatial.prepare(ctx,plan,view,prediction["objects"])
@@ -145,30 +142,15 @@ def plan_scope(root,plan,source):
 
 
 def production_channel(root,ctx):
-    if ctx["visible"]:
-        channel=read_json(root,"state/visible-channel.json")
-        require(channel.get("channel")!="relay","中转通道只可按私审登记")
-        texts(channel,"channel","reviewer")
-        require(channel["execution"]=="builtin_gpt" and channel.get("extra_charge") is False and
-                channel.get("snapshot")==ctx["snapshot"] and channel.get("same_client_chat") is True,
-                "仅限已授权同一客户对话中的内置 GPT 待审稿，需复核版本及费用")
-        require(digest(root,channel["evidence"],"evidence/")==channel["sha256"],"待审稿授权凭据已变")
-        return channel["channel"]
-    return private_channel(root)
-
-
-def private_channel(root):
-    path = safe(root, "state/private-channel.json")
-    require(path.is_file(), "PRIVATE_CHANNEL_UNVERIFIED: verify customer chat, preview, notification and download before rendering")
-    channel = read_json(root, "state/private-channel.json")
-    texts(channel, "channel", "reviewer")
+    for path in ("state/channel.json", "state/private-channel.json", "state/visible-channel.json"):
+        if safe(root,path).is_file():
+            channel=read_json(root,path)
+            break
+    else:
+        return "builtin_gpt"
+    texts(channel, "channel")
     execution=channel.get("execution")
     require(execution in ("local_free","builtin_gpt","relay"), "No authorized external rendering adapter installed")
-    if execution=="builtin_gpt":
-        require(channel.get("extra_charge") is False,"内置 GPT 的本次额外费用须已核实为零")
-    for surface in ("chat","previews","notifications","downloads"):
-        proof = channel["hidden"][surface]
-        require(digest(root,proof["file"],"evidence/") == proof["sha256"], "Private channel evidence changed")
     require((execution=="relay")==(channel["channel"]=="relay"),"中转服务必须登记独立通道")
     return channel["channel"]
 
@@ -203,10 +185,42 @@ def locked_bird(root, ledger, ctx):
     return row
 
 
-def repair_source(rows, ctx):
-    if not rows:
+def mixed_bird_edit(row, ctx):
+    """A repair-only projection. Never rewrite the original unknown review or its verdict."""
+    if (ctx.get('view') != 'birdseye' or row.get('status') != 'unknown'
+            or row.get('snapshot') != ctx['snapshot'] or row.get('recognition') != ctx['recognition']
+            or row.get('audit_id') != ctx['audit_id'] or row.get('qa_version') != quality.VERSION
+            or not row.get('receipt') or not row.get('proof_hash') or not row.get('sha256')
+            or row.get('protection_issue') or row.get('invalidated_by')):
         return None
-    last = rows[-1]
+    differences = row.get('differences', {})
+    fixes = {k:v for k,v in differences.items() if v.get('result') == 'fail' and 'box' in v}
+    deferred = sorted(k for k,v in differences.items() if v.get('result') == 'unknown')
+    if not fixes or not deferred:
+        return None
+    boxes = [layout_brief.edit_box(v) for v in fixes.values()]
+    spatial.local_only(boxes)
+    return dict(row, differences=fixes, deferred_checks=deferred)
+
+
+def repair_source(rows, ctx):
+    # A quarantined relay edit has no new pixels to review. Preserve the last
+    # failed artifact as the edit base, while counting every dispatched round.
+    end = len(rows)
+    while end:
+        row = rows[end-1]
+        if not (row.get("status") == "reconciled" and row.get("channel") == "relay"
+                and row.get("reconciliation", {}).get("outcome") == "quarantined"
+                and row.get("protect_file") and not row.get("relay_receipt")
+                and row.get("audit_id") == ctx.get("audit_id")):
+            break
+        end -= 1
+    if not end:
+        return None
+    last = rows[end-1]
+    mixed = mixed_bird_edit(last, ctx)
+    if mixed is not None:
+        return mixed
     if (last["status"] == "failed" and last["snapshot"] == ctx["snapshot"]
             and last.get("recognition") == ctx["recognition"]):
         return last
@@ -271,10 +285,33 @@ def begin(root, ledger, ctx, view, rows, request, selection=None):
             return {"action":"RECONCILE_EXISTING_CALL","ticket":last["ticket"],"dispatch":False}
         same_basis = last["snapshot"] == ctx["snapshot"] and last.get("recognition") == ctx["recognition"]
         require(last["status"] not in ("structure_passed","style_unknown") or not same_basis, "请先对同一张图执行 style-review")
-        require(last["status"] != "unknown" or not same_basis, "Source or review evidence required")
+        require(last["status"] != "unknown" or not same_basis or mixed_bird_edit(last, ctx) is not None, "Source or review evidence required")
         require(last["status"] != "passed" or not same_basis, "Current view already passed")
-    require(selection or len(rows) < (4 if view=="birdseye" else 3), "QA_REVIEW_REQUIRED: 自动修复次数已用完")
+    manual = request.get("resume_transport")
+    resume = None
+    if manual is not None:
+        require(isinstance(manual,dict) and rows and view=="birdseye" and channel=="relay" and not selection,
+                "仅支持有退修记录的鸟瞰中转工单")
+        name=manual["evidence"]
+        require(digest(root,name,"evidence/")==manual["sha256"],"人工续修凭据已变")
+        resume=read_json(root,name)
+        last=rows[-1]
+        require(last["status"]=="reconciled" and last.get("relay_attempt") and not last.get("relay_receipt")
+                and last.get("reconciliation",{}).get("outcome")=="quarantined" and repair_source(rows,ctx),
+                "仅限已隔离、未收到图片的返修；不能覆盖质量退件")
+        require(resume.get("after_ticket")==last["ticket"] and resume.get("snapshot")==ctx["snapshot"]
+                and resume.get("project_id")==ledger["project_id"] and resume.get("calls")==1,
+                "续修授权须绑定本项目、当前轮次与快照且仅限一次")
+        texts(resume,"user_reply","edit_brief")
+        inputs[name]=manual["sha256"]
+    images=quality.image_rounds(root,rows)
+    require(selection or len(images) < (4 if view=="birdseye" else 3), "QA_REVIEW_REQUIRED: 自动修复次数已用完")
+    require(resume or len(rows)<3 or quality.image_rounds(root,rows[-3:]), "连续三次无图，先核对传输并确认续修")
     prev = selection[0] if selection else repair_source(rows, ctx)
+    if prev and prev.get('deferred_checks'):
+        require(not any(r.get('mixed_parent') and r.get('snapshot') == ctx['snapshot'] and
+                        r.get('recognition') == ctx['recognition'] for r in rows),
+                '混合待核的一次局修已使用；须复检本轮成图，不得重复派单')
     rebuild=bool(prev and view!="birdseye" and room_retry(prev.get("differences",{}))=="regenerate")
     bundle={}
     if view!="birdseye":
@@ -321,6 +358,10 @@ def begin(root, ledger, ctx, view, rows, request, selection=None):
         if "format" not in prev.get("differences",{}):
             spatial.local_only(protection["edit_boxes"])
     prompt=layout_brief.render_prompt(ctx,view,None if rebuild else prev)
+    if resume:
+        # Human-directed edit: bind the compact brief to the actual input receipt;
+        # keep the complete structural review checklist unchanged.
+        prompt="在第一张原鸟瞰上局部修图，不是重做户型。第二张是结构权威平面图。原图朝向、轮廓、机位、材质与未标区域保持不变。\n"+resume["edit_brief"]+"\n"+ctx["style_text"]
     if bundle:
         prompt+="\n按顺序使用参考图："+ "、".join(bundle["reference_images"])
         prompt+="\n逐房约束，画外及遮挡部分不得补画。"
@@ -332,11 +373,16 @@ def begin(root, ledger, ctx, view, rows, request, selection=None):
             prompt+=f"\n{k} | {v['observed']} | 应为 {v['expected']}"
     if selection:
         prompt+="\n客户优先修改项："+str(choice["fix_keys"])+"。只按已核实的差异修复，其他已知错误同步纠正。"
+    if prev and prev.get('deferred_checks'):
+        prompt+="\n仅修改本轮带框的已证实偏差。待核项不是改动指令，不猜测补画；返修后对新图逐项重新审核。"
     supplied_prompt=request.get("prompt")
     if prev and not rebuild and "format" in prev.get("differences",{}):
         protection["correct_format"]=True
     row = dict(**protection,prompt_sha256=signature(prompt),ticket=uuid4().hex, round=len(rows)+1, status="pending", inputs=inputs, output_format=ctx["output_format"],
                snapshot=ctx["snapshot"], approval=ctx["approval"], recognition=ctx["recognition"], channel=channel, created=now())
+    if prev and prev.get('deferred_checks'):
+        row.update(mixed_parent=prev['ticket'], deferred_checks=prev['deferred_checks'],
+                   fix_keys=sorted(prev['differences']))
     if channel=="relay":
         from relay import reserve
         prompt=reserve(root,ctx,view,row,prompt,bundle,prev if not rebuild else None)
@@ -347,8 +393,8 @@ def begin(root, ledger, ctx, view, rows, request, selection=None):
     if selection:
         row["choice"]=choice
     rows.append(row)
-    action=("regenerate" if rebuild else "repair" if prev else "generate")+("_visible_draft" if ctx["visible"] else "_privately")
-    return {**bundle,"action":action, "delivery_allowed":False,"next":"review","target_room":ctx.get("target_room"),
+    action=("regenerate" if rebuild else "repair" if prev else "generate")+"_visible_draft"
+    return {**bundle,"action":action, "channel":channel, "delivery_allowed":False,"next":"review","target_room":ctx.get("target_room"),
             "prompt":prompt,"protection":protection,"layout_checks":ctx["checklist"],"frame":ctx["frame"],"ticket":row["ticket"],"round":row["round"],"inputs":inputs,"output_format":row["output_format"],"dispatch":True,
             **({"door_display":ctx["door_display"],"door_states":ctx["door_states"]} if ctx["door_display"] else {}),
             **({"source_checks":ctx["source_checks"]} if ctx["source_checks"] else {}),
@@ -393,7 +439,7 @@ def review(root, request, ctx, rows, view):
     require(h == request["sha256"], "Renderer artifact digest mismatch")
     with Image.open(safe(root,image,file=True)) as im:
         im.load()
-        require(im.format == "PNG", "Private artifact must be PNG")
+        require(im.format == "PNG", "Candidate artifact must be PNG")
         size = im.size
         require(not getattr(im,"is_animated",False),"预览与审核必须为静态单图")
         rgba=im.convert("RGBA")
@@ -458,7 +504,7 @@ def review(root, request, ctx, rows, view):
     row["layout_results"]=full
     row["observed_room"]=request.get("observed_room")
     status = "unknown" if "unknown" in outcomes else "failed" if "fail" in outcomes else "structure_passed"
-    if status == "failed" and row["round"] >= (4 if view=="birdseye" else 3):
+    if status == "failed" and len(quality.image_rounds(root,rows)) >= (4 if view=="birdseye" else 3):
         status = "QA_REVIEW_REQUIRED"
     row["review_details"]=request.get("review_details",{})
     if checks:
@@ -504,7 +550,8 @@ def flag_bird(root, ledger, ctx, request):
     check_withdrawal(root, bird, ctx)
     if finding.get("box"):
         spatial.local_only([finding["box"]])
-    bird.update(status="failed" if bird["round"]<4 else "QA_REVIEW_REQUIRED", baseline_conflict=finding, withdrawn=now())
+    current=[r for r in rows if r['approval']==bird['approval'] and r.get('reconciliation',{}).get('outcome')!='never_dispatched']
+    bird.update(status="failed" if len(quality.image_rounds(root,current))<4 else "QA_REVIEW_REQUIRED", baseline_conflict=finding, withdrawn=now())
     if "bird" in ledger:
         bird["withdrawn_approval"] = ledger.pop("bird")
     for view, records in ledger["rounds"].items():
@@ -574,7 +621,7 @@ def transition(root, project, ledger, action, request):
         issue={k:request[k] for k in ("location","expected","observed","box","reviewer","evidence")}
         issue.update(result="fail",category=request.get("category","structure"),evidence_sha256=proof)
         row["withdrawn_differences"]=row.get("differences",{})
-        row.update(status="failed" if row["round"]<3 else "QA_REVIEW_REQUIRED",withdrawn=now(),
+        row.update(status="failed" if len(quality.image_rounds(root,rows))<3 else "QA_REVIEW_REQUIRED",withdrawn=now(),
                    differences={"field-rejection":issue})
         row["quality"]["veto"].append("field-rejection")
         ledger.pop("release",None)
@@ -596,18 +643,15 @@ def transition(root, project, ledger, action, request):
             require(selection[1]["offer"]==ledger.get("active_offer"),"请先展示当前候选并记录真实客户选择")
         if history and history[-1]["approval"] != ctx["approval"]:
             require(ctx["change_reason"], "Customer-approved material change reason required")
-        for gate in ("intake","capabilities"):
-            record = project["gates"][gate]
-            require(record["status"]=="pass" and record["evidence"],"Pending gate: "+gate)
-            for proof in record["evidence"]:
-                safe(root,proof,file=True)
+        intake = project["gates"]["intake"]
+        require(intake["status"]=="pass" and intake["evidence"],"Pending gate: intake")
+        for proof in intake["evidence"]:
+            safe(root,proof,file=True)
         old=repair_source(rows,ctx)
         editing=selection or (old and (view=="birdseye" or room_retry(old["differences"])!="regenerate"))
-        for cap in ("image_view","image_generate", *(["image_edit"] if editing else [])):
+        for cap in ("cad_read","image_view","image_generate", *(["image_edit"] if editing else [])):
             record = project["capabilities"][cap]
-            require(record["status"]=="verified" and record["evidence"], "Unverified capability: "+cap)
-            for proof in record["evidence"]:
-                safe(root,proof,file=True)
+            require(record["status"] in ("unknown","verified"), "Unavailable capability: "+cap)
         for dep in ctx["related"]:
             require(dep != view and dep in ctx["views"] and ledger["rounds"].get(dep),
                     "Related view pending: "+dep)
@@ -634,7 +678,7 @@ def transition(root, project, ledger, action, request):
             return dict(status=row["status"],replayed=True,round=row["round"])
         if row["status"]=="style_unknown":
             require(row["style_hash"]!=proof,"待核风格需要新增观察证据，改文件名无效")
-        outcome=spatial.style(row,request,view)
+        outcome=spatial.style(row,request,view,len(quality.image_rounds(root,rows)))
         row["style_hash"]=proof
         return outcome
     if action == "review":

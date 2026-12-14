@@ -153,6 +153,8 @@ def render_format(policy,view):
     panorama = view.partition(":")[0] == "panorama"
     formats = policy.get("output_formats",{})
     result = dict(formats.get(view, formats.get("panorama" if panorama else "standard", {})))
+    if not result and not panorama and policy.get("resolution_mode")=="native":
+        result["native_framing"] = True
     result.setdefault("ratio",[2,1] if panorama else [16,9])
     if policy.get("resolution_mode","4k") == "4k":
         result.setdefault("pixels",[4096,2048] if panorama else [3840,2160])
@@ -165,7 +167,7 @@ def size_issue(spec, kind, actual):
         expected = tuple(spec["pixels"])
         if actual != expected:
             return f"actual image dimensions {actual} do not match required {expected}"
-    else:
+    elif not spec.get("native_framing"):
         a,b = spec["ratio"]
         tolerance = 0 if kind == "panorama" else 2*b
         if abs(w*b - h*a) > tolerance:
@@ -179,8 +181,7 @@ def defaults(name):
             'reference_revision': None,
             'capabilities': {c: {'status': 'unknown', 'evidence': [], 'detail': ''} for c in CAPS},
             'authorization': {'external_upload_approved': False, 'service': None,
-                'max_paid_calls': 0, 'max_paid_cost': None, 'currency': None,
-                'paid_calls_used': 0, 'paid_cost_used': 0, 'approval_evidence': None},
+                'approval_evidence': None},
             'gates': {g: {'status': 'pending', 'evidence': [], 'note': ''} for g in GATES},
             'requested_outputs': {'birdseye': 1, 'rooms': [], 'panoramas': []},
             'outputs': [], 'blockers': []}
@@ -340,10 +341,12 @@ def check(value):
             record = p['capabilities'][cap]
             need(record['status'] in ('unknown', 'verified', 'blocked'), f'Invalid capability {cap}')
             evidence(record['evidence'], f'Capability {cap}', record['status'] == 'verified')
-            if cap in required_caps and record['status'] != 'verified':
+            if cap in required_caps and record['status'] == 'blocked':
                 blockers.append(f'Capability {cap}: {record["status"]}')
         for gate in GATES:
             record = p['gates'][gate]
+            if gate == 'capabilities':  # Per-capability failures are checked above.
+                continue
             need(record['status'] in STATUSES, f'Invalid gate {gate}')
             evidence(record['evidence'], f'Gate {gate}', record['status'] == 'pass')
             optional = gate in ('rooms', 'panoramas') and not requested[gate]
@@ -355,7 +358,9 @@ def check(value):
             need(auth['external_upload_approved'] and auth.get('service') and auth.get('model'),
                  'Local run service configuration missing')
             local_run_receipt(root, auth)
-        else:
+        elif any(k in auth for k in ('max_paid_calls','paid_calls_used','max_paid_cost','paid_cost_used','currency','call_cost_ceiling')):
+            auth = {'max_paid_calls':0, 'paid_calls_used':0, 'paid_cost_used':0,
+                    'max_paid_cost':None, 'currency':None, **auth}
             for key in ('max_paid_calls', 'paid_calls_used'):
                 need(type(auth[key]) is int and auth[key] >= 0, f'Invalid {key}')
             for key in ('max_paid_cost', 'paid_cost_used'):
