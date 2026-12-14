@@ -1,4 +1,4 @@
-import { finalOutputs, isCirculation, birdName, type OutputEdit } from './designerOutputs.ts';
+import { finalOutputs, birdName, type OutputEdit } from './designerOutputs.ts';
 import { cropReference, parseShot, roomPrompt, shotPrompt, frameRule } from './designerRoomShot.ts';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DesignerProject, PlanSheet, Mark, Candidate } from '../src/types/designerPlan.ts';
 import { databaseCredits, CREDIT_COSTS } from './databaseCredits.ts';
-import { defaultRenderRooms } from '../src/features/conceptReport/scope.ts';
+import { designerRoomNames } from '../src/features/designerPlan/spaces.ts';
 
 type Vision = (prompt: string, images: string[]) => Promise<string>;
 type Render = (prompt: string, images: string[]) => Promise<string>;
@@ -420,11 +420,9 @@ export function designerPlanApi(
         p.phase = 'decision';
         p.message = decisionMessage;
       } else {
-        const names = defaultRenderRooms(p.sheet!.rooms.map((r) => ({ name: r.label })));
+        const names = designerRoomNames(p.sheet!.rooms);
         let bad = 0;
-        for (const room of p.sheet!.rooms.filter(
-          (r) => !isCirculation(r.label) && names.includes(r.label),
-        )) {
+        for (const room of p.sheet!.rooms.filter((r) => names.includes(r.label))) {
           if (!(await runView(p, u, room.label, room))) bad++;
         }
         p.phase = bad ? 'blocked' : 'done';

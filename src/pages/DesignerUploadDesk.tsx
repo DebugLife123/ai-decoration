@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { ArrowRight, Check, FileImage, Palette, Upload } from 'lucide-react';
 import './ResidentialBoard.css';
 type Style = { id: string; name: string; image?: string };
-type Props = {
+export type DeskProps = {
   file: File | null;
   preview: string;
   error: string;
@@ -15,7 +15,17 @@ type Props = {
   start: () => void;
   example: () => void;
 };
-export default function DesignerUploadDesk(p: Props) {
+export default function DesignerUploadDesk(
+  p: DeskProps & {
+    board?: ReactNode;
+    sidebar?: ReactNode;
+    results?: ReactNode;
+    report?: ReactNode;
+    scanning?: boolean;
+    heading?: string;
+    onReset?: () => void;
+  },
+) {
   const input = useRef<HTMLInputElement>(null),
     picker = useRef<HTMLDialogElement>(null);
   const [drag, setDrag] = useState(false);
@@ -34,23 +44,34 @@ export default function DesignerUploadDesk(p: Props) {
           <p>从确定的平面布局出发，生成全屋鸟瞰和逐房效果图。</p>
         </div>
         <div className="btns">
-          <button className="btn" disabled={p.busy} onClick={() => input.current?.click()}>
-            <Upload />
-            上传户型图
-          </button>
-          <button
-            className="btn desk-style-entry"
-            disabled={p.busy}
-            aria-haspopup="dialog"
-            onClick={() => picker.current?.showModal()}
-          >
-            <Palette />
-            选择风格 · {p.style.name}
-          </button>
-          <button className="btn primary" disabled={!p.file || p.busy} onClick={p.start}>
-            {p.busy ? '正在提交…' : '开始识读图纸'}
-            <ArrowRight />
-          </button>
+          {p.sidebar ? (
+            <>
+              <span className="pill">{p.heading}</span>
+              <button className="btn" disabled={p.busy} onClick={p.onReset}>
+                另建方案
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn" disabled={p.busy} onClick={() => input.current?.click()}>
+                <Upload />
+                上传户型图
+              </button>
+              <button
+                className="btn desk-style-entry"
+                disabled={p.busy}
+                aria-haspopup="dialog"
+                onClick={() => picker.current?.showModal()}
+              >
+                <Palette />
+                选择风格 · {p.style.name}
+              </button>
+              <button className="btn primary" disabled={!p.file || p.busy} onClick={p.start}>
+                {p.busy ? '正在提交…' : '开始识读图纸'}
+                <ArrowRight />
+              </button>
+            </>
+          )}
         </div>
       </header>
       <input
@@ -70,53 +91,68 @@ export default function DesignerUploadDesk(p: Props) {
           <article className="card board">
             <div className="bar">
               <h2>户型设计图板</h2>
-              <small>{p.file ? '原图预览' : '等待图纸'}</small>
+              <small>{p.scanning ? '识读中' : p.file || p.board ? '原图预览' : '等待图纸'}</small>
             </div>
-            <aside className="desk-upload-advice">
-              <p className="desk-advice-label">上传最终平面方案图</p>
-              <p className="desk-advice-note">
-                保留墙线、门窗、家具与房间名称；CAD 或 PDF 请先导出为图片。
-              </p>
-            </aside>
+            {!p.sidebar && (
+              <aside className="desk-upload-advice">
+                <p className="desk-advice-label">上传最终平面方案图</p>
+                <p className="desk-advice-note">
+                  保留墙线、门窗、家具与房间名称；CAD 或 PDF 请先导出为图片。
+                </p>
+              </aside>
+            )}
             <div
               className={'field' + (drag ? ' dp-dragging' : '')}
               onDragOver={(e) => {
                 e.preventDefault();
-                setDrag(true);
+                if (!p.sidebar) setDrag(true);
               }}
               onDragLeave={() => setDrag(false)}
               onDrop={(e) => {
                 e.preventDefault();
                 setDrag(false);
-                if (!p.busy) p.choose(e.dataTransfer.files[0]);
+                if (!p.sidebar && !p.busy) p.choose(e.dataTransfer.files[0]);
               }}
             >
-              {p.preview ? (
-                <>
-                  <img className="layer" src={p.preview} alt="本地方案图预览" onError={p.invalid} />
-                  <button
-                    className="btn dp-replace"
-                    disabled={p.busy}
-                    onClick={() => input.current?.click()}
-                  >
-                    更换图纸
-                  </button>
-                </>
-              ) : (
-                <div className="empty">
-                  <img src="/residential-drawing.svg" alt="" />
-                  <div>
-                    <h2>放入你的户型图</h2>
-                    <p>点击上传，或将图纸拖入这里</p>
-                    <p>JPG / PNG · 单张不超过 24 MB</p>
+              {p.board ||
+                (p.preview ? (
+                  <>
+                    <img
+                      className="layer"
+                      src={p.preview}
+                      alt="本地方案图预览"
+                      onError={p.invalid}
+                    />
                     <button
-                      className="btn"
+                      className="btn dp-replace"
                       disabled={p.busy}
                       onClick={() => input.current?.click()}
                     >
-                      <Upload />
-                      选择图纸
+                      更换图纸
                     </button>
+                  </>
+                ) : (
+                  <div className="empty">
+                    <img src="/residential-drawing.svg" alt="" />
+                    <div>
+                      <h2>放入你的户型图</h2>
+                      <p>点击上传，或将图纸拖入这里</p>
+                      <p>JPG / PNG · 单张不超过 24 MB</p>
+                      <button
+                        className="btn"
+                        disabled={p.busy}
+                        onClick={() => input.current?.click()}
+                      >
+                        <Upload />
+                        选择图纸
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {p.scanning && (
+                <div className="scanning" role="status" aria-label="正在识别图纸">
+                  <div className="scanbeam">
+                    <span className="scanlabel">正在识别图纸</span>
                   </div>
                 </div>
               )}
@@ -133,45 +169,58 @@ export default function DesignerUploadDesk(p: Props) {
               </p>
             )}
           </article>
+          {p.results}
         </div>
         <aside className="card right">
-          <div className="paneltitle">
-            <h2>方案设置</h2>
-            <span className="pill">准备阶段</span>
-          </div>
-          <p className="reportl">当前风格 · {p.style.name}</p>
-          {p.style.image && (
-            <img className="dp-style-cover" src={p.style.image} alt={p.style.name + '风格参考'} />
+          {p.sidebar || (
+            <>
+              <div className="paneltitle">
+                <h2>方案设置</h2>
+                <span className="pill">准备阶段</span>
+              </div>
+              <p className="reportl">当前风格 · {p.style.name}</p>
+              {p.style.image && (
+                <img
+                  className="dp-style-cover"
+                  src={p.style.image}
+                  alt={p.style.name + '风格参考'}
+                />
+              )}
+              <button
+                className="desk-style-change"
+                disabled={p.busy}
+                onClick={() => picker.current?.showModal()}
+              >
+                <Palette size={16} />
+                更换风格
+              </button>
+              <hr />
+              <h2>出图流程</h2>
+              <ol className="timeline">
+                {[
+                  '识读原图，确认布局疑点',
+                  '生成全屋鸟瞰，确认采用图',
+                  '按空间出图，按需圈选修改',
+                  '整理全屋汇报，导出 PPT / PDF',
+                ].map((step, i) => (
+                  <li className={'step ' + (i === 0 ? 'current' : '')} key={step}>
+                    <i className="node" />
+                    <div>{step}</div>
+                  </li>
+                ))}
+              </ol>
+              <p>走廊和玄关保留在鸟瞰中，不单独出图。</p>
+              <small>识图 1 积分，效果图每次生成 1 积分。</small>
+              <div className="aside-action">
+                <button className="btn" disabled={p.busy} onClick={p.example}>
+                  体验示例流程
+                </button>
+              </div>
+            </>
           )}
-          <button
-            className="desk-style-change"
-            disabled={p.busy}
-            onClick={() => picker.current?.showModal()}
-          >
-            <Palette size={16} />
-            更换风格
-          </button>
-          <hr />
-          <h2>出图流程</h2>
-          <ol className="timeline">
-            {['识读原图，确认布局疑点', '生成全屋鸟瞰，确认采用图', '按空间出图，按需圈选修改'].map(
-              (step, i) => (
-                <li className={'step ' + (i === 0 ? 'current' : '')} key={step}>
-                  <i className="node" />
-                  <div>{step}</div>
-                </li>
-              ),
-            )}
-          </ol>
-          <p>走廊和玄关保留在鸟瞰中，不单独出图。</p>
-          <small>识图 1 积分，效果图每次生成 1 积分。</small>
-          <div className="aside-action">
-            <button className="btn" disabled={p.busy} onClick={p.example}>
-              体验示例流程
-            </button>
-          </div>
         </aside>
       </div>
+      {p.report}
       <dialog ref={picker} className="desk-picker" aria-label="选择空间风格">
         <div className="row">
           <h2>选择空间风格</h2>

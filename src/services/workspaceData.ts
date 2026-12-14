@@ -1,13 +1,18 @@
 import { localWorkspaceDataAdapter } from './localDataAdapter';
 import { businessApiConfig } from './businessData';
 import { loadCatalogMaterials } from './materialCatalog';
-import { authApiBaseUrl, currentAccessToken, isLocalDemoSession, readAuthSession } from './authSession';
+import { sessionAuthorizationHeaders, authApiBaseUrl, currentAccessToken, isLocalDemoSession, readAuthSession } from './authSession';
 import type { Project, WorkspaceDataAdapter } from './dataContracts';
 
 type ApiEnvelope<T> = { code: string; message: string; data: T; timestamp: string };
 const canonicalAssetUrls = new Map<string, string>();
 
 export async function readGenerationImage(url: string) {
+  if (/^\/api\/designer-plans\/[a-f0-9-]+\/image\/[\w.-]+$/.test(url)) {
+    const response = await fetch(url, { headers: sessionAuthorizationHeaders() });
+    if (!response.ok) throw new Error('无法读取设计师方案图素材。');
+    return URL.createObjectURL(await response.blob());
+  }
   if (!url.startsWith('/api/v1/projects/')) return url;
   const response = await fetch(`${businessApiConfig.baseUrl}${url}`, { headers: { Authorization: `Bearer ${currentAccessToken()}` } });
   if (!response.ok) throw new Error('无法读取已保存的效果图');
