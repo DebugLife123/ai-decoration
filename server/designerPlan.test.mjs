@@ -1,6 +1,6 @@
 import { isCirculation, finalOutputs } from './designerOutputs.ts';
 import sharp from 'sharp';
-import { cropReference, parseShot } from './designerRoomShot.ts';
+import { cropReference, parseShot, roomPrompt } from './designerRoomShot.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sheetFrom, verdict } from './designerPlan.ts';
@@ -66,15 +66,17 @@ async function listen(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
+for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passage'])
   test(
-    mode === 'recompose'
-      ? 'wrong room camera regenerates from crops only and rejects a repeated overhead'
-      : mode === 'incomplete'
-        ? 'incomplete first bird review allows continuing without a replacement or a rerender'
-        : mode === 'retry'
-          ? 'timeout retries resume the interrupted step and a designer can use the final bird unchanged'
-          : 'two failed repairs allow a manual replacement',
+    mode === 'blocked-passage'
+      ? 'a wall blocking a passage regenerates from original crops and a second failure is withheld'
+      : mode === 'recompose'
+        ? 'wrong room camera regenerates from crops only and rejects a repeated overhead'
+        : mode === 'incomplete'
+          ? 'incomplete first bird review allows continuing without a replacement or a rerender'
+          : mode === 'retry'
+            ? 'timeout retries resume the interrupted step and a designer can use the final bird unchanged'
+            : 'two failed repairs allow a manual replacement',
     async (t) => {
       const direct = mode === 'retry';
       const root = await mkdtemp(join(tmpdir(), 'designer-plan-test-'));
@@ -94,6 +96,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
       const shot = {
         cadBox: [0.1, 0.2, 0.8, 0.7],
         birdBox: [0.05, 0.1, 0.75, 0.8],
+        passages: [],
         station: '客厅垭口',
         toward: '茶台',
         visible: '左侧茶凳',
@@ -140,6 +143,14 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
             ? { ...review, apertures: [aperture('closed', 'open')] }
             : {
                 ...review,
+                openings:
+                  mode === 'blocked-passage'
+                    ? {
+                        status: 'fail',
+                        location: '单椅后方',
+                        observed: '通往品茶区的地面被新增实墙封堵',
+                      }
+                    : check,
                 frame: {
                   kind: mode === 'recompose' ? 'overhead' : 'eye_level',
                   observed: '所见机位与范围',
@@ -271,9 +282,13 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
         return;
       }
       assert.equal((await post(`/${id}/manual`, { revision, image, replacement })).status, 202);
-      if (mode === 'recompose') {
+      if (mode === 'recompose' || mode === 'blocked-passage') {
         const stopped = await waitFor('blocked');
-        assert.equal(stopped.candidates.at(-1).status, 'fail');
+        assert.deepEqual(
+          stopped.candidates.map((c) => c.subject),
+          ['全屋鸟瞰'],
+        );
+        assert.match(stopped.roomIssues.R1, /待人工处理/);
         assert.equal(renders.length, 5);
         assert.match(renders[4].prompt, /全新构图/);
         assert.deepEqual(renders[4].images, renders[3].images);
@@ -360,4 +375,52 @@ test('only final results and independently renderable spaces are published', () 
     finalOutputs({ candidates: list, phase: 'rooms' }).map((c) => c.image),
     ['b', 'v2'],
   );
+});
+
+test('public room crops include near and far evidence independently in each reference', () => {
+  const room = { label: '会客厅', fact: '上通品茶区，下通门厅', x: 0.6, y: 0.4 };
+  const passage = {
+    sightline: '从门厅看过去，单椅后方可见连续地面与茶桌',
+    cad: [
+      [0.6, 0.3],
+      [0.65, 0.15],
+    ],
+    bird: [
+      [0.5, 0.25],
+      [0.55, 0.1],
+    ],
+  };
+  const draft = {
+    station: '门厅侧入口',
+    toward: '茶几',
+    visible: '沙发',
+    cadBox: [0.5, 0.22, 0.76, 0.52],
+    birdBox: [0.48, 0.16, 0.79, 0.49],
+    passages: [passage],
+  };
+  const shot = parseShot(JSON.stringify(draft), room);
+  assert.ok(shot.cadBox[1] < 0.15 && shot.birdBox[1] < 0.1);
+  assert.match(roomPrompt(shot), /单椅后方可见连续地面与茶桌/);
+  for (const passages of [
+    [],
+    [
+      {
+        ...passage,
+        cad: [
+          [0.6, 0.3],
+          [0.6, 0.3],
+        ],
+      },
+    ],
+    [
+      {
+        ...passage,
+        bird: [
+          [0.5, 0.25],
+          [2, 1],
+        ],
+      },
+    ],
+  ])
+    assert.throws(() => parseShot(JSON.stringify({ ...draft, passages }), room));
 });

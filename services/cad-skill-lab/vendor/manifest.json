@@ -18,7 +18,7 @@
     "references/local-pdf.md": "be01140d74d32eef57987dcd2a0d72b57344b992206fa72121a6e4c2a32ea2a8",
     "references/quality.md": "2f9f691de1a5b9f00f698648e5550e3de76794dc2092ee50b19f21a2964ef2a3",
     "references/recognition-evaluation.md": "3846945eb2beef1c3723f248f19528349f563d13fe407af3f49bb2316c0c7c4b",
-    "references/image-and-panorama.md": "ed372968352ed71534ae3e74888d5ca722ae3dded3faba13404607c62d8441f3",
+    "references/image-and-panorama.md": "d8df7180014ba63f755bbb82f4518604abcac1895f20389a9044742274b81b43",
     "references/intake.md": "f74a2a584bf137f77f11e714d95b07b48c6a5d93d14d089863e191f70f809a24",
     "references/mainline-review.md": "b844c32fe81f2bcb8f82c2802e519ff4a8abde3d4c45e3225acd573060035d45",
     "references/project-records.md": "f43e1696f1017f6db46ec1025a91bc094313ecc4fd00c00b313c10eaec7c066e",
@@ -68,5 +68,5 @@
   },
   "local_profile": "local_test_no_cost",
   "upstream_manifest": "manifest.upstream.json",
-  "workflow_revision": 1
+  "workflow_revision": 2
 }

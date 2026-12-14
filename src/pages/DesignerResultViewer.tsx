@@ -81,9 +81,11 @@ export default function ResultViewer({
           const v = versions.find((item) => item.subject === name);
           const state = v
             ? '已出图'
-            : ['done', 'blocked'].includes(project.phase) && !project.retryPhase
-              ? '未生成'
-              : '待返回';
+            : project.sheet?.rooms.some((r) => r.label === name && project.roomIssues?.[r.id])
+              ? '待人工处理'
+              : ['done', 'blocked'].includes(project.phase) && !project.retryPhase
+                ? '未生成'
+                : '待返回';
           return (
             <button
               className="thumb"
@@ -138,6 +140,12 @@ export default function ResultViewer({
                 朝向：{shot.toward}
                 <br />
                 画面范围：{shot.visible}
+                {shot.passages?.map((p, i) => (
+                  <span key={i}>
+                    <br />
+                    跨区视线：{p.sightline}
+                  </span>
+                ))}
               </p>
             </details>
           )}

@@ -1,6 +1,8 @@
+export type PassagePoints = [[number, number], [number, number]];
 export type RoomShot = {
   cadBox: [number, number, number, number];
   birdBox: [number, number, number, number];
+  passages?: { sightline: string; cad: PassagePoints; bird: PassagePoints }[];
   station: string;
   toward: string;
   visible: string;

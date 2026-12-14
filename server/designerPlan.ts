@@ -103,6 +103,7 @@ export function verdict(s: string, bird = false, room = false) {
       });
     }
   }
+  const failedBoundary = checks[0].status === 'fail' || checks[1].status === 'fail';
   let recompose = false;
   if (room) {
     const f = object(o.frame);
@@ -132,7 +133,7 @@ export function verdict(s: string, bird = false, room = false) {
       : checks.some((c) => c.status === 'unknown')
         ? 'unknown'
         : 'pass') as Candidate['status'],
-    recompose,
+    recompose: recompose || (room && failedBoundary),
     note: checks.map((c) => `${c.status} · ${c.location}：${c.observed}`).join('\n'),
     fix: checks
       .filter((c) => c.status === 'fail')
@@ -177,6 +178,7 @@ export function manualImage(value: unknown) {
   return data;
 }
 type WorkPhase = NonNullable<DesignerProject['retryPhase']>;
+const rejectedRoomMessage = '两次出图仍与图纸不符，待人工处理。';
 const decisionMessage = '请选择使用当前鸟瞰进入逐房出图，或先人工修改。';
 const legacyTimeout = /模型服务响应超时|(?:请求|总耗时)超过 [\d.]+ 秒/;
 function restoreProject(p: RecordState) {
@@ -295,10 +297,16 @@ export function designerPlanApi(
       if (p.roomIssues?.[room.id]) return false;
       p.shots ??= {};
       let shot = p.shots[room.id];
-      if (!shot) {
+      if (!shot || (!shot.passages && done?.note !== '等待复核')) {
         p.message = subject + ' · 定位局部与取景机位';
         await save(p);
-        const raw = await vision(shotPrompt(room, basis), [original, bird]);
+        const neighbors = p.sheet!.rooms.filter(
+          (r) => r.id !== room.id && (room.fact.includes(r.label) || r.fact.includes(room.label)),
+        );
+        const raw = await vision(
+          shotPrompt(room, basis + '。相邻空间记录：' + JSON.stringify(neighbors)),
+          [original, bird],
+        );
         try {
           shot = parseShot(raw, room);
         } catch {
@@ -306,6 +314,8 @@ export function designerPlanApi(
           await save(p);
           return false;
         }
+        // A legacy failed draft was reviewed without the passage rule. Do not reuse its geometry.
+        if (done?.status === 'fail') done.recompose = true;
         p.shots[room.id] = shot;
         await save(p);
       }
@@ -374,7 +384,7 @@ export function designerPlanApi(
         await save(p);
       }
       const review = await vision(
-        `${room ? instruction + '。' + frameRule : '第一张原图'}，最后一张候选${bird ? '，中间图是鸟瞰参考' : ''}。先独立观察候选再对照，不照抄期望。目标${subject}，${room ? '只审核此机位应见物件' : '核全屋'}；原图及已确认要求：${basis}。具体检查结构与通路、开口门扇及隔断、家具设备的数量归属、风格。每项给清楚位置与实际所见，看不清为unknown；确定偏差为fail，不以风格抵消。${room ? '' : birdOpeningRule + ' 先从原图清点全部门窗与无扇敞口，每处在 apertures 数组单独列出 {location,expected,actual,observed}。expected/actual 只用 closed、open、leafless、fixed、unknown，画面门叶斜伸即 open，不可辨即 unknown。'} 返回JSON含四个必需键structure,openings,furniture,style，每个值格式 {"status":"pass|fail|unknown","location":"位置","observed":"实际所见及有误时所需纠正"}。`,
+        `${room ? instruction + '。' + frameRule : '第一张原图'}，最后一张候选${bird ? '，中间图是鸟瞰参考' : ''}。先独立观察候选再对照，不照抄期望。目标${subject}，${room ? '逐条核对工单跨区视线，在openings写出候选中开口两侧及连续地面的实见证据。新增实墙、封堵或用隔断替代开放通路必须判fail；无法确认判unknown。' : '核全屋'}；原图及已确认要求：${basis}。具体检查结构与通路、开口门扇及隔断、家具设备的数量归属、风格。每项给清楚位置与实际所见，看不清为unknown；确定偏差为fail，不以风格抵消。${room ? '' : birdOpeningRule + ' 先从原图清点全部门窗与无扇敞口，每处在 apertures 数组单独列出 {location,expected,actual,observed}。expected/actual 只用 closed、open、leafless、fixed、unknown，画面门叶斜伸即 open，不可辨即 unknown。'} 返回JSON含四个必需键structure,openings,furniture,style，每个值格式 {"status":"pass|fail|unknown","location":"位置","observed":"实际所见及有误时所需纠正"}。`,
         [...refs, generated],
       );
       let v: ReturnType<typeof verdict>;
@@ -391,6 +401,8 @@ export function designerPlanApi(
         return false;
       }
       Object.assign(c, { status: v.status, note: v.note, repair: v.fix, recompose: v.recompose });
+      if (room && n === 2 && v.status === 'fail')
+        (p.roomIssues ??= {})[room.id] = rejectedRoomMessage;
       await save(p);
       if (v.status === 'pass') return true;
       if (!v.fix) return false;
@@ -489,6 +501,12 @@ export function designerPlanApi(
         if (!active.has(id) && ['reading', 'bird', 'rooms'].includes(view.phase)) {
           view.phase = 'blocked';
           view.message = '服务已中断，请核对记录；未自动重复调用。';
+        }
+        // Older projects kept the rejected final attempt without a per-room issue.
+        for (const room of p.sheet?.rooms ?? []) {
+          const last = p.candidates.filter((c) => c.subject === room.label).at(-1);
+          if (last?.status === 'fail' && last.attempt >= 2)
+            (view.roomIssues ??= {})[room.id] ??= rejectedRoomMessage;
         }
         view.candidates = finalOutputs(p, p.outputEdits);
         return send(200, view);

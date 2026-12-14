@@ -10,7 +10,7 @@ export function finalOutputs(p: DesignerProject, edits: OutputEdit[] = []) {
     if (c.subject === birdName) {
       if (!['decision', 'rooms', 'done', 'manual', 'approve'].includes(p.phase) && !p.approved)
         continue;
-    } else if (c.status === 'fail' && c.attempt < 2) continue;
+    } else if (c.status === 'fail') continue;
     finals.set(c.subject, c);
   }
   if (p.manualReview && finals.has(birdName))
