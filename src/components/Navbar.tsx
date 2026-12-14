@@ -12,6 +12,7 @@ type NavItem = { path: string; label: string; detail?: string; icon?: ReactNode 
 const creationItems: NavItem[] = [
   { path: '/ai-studio', label: 'AI对话创作台', detail: '用对话创作你的空间方案', icon: <WandSparkles /> },
   { path: '/workspace', label: '设计工作台', detail: '从空间灵感到设计方案', icon: <WandSparkles /> },
+  { path: '/designer-plan', label: '设计师方案图', detail: '核清设计布局，再逐房出图', icon: <Layers /> },
   { path: '/canvas', label: '空间设计画布', detail: '自由编排你的空间创意', icon: <Layers /> },
 ];
 const resourceItems: NavItem[] = [

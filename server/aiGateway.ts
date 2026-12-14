@@ -1,3 +1,4 @@
+import { designerPlanApi } from './designerPlan.ts';
 import { describeReviewReferences } from '../src/features/designQuality/reviewReferences.ts';
 import { roomReferences } from './roomReferences.ts';
 import { planRoutes } from '../src/features/conceptReport/planAnalysis.ts';
@@ -564,6 +565,16 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     reviewTimeoutMs: timeoutValue('AI_REVIEW_TIMEOUT_MS', DEFAULT_REVIEW_TIMEOUT_MS),
     imageTimeoutMs: timeoutValue('AI_IMAGE_TIMEOUT_MS', DEFAULT_IMAGE_TIMEOUT_MS),
   };
+  const designer = designerPlanApi(env, async (prompt, images) => {
+    const content = [{type:'text',text:prompt}, ...images.map(url=>({type:'image_url',image_url:{url,detail:'high'}}))];
+    const stages = images.length === 1 ? 'designer-analysis' : 'room-review';
+    let failure: unknown;
+    for (const model of new Set([config.visionModel,...(config.visionFallbackModels||[])])) {
+      try { return textFrom(await callApi(config,'/chat/completions',{method:'POST',body:JSON.stringify({model,messages:[{role:'user',content}]})},{operation:'designer-plan',stage:stages,model,maxAttempts:1})); }
+      catch(e){failure=e;if(!(e instanceof UpstreamError && [403,404].includes(e.status))) throw e;}
+    }
+    throw failure;
+  }, async(prompt,images)=>(await edit(config,images,prompt,{operation:'designer-plan',maxAttempts:1})).imageUrl);
   const jobs = new Map<string, GenerationJob>();
   // Inputs are retained only while a partial job can be retried. Never return them from a status endpoint.
   const retryInputs = new Map<string, GenerateRequest>();
@@ -801,6 +812,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     server.middlewares.use('/api/ai/annotate-floorplan', safe(annotationMiddleware));
     server.middlewares.use('/api/ai/public-space-analysis', safe(publicAnalysisMiddleware));
     server.middlewares.use('/api/ai/validate-showcase', safe(validateShowcaseMiddleware));
+    server.middlewares.use('/api/designer-plans', safe(designer));
     server.middlewares.use('/api/credits', safe(creditsMiddleware));
   };
   return {

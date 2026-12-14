@@ -12,6 +12,7 @@ import AdminDashboardPage from './pages/AdminDashboardPage';
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
+import DesignerPlanPage from './pages/DesignerPlanPage';
 import BrandTransition from './components/BrandTransition';
 import LandingPage from './pages/LandingPage';
 import InspirationPage from './pages/InspirationPage';
@@ -120,6 +121,7 @@ function App() {
           <Route path="/ai-studio/library" element={<RoleRoute role="consumer"><Suspense fallback={<p role="status">正在读取创作记录…</p>}><StudioPreview archive /></Suspense></RoleRoute>} />
           <Route path="/ai-studio/*" element={<RoleRoute role="consumer"><Suspense fallback={<p role="status">正在打开创作台…</p>}><StudioPreview /></Suspense></RoleRoute>} />
           <Route path="/admin/ai-studio" element={<AdminRoute><AdminAiStudioPage /></AdminRoute>} />
+          <Route path="/designer-plan" element={<RoleRoute role="consumer"><DesignerPlanPage /></RoleRoute>} />
           <Route path="/workspace" element={<RoleRoute role="consumer"><WorkspacePage /></RoleRoute>} />
           <Route path="/cad-workflow" element={<Navigate to="/workspace?source=cad" replace />} />
           <Route path="/canvas" element={<CanvasRoute><CanvasPage /></CanvasRoute>} />
