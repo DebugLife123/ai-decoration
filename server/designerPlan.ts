@@ -1,3 +1,4 @@
+import { finalOutputs, isCirculation, birdName, type OutputEdit } from './designerOutputs.ts';
 import { cropReference, parseShot, roomPrompt, shotPrompt, frameRule } from './designerRoomShot.ts';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
@@ -12,7 +13,11 @@ import { defaultRenderRooms } from '../src/features/conceptReport/scope.ts';
 type Vision = (prompt: string, images: string[]) => Promise<string>;
 type Render = (prompt: string, images: string[]) => Promise<string>;
 type User = { userId: string; displayName: string };
-type RecordState = DesignerProject & { styleNote: string; owner: string };
+type RecordState = DesignerProject & {
+  styleNote: string;
+  owner: string;
+  outputEdits?: OutputEdit[];
+};
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const uid = /^[0-9a-f-]{36}$/;
 const pic = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -417,7 +422,9 @@ export function designerPlanApi(
       } else {
         const names = defaultRenderRooms(p.sheet!.rooms.map((r) => ({ name: r.label })));
         let bad = 0;
-        for (const room of p.sheet!.rooms.filter((r) => names.includes(r.label))) {
+        for (const room of p.sheet!.rooms.filter(
+          (r) => !isCirculation(r.label) && names.includes(r.label),
+        )) {
           if (!(await runView(p, u, room.label, room))) bad++;
         }
         p.phase = bad ? 'blocked' : 'done';
@@ -474,19 +481,24 @@ export function designerPlanApi(
       }
       // Old projects stopped at the previous one-repair limit; do not re-render or charge on migration.
       if (req.method === 'GET' && !action) {
-        const { owner: _owner, styleNote: _note, ...view } = p;
+        const {
+          owner: _owner,
+          styleNote: _note,
+          outputEdits: _edits,
+          manualReview: _manual,
+          ...view
+        } = p;
         if (!active.has(id) && ['reading', 'bird', 'rooms'].includes(view.phase)) {
           view.phase = 'blocked';
           view.message = '服务已中断，请核对记录；未自动重复调用。';
         }
+        view.candidates = finalOutputs(p, p.outputEdits);
         return send(200, view);
       }
       if (
         req.method === 'GET' &&
         action === 'image' &&
-        (name === 'source' ||
-          (p.manualReview && name === p.manualReview.image) ||
-          p.candidates.some((c) => c.image === name))
+        (name === 'source' || finalOutputs(p, p.outputEdits).some((c) => c.image === name))
       ) {
         const data = await image(p, name);
         res.writeHead(200, {
@@ -496,7 +508,10 @@ export function designerPlanApi(
         res.end(Buffer.from(data.slice(data.indexOf(',') + 1), 'base64'));
         return;
       }
-      if (req.method !== 'POST' || !['confirm', 'approve', 'manual', 'retry'].includes(action))
+      if (
+        req.method !== 'POST' ||
+        !['confirm', 'approve', 'manual', 'retry', 'adopt-edit'].includes(action)
+      )
         throw err('操作不存在。', 404);
       const b = await body(req);
       if (b.revision !== p.revision) throw err('图纸版本已变化。', 409);
@@ -507,7 +522,24 @@ export function designerPlanApi(
         p = restoreProject(
           JSON.parse(await readFile(join(root, hash(u.userId), id, 'project.json'), 'utf8')),
         );
-        if (action === 'retry') {
+        if (action === 'adopt-edit') {
+          if (!['decision', 'done', 'blocked'].includes(p.phase) || p.retryPhase)
+            throw err('请在出图结束后再修改。', 409);
+          const current = finalOutputs(p, p.outputEdits).find((c) => c.image === b.image);
+          if (!current) throw err('当前图片已变化，请重新打开后修改。', 409);
+          const data = manualImage(b.replacement),
+            instruction = text(b.instruction, 600),
+            imageId = randomUUID();
+          await writeFile(join(folder(p), imageId), data, { mode: 0o600 });
+          (p.outputEdits ??= []).push({
+            subject: current.subject,
+            base: current.image,
+            image: imageId,
+            instruction,
+          });
+          await save(p);
+          active.delete(id);
+        } else if (action === 'retry') {
           if (p.phase !== 'blocked' || !p.retryPhase) throw err('当前没有可重试的超时步骤。', 409);
           await startWork(p, u, p.retryPhase);
         } else if (action === 'confirm') {
@@ -526,7 +558,7 @@ export function designerPlanApi(
             throw err('请用方位区分重名空间。');
           await startWork(p, u, 'bird');
         } else {
-          const bird = p.candidates.at(-1);
+          const bird = finalOutputs(p, p.outputEdits).find((c) => c.subject === birdName);
           if (!bird || bird.subject !== '全屋鸟瞰' || bird.image !== b.image)
             throw err('鸟瞰版本已变，请刷新后确认。', 409);
           if (action === 'manual') {

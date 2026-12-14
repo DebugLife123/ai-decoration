@@ -1,3 +1,4 @@
+import { isCirculation, finalOutputs } from './designerOutputs.ts';
 import sharp from 'sharp';
 import { cropReference, parseShot } from './designerRoomShot.ts';
 import assert from 'node:assert/strict';
@@ -118,7 +119,10 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
         if (images.length === 1) {
           timeoutOnce('read');
           return JSON.stringify({
-            rooms: (direct ? ['客厅', '主卧'] : ['客厅']).map((label) => ({
+            rooms: (direct
+              ? ['客厅', '主卧', '北侧走廊', '入户玄关']
+              : ['客厅', '过道', '玄关区']
+            ).map((label) => ({
               label,
               fact: '入口',
               x: 0.5,
@@ -190,36 +194,49 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
       assert.equal((await post(`/${id}/retry`, { revision })).status, 409);
       assert.equal((await post(`/${id}/confirm`, { revision, answers: {} })).status, 202);
       if (direct) {
-        await retry('bird', 1);
-        await retry('bird', 3);
+        await retry('bird', 0);
+        await retry('bird', 0);
       }
       const manual = await waitFor('decision');
       if (mode === 'incomplete') {
         assert.equal(manual.candidates.length, 1);
         const [bird] = manual.candidates;
         assert.equal(bird.status, 'unknown');
-        assert.equal((await post(`/${id}/approve`, { revision, image: bird.image })).status, 202);
+        assert.equal(
+          (
+            await post(`/${id}/adopt-edit`, {
+              revision,
+              image: bird.image,
+              replacement,
+              instruction: '换木色',
+            })
+          ).status,
+          202,
+        );
+        const updated = await waitFor('decision');
+        assert.equal(updated.candidates.length, 1);
+        const adopted = updated.candidates[0].image;
+        assert.notEqual(bird.image, adopted);
+        assert.equal((await post(`/${id}/approve`, { revision, image: adopted })).status, 202);
         const done = await waitFor('done');
-        assert.equal(done.approved, bird.image);
+        assert.equal(done.approved, adopted);
         assert.equal(renders.length, 2);
-        assert.equal(done.manualReview, undefined);
+        assert.deepEqual(renders[1].images, [
+          await cropReference(source, shot.cadBox),
+          await cropReference(replacement, shot.birdBox),
+        ]);
         return;
       }
       assert.deepEqual(
         manual.candidates.map((c) => [c.attempt, c.status]),
-        [
-          [1, 'fail'],
-          [2, 'fail'],
-          [3, 'fail'],
-        ],
+        [[3, 'fail']],
       );
       assert.equal(renders.length, 3);
       for (const r of renders) assert.match(r.prompt, /可开启窗扇关闭/);
       assert.match(renders[2].prompt, /应为 closed，实见 open/);
       const image = manual.candidates.at(-1).image;
       assert.equal(
-        (await post(`/${id}/manual`, { revision, image: manual.candidates[0].image, replacement }))
-          .status,
+        (await post(`/${id}/manual`, { revision, image: 'stale-version', replacement })).status,
         409,
       );
       assert.equal(
@@ -234,16 +251,19 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
       );
       if (direct) {
         assert.equal(
-          (await post(`/${id}/approve`, { revision, image: manual.candidates[0].image })).status,
+          (await post(`/${id}/approve`, { revision, image: 'stale-version' })).status,
           409,
         );
         assert.equal((await post(`/${id}/approve`, { revision, image })).status, 202);
-        await retry('rooms', 5);
+        await retry('rooms', 2);
         const done = await waitFor('done');
         assert.equal(done.approved, image);
         assert.equal(renders.length, 5);
         assert.equal(reviews, 5);
-        assert.equal(done.candidates.length, 5);
+        assert.deepEqual(
+          done.candidates.map((c) => c.subject),
+          ['全屋鸟瞰', '客厅', '主卧'],
+        );
         assert.deepEqual(renders[4].images, [
           await cropReference(source, shot.cadBox),
           await cropReference(versions[2], shot.birdBox),
@@ -261,8 +281,26 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose'])
         return;
       }
       const done = await waitFor('done');
-      assert.equal(done.approved, done.manualReview.image);
-      assert.equal(done.manualReview.base, image);
+      assert.equal(done.approved, done.candidates[0].image);
+      assert.equal(done.manualReview, undefined);
+      assert.deepEqual(
+        done.candidates.map((c) => c.subject),
+        ['全屋鸟瞰', '客厅'],
+      );
+      const old = done.candidates[1].image;
+      const edit = { revision, image: old, replacement, instruction: '只修改茶台' };
+      assert.equal((await post(`/${id}/adopt-edit`, edit)).status, 202);
+      assert.equal((await post(`/${id}/adopt-edit`, edit)).status, 409);
+      assert.equal(
+        (await fetch(`${base}/${id}/image/${old}`, { headers: { authorization: 'Bearer test' } }))
+          .ok,
+        false,
+      );
+      const edited = await waitFor('done');
+      assert.equal(edited.candidates.length, 2);
+      assert.equal(edited.candidates[1].adopted, true);
+      assert.equal(edited.outputEdits, undefined);
+      assert.notEqual(edited.candidates[1].image, old);
       assert.equal(reviews, 4);
       assert.deepEqual(renders[3].images, [
         await cropReference(source, shot.cadBox),
@@ -293,4 +331,33 @@ test('shot cannot silently use a whole sheet, crop another room or omit its came
     'unknown',
   );
   assert.throws(() => verdict(JSON.stringify(review), false, true));
+});
+
+test('only final results and independently renderable spaces are published', () => {
+  for (const n of ['过道', '一层北侧走廊', '玄关（入户）', 'Hallway 2', '入户玄关及走廊'])
+    assert.equal(isCirculation(n), true, n);
+  for (const n of ['客厅', '走廊尽头卧室', '玄关与客厅', '书房'])
+    assert.equal(isCirculation(n), false, n);
+  const candidate = (subject, image, attempt, status, note) => ({
+    subject,
+    image,
+    attempt,
+    status,
+    note,
+  });
+  const list = [
+    candidate('全屋鸟瞰', 'b', 1, 'pass', '完成'),
+    candidate('主卧', 'v1', 1, 'fail', '返修'),
+    candidate('主卧', 'v2', 2, 'unknown', '等待复核'),
+    candidate('走廊', 'c', 1, 'pass', '完成'),
+  ];
+  assert.deepEqual(
+    finalOutputs({ candidates: list, phase: 'rooms' }).map((c) => c.image),
+    ['b'],
+  );
+  list[2].note = '已复核';
+  assert.deepEqual(
+    finalOutputs({ candidates: list, phase: 'rooms' }).map((c) => c.image),
+    ['b', 'v2'],
+  );
 });

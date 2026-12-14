@@ -349,3 +349,37 @@
   display: grid;
   gap: 6px;
 }
+
+.dp-upload-desk .field.dp-dragging {
+  outline: 3px dashed var(--blue);
+  outline-offset: -4px;
+}
+.dp-upload-desk .dp-replace {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  background: white;
+}
+.dp-upload-desk .dp-file,
+.dp-upload-desk .dp-upload-error {
+  padding: 10px 16px;
+  overflow-wrap: anywhere;
+}
+.dp-upload-desk .dp-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dp-upload-error {
+  color: #a5371b;
+}
+.dp-upload-desk .dp-style-cover {
+  width: 100%;
+  height: 125px;
+  object-fit: cover;
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.dp-upload-desk .right .desk-style-change {
+  align-self: start;
+}

@@ -1,10 +1,11 @@
+import DesignerUploadDesk from './DesignerUploadDesk';
 import DesignerRun, {
   createDesignerProject,
   rememberedDesignerProject,
   forgetDesignerProject,
 } from './DesignerRun';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, FileImage, Layers, Upload } from 'lucide-react';
+import { ArrowRight, Check, FileImage, Layers } from 'lucide-react';
 import { templates } from '../features/styleLibrary/inspirationTemplates';
 import { catalogDirections } from '../features/styleLibrary/catalogDirections';
 import './DesignerPlanPage.css';
@@ -88,7 +89,6 @@ export default function DesignerPlanPage() {
     [phase, setPhase] = useState<Phase>(0),
     [demo, setDemo] = useState(false);
   const [answers, setAnswers] = useState(['', '']);
-  const input = useRef<HTMLInputElement>(null);
   const [liveId, setLiveId] = useState(rememberedDesignerProject),
     [starting, setStarting] = useState(false);
   const startLock = useRef(false);
@@ -134,6 +134,25 @@ export default function DesignerPlanPage() {
     setPhase(1);
     setError('');
   }
+  if (!liveId && phase === 0)
+    return (
+      <DesignerUploadDesk
+        file={file}
+        preview={url}
+        error={error}
+        busy={starting}
+        styles={styles}
+        style={style}
+        choose={choose}
+        select={setStyle}
+        start={() => void start()}
+        example={example}
+        invalid={() => {
+          setFile(null);
+          setError('无法读取这张图片，请重新导出 PNG 或 JPG。');
+        }}
+      />
+    );
   return (
     <section className="dp-shell">
       <header className="dp-hero">
@@ -160,174 +179,96 @@ export default function DesignerPlanPage() {
           <section className="dp-panel">
             <div className="dp-label">DESIGN SHEET　/　0{phase + 1}</div>
             <h2>{stages[phase]}</h2>
-            {phase === 0 ? (
-              <>
-                <input
-                  ref={input}
-                  type="file"
-                  accept="image/png,image/jpeg"
-                  hidden
-                  onChange={(e) => {
-                    choose(e.target.files?.[0]);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  className="dp-drop"
-                  onClick={() => input.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    choose(e.dataTransfer.files[0]);
-                  }}
-                >
-                  {url ? (
-                    <img
-                      src={url}
-                      alt="本地方案图预览"
-                      onError={() => {
-                        setFile(null);
-                        setError('无法读取这张图片，请重新导出 PNG 或 JPG。');
-                      }}
-                    />
-                  ) : (
-                    <Upload size={28} />
-                  )}
-                  <strong>{file ? file.name : '选择或拖入最终平面方案图'}</strong>
-                  <small>
-                    {file ? '点击更换 · 仅在当前浏览器预览' : 'JPG / PNG · 单张不超过 24 MB'}
-                  </small>
-                </button>
-                {error && <p role="alert">{error}</p>}
-                <div className="dp-style">
-                  {style.image ? <img src={style.image} alt="所选风格模板预览" /> : <Layers />}
-                  <div>
-                    <label htmlFor="dp-template">项目风格模板</label>
-                    <select
-                      id="dp-template"
-                      value={styleId}
-                      onChange={(e) => setStyle(e.target.value)}
-                    >
-                      {styles.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                    <small>只调整材质、色彩和灯光，不改动布局。</small>
-                  </div>
-                </div>
-                <small>
-                  提交后将使用已配置的模型。识别 1 积分；鸟瞰及单房每次出图 1
-                  积分，有明确偏差时，鸟瞰最多自动返修两次，单房最多一次；待核项不盲修。
-                </small>
-                <div className="dp-actions">
-                  <button
-                    className="dp-primary"
-                    disabled={!file || starting}
-                    onClick={() => void start()}
-                  >
-                    {starting ? '正在提交…' : '提交并识读方案图'} <ArrowRight size={16} />
-                  </button>
-                  <button disabled={starting} onClick={example}>
-                    体验示例流程
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <small className="dp-tag">
-                  {demo ? '流程示例 · 非模型输出' : '本地文件 · 未提交识别'}　/　{style.name}
-                </small>
-                {phase === 1 &&
-                  (demo ? (
-                    <>
-                      <Diagram marked />
-                      <p>示例疑点已标在平面上。只需核对影响门窗和连通关系的内容。</p>
-                      {['A · 厨房与餐厅之间是什么开口？', 'B · 会客厅与品茗区是否分隔？'].map(
-                        (label, i) => (
-                          <fieldset className="dp-question" key={label}>
-                            <legend>{label}</legend>
-                            {[
-                              ...(i === 0
-                                ? ['推拉门', '无门扇敞口']
-                                : ['完全敞开', '固定玻璃隔断']),
-                              '暂不确定',
-                            ].map((v) => (
-                              <label key={v}>
-                                <input
-                                  type="radio"
-                                  name={`dp-q${i}`}
-                                  checked={answers[i] === v}
-                                  onChange={() =>
-                                    setAnswers((old) => old.map((x, j) => (i === j ? v : x)))
-                                  }
-                                />
-                                {v}
-                              </label>
-                            ))}
-                          </fieldset>
-                        ),
-                      )}
-                      <button
-                        className="dp-primary"
-                        disabled={!answers.every((v) => v && v !== '暂不确定')}
-                        onClick={() => setPhase(2)}
-                      >
-                        确认示例布局 <ArrowRight size={16} />
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {url && <img className="dp-plan" alt="待核对的原图" src={url} />}
-                      <h3>等待接入户型识别</h3>
-                      <p>
-                        接入后，仅在原图存在关键歧义时显示带局部标记的问题。本页不会为你的图纸编造识别结果。
-                      </p>
-                      <button onClick={example}>用示例体验后续步骤</button>
-                    </>
-                  ))}
-                {phase === 2 && (
+            <>
+              <small className="dp-tag">
+                {demo ? '流程示例 · 非模型输出' : '本地文件 · 未提交识别'}　/　{style.name}
+              </small>
+              {phase === 1 &&
+                (demo ? (
                   <>
-                    <div className="dp-placeholder">
-                      <Layers />
-                      <h3>全屋鸟瞰待审区</h3>
-                      <p>真实首件将在这里与原图对照；当前没有生成图片。</p>
-                    </div>
-                    <p>
-                      示例已确认：厨餐之间为{answers[0]}，会客厅与品茗区为{answers[1]}。
-                    </p>
-                    <button className="dp-primary" onClick={() => setPhase(3)}>
-                      模拟确认，查看逐房队列 <ArrowRight size={16} />
+                    <Diagram marked />
+                    <p>示例疑点已标在平面上。只需核对影响门窗和连通关系的内容。</p>
+                    {['A · 厨房与餐厅之间是什么开口？', 'B · 会客厅与品茗区是否分隔？'].map(
+                      (label, i) => (
+                        <fieldset className="dp-question" key={label}>
+                          <legend>{label}</legend>
+                          {[
+                            ...(i === 0 ? ['推拉门', '无门扇敞口'] : ['完全敞开', '固定玻璃隔断']),
+                            '暂不确定',
+                          ].map((v) => (
+                            <label key={v}>
+                              <input
+                                type="radio"
+                                name={`dp-q${i}`}
+                                checked={answers[i] === v}
+                                onChange={() =>
+                                  setAnswers((old) => old.map((x, j) => (i === j ? v : x)))
+                                }
+                              />
+                              {v}
+                            </label>
+                          ))}
+                        </fieldset>
+                      ),
+                    )}
+                    <button
+                      className="dp-primary"
+                      disabled={!answers.every((v) => v && v !== '暂不确定')}
+                      onClick={() => setPhase(2)}
+                    >
+                      确认示例布局 <ArrowRight size={16} />
                     </button>
                   </>
-                )}
-                {phase === 3 && (
+                ) : (
                   <>
-                    <p>真实任务会在鸟瞰通过后按顺序出图，无需逐个选择空间。</p>
-                    <ul className="dp-queue">
-                      {['会客厅', '餐厅', '厨房', '品茗区'].map((r, i) => (
-                        <li key={r}>
-                          <small>0{i + 1}</small>
-                          <b>{r}</b>
-                          <span>示例 · 未运行</span>
-                        </li>
-                      ))}
-                    </ul>
+                    {url && <img className="dp-plan" alt="待核对的原图" src={url} />}
+                    <h3>等待接入户型识别</h3>
+                    <p>
+                      接入后，仅在原图存在关键歧义时显示带局部标记的问题。本页不会为你的图纸编造识别结果。
+                    </p>
+                    <button onClick={example}>用示例体验后续步骤</button>
                   </>
-                )}
-                <div className="dp-actions">
-                  <button
-                    onClick={() => {
-                      setPhase(0);
-                      setDemo(false);
-                    }}
-                  >
-                    返回图纸与风格
+                ))}
+              {phase === 2 && (
+                <>
+                  <div className="dp-placeholder">
+                    <Layers />
+                    <h3>全屋鸟瞰待审区</h3>
+                    <p>真实首件将在这里与原图对照；当前没有生成图片。</p>
+                  </div>
+                  <p>
+                    示例已确认：厨餐之间为{answers[0]}，会客厅与品茗区为{answers[1]}。
+                  </p>
+                  <button className="dp-primary" onClick={() => setPhase(3)}>
+                    模拟确认，查看逐房队列 <ArrowRight size={16} />
                   </button>
-                </div>
-              </>
-            )}
+                </>
+              )}
+              {phase === 3 && (
+                <>
+                  <p>真实任务会在鸟瞰通过后按顺序出图，无需逐个选择空间。</p>
+                  <ul className="dp-queue">
+                    {['会客厅', '餐厅', '厨房', '品茗区'].map((r, i) => (
+                      <li key={r}>
+                        <small>0{i + 1}</small>
+                        <b>{r}</b>
+                        <span>示例 · 未运行</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <div className="dp-actions">
+                <button
+                  onClick={() => {
+                    setPhase(0);
+                    setDemo(false);
+                  }}
+                >
+                  返回图纸与风格
+                </button>
+              </div>
+            </>
           </section>
           <aside className="dp-panel dp-aside">
             <div className="dp-label">WORKFLOW　/　04</div>

@@ -5,9 +5,10 @@ import { createId } from '../utils/id';
 import './RoomImageEditor.css';
 
 export type RoomImageVersion = { id: string; parentVersionId: string | null; imageUrl: string; instruction: string; createdAt: string; model: string; review?: StructureReview };
-type Stroke = { points: { x: number; y: number }[]; mode: 'paint' | 'erase'; size: number };
+type Stroke = { points: { x: number; y: number }[]; mode: 'paint' | 'erase' | 'lasso'; size: number };
 type Props = {
   roomName: string;
+  fineSelection?: boolean;
   imageUrl: string;
   versions: RoomImageVersion[];
   currentVersionId: string;
@@ -19,15 +20,15 @@ type Props = {
   onRestore: (version: RoomImageVersion) => Promise<void>;
 };
 
-export default function RoomImageEditor({ roomName, imageUrl, versions, currentVersionId, initialInstruction = '', editMode = 'local', onClose, onGenerate, onAdopt, onRestore }: Props) {
+export default function RoomImageEditor({ roomName, fineSelection=false, imageUrl, versions, currentVersionId, initialInstruction = '', editMode = 'local', onClose, onGenerate, onAdopt, onRestore }: Props) {
   const adviceMode = editMode === 'advice';
   const imageRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activeStroke = useRef<Stroke | null>(null);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [redo, setRedo] = useState<Stroke[]>([]);
-  const [brushSize, setBrushSize] = useState(38);
-  const [tool, setTool] = useState<'paint' | 'erase'>('paint');
+  const [brushSize, setBrushSize] = useState(fineSelection?5:38);
+  const [tool, setTool] = useState<'paint' | 'erase' | 'lasso'>('paint');
   const [instruction, setInstruction] = useState(initialInstruction);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -51,7 +52,7 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
       context.globalCompositeOperation = stroke.mode === 'erase' ? 'destination-out' : 'source-over';
       context.strokeStyle = 'rgba(196, 83, 54, .42)';
       context.fillStyle = 'rgba(196, 83, 54, .42)';
-      context.lineWidth = stroke.size * source.naturalWidth / target.getBoundingClientRect().width;
+      context.lineWidth = stroke.size;
       context.lineCap = 'round';
       context.lineJoin = 'round';
       if (stroke.points.length === 1) {
@@ -62,11 +63,11 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
         context.beginPath();
         context.moveTo(stroke.points[0].x, stroke.points[0].y);
         for (const point of stroke.points.slice(1)) context.lineTo(point.x, point.y);
-        context.stroke();
+        if(stroke.mode==='lasso'&&stroke.points.length>=3){context.closePath();context.fill();}else context.stroke();
       }
       context.restore();
     }
-  }, [strokes]);
+  }, [strokes,candidate]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -88,8 +89,8 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
   const startStroke = (event: PointerEvent<HTMLCanvasElement>) => {
     if (busy || candidate) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    activeStroke.current = { points: [pointFromEvent(event)], mode: tool, size: brushSize };
-    setStrokes((current) => [...current, activeStroke.current!]);
+    const stroke={ points: [pointFromEvent(event)], mode: tool, size: brushSize * event.currentTarget.width / event.currentTarget.getBoundingClientRect().width };
+    activeStroke.current=stroke;setStrokes(current=>[...current,stroke]);
     setRedo([]);
   };
   const moveStroke = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -114,10 +115,10 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
     for (const stroke of strokes) {
       if (!stroke.points.length) continue;
       context.save();
-      context.globalCompositeOperation = stroke.mode === 'paint' ? 'destination-out' : 'source-over';
+      context.globalCompositeOperation = stroke.mode !== 'erase' ? 'destination-out' : 'source-over';
       context.strokeStyle = '#fff';
       context.fillStyle = '#fff';
-      context.lineWidth = stroke.size * source.naturalWidth / drawingCanvas.getBoundingClientRect().width;
+      context.lineWidth = stroke.size;
       context.lineCap = 'round';
       context.lineJoin = 'round';
       if (stroke.points.length === 1) {
@@ -128,15 +129,17 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
         context.beginPath();
         context.moveTo(stroke.points[0].x, stroke.points[0].y);
         stroke.points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
-        context.stroke();
+        if(stroke.mode==='lasso'&&stroke.points.length>=3){context.closePath();context.fill();}else context.stroke();
       }
       context.restore();
     }
+    const pixels=context.getImageData(0,0,maskCanvas.width,maskCanvas.height).data;
+    if(!pixels.some((v,i)=>i%4===3 && v<255))throw Error('选区为空，请重新圈选。');
     return maskCanvas.toDataURL('image/png');
   };
 
   const generate = async () => {
-    if ((!adviceMode && !strokes.some((stroke) => stroke.mode === 'paint')) || !instruction.trim()) { setError(adviceMode ? '请填写修改要求。' : '请先涂抹要修改的区域，并填写修改要求。'); return; }
+    if ((!adviceMode && !strokes.some((stroke) => stroke.mode !== 'erase')) || !instruction.trim()) { setError(adviceMode ? '请填写修改要求。' : '请先涂抹要修改的区域，并填写修改要求。'); return; }
     setBusy(true); setError(''); setCandidate(null);
     try {
       const result = await onGenerate(adviceMode ? undefined : createMask(), instruction.trim());
@@ -169,10 +172,10 @@ export default function RoomImageEditor({ roomName, imageUrl, versions, currentV
             <span className="room-editor-canvas-label">{candidate ? '拖动下方滑块比较前后' : adviceMode ? '按修改建议生成候选，无需圈涂' : '涂抹需要修改的区域'}</span>
           </div>
           {candidate && <label className="room-editor-compare"><span>原图</span><input type="range" min="0" max="100" value={comparison} onChange={(event) => setComparison(Number(event.target.value))} aria-label="调整前后对比位置" /><span>候选</span></label>}
-          {!candidate && !adviceMode && <div className="room-editor-tools"><div className="room-editor-tool-group"><button type="button" className={tool === 'paint' ? 'active' : ''} onClick={() => setTool('paint')} title="画笔">画笔</button><button type="button" className={tool === 'erase' ? 'active' : ''} onClick={() => setTool('erase')} title="橡皮擦">擦除</button></div><label>笔刷 <input type="range" min="12" max="96" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} /><output>{brushSize}px</output></label><div className="room-editor-tool-group"><button type="button" onClick={() => { if (strokes.length) { setRedo((items) => [strokes[strokes.length - 1], ...items]); setStrokes((current) => current.slice(0, -1)); } }} disabled={!strokes.length} title="撤销">撤销</button><button type="button" onClick={() => { if (redo.length) { setStrokes((items) => [...items, redo[0]]); setRedo((items) => items.slice(1)); } }} disabled={!redo.length} title="重做">重做</button><button type="button" onClick={() => { setStrokes([]); setRedo([]); }} disabled={!strokes.length}>清空</button></div></div>}
+          {!candidate && !adviceMode && <div className="room-editor-tools"><div className="room-editor-tool-group"><button type="button" className={tool === 'paint' ? 'active' : ''} onClick={() => setTool('paint')} title="画笔">画笔</button>{fineSelection&&<button type="button" className={tool==='lasso'?'active':''} onClick={()=>setTool('lasso')} title="沿边缘圈出区域，松开后填充">圈选</button>}<button type="button" className={tool === 'erase' ? 'active' : ''} onClick={() => setTool('erase')} title="橡皮擦">擦除</button></div><label>笔刷 <input type="range" min={fineSelection?1:12} max="96" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} /><output>{brushSize}px</output></label><div className="room-editor-tool-group"><button type="button" onClick={() => { if (strokes.length) { setRedo((items) => [strokes[strokes.length - 1], ...items]); setStrokes((current) => current.slice(0, -1)); } }} disabled={!strokes.length} title="撤销">撤销</button><button type="button" onClick={() => { if (redo.length) { setStrokes((items) => [...items, redo[0]]); setRedo((items) => items.slice(1)); } }} disabled={!redo.length} title="重做">重做</button><button type="button" onClick={() => { setStrokes([]); setRedo([]); }} disabled={!strokes.length}>清空</button></div></div>}
         </div>
         <aside className="room-editor-side">
-          {!candidate ? <><label className="room-editor-prompt" htmlFor="room-edit-instruction"><span>修改要求</span><textarea id="room-edit-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={600} placeholder={adviceMode ? '修改建议已带入，可直接生成或补充你的要求。' : '例如：仅将圈选墙面改为低饱和雾霾蓝乳胶漆，保留家具、灯光和拍摄视角。'} /></label><small className="room-editor-guidance">{adviceMode ? '将结合当前效果图、原始户型图和全屋鸟瞰进行修改，无需圈涂。生成后请对比确认，原图不会自动替换。' : '仅编辑涂抹选区；模型可能对边缘与光照做少量融合，生成结果请对比确认。'}</small><button type="button" className="room-editor-generate" onClick={() => void generate()} disabled={busy || !instruction.trim() || (!adviceMode && !strokes.some(stroke => stroke.mode === 'paint'))}>{busy ? <><i />正在生成候选…</> : adviceMode ? '按建议生成候选' : '生成编辑候选'}</button></> : <><div className="room-editor-candidate-heading"><span>候选结果</span><strong>{candidate.instruction}</strong></div><div className="room-editor-candidate-actions"><button type="button" onClick={() => { setCandidate(null); setError(''); }} disabled={saving}>{adviceMode ? '调整要求重试' : '继续修改'}</button><button type="button" className="primary" onClick={() => void handleAdopt()} disabled={saving}>{saving ? '正在保存…' : '采用此版本'}</button></div></>}
+          {!candidate ? <><label className="room-editor-prompt" htmlFor="room-edit-instruction"><span>修改要求</span><textarea id="room-edit-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={600} placeholder={adviceMode ? '修改建议已带入，可直接生成或补充你的要求。' : '例如：仅将圈选墙面改为低饱和雾霾蓝乳胶漆，保留家具、灯光和拍摄视角。'} /></label><small className="room-editor-guidance">{adviceMode ? '将结合当前效果图、原始户型图和全屋鸟瞰进行修改，无需圈涂。生成后请对比确认，原图不会自动替换。' : '仅编辑涂抹选区；模型可能对边缘与光照做少量融合，生成结果请对比确认。'}</small><button type="button" className="room-editor-generate" onClick={() => void generate()} disabled={busy || !instruction.trim() || (!adviceMode && !strokes.some(stroke => stroke.mode !== 'erase'))}>{busy ? <><i />正在生成候选…</> : adviceMode ? '按建议生成候选' : '生成编辑候选'}</button></> : <><div className="room-editor-candidate-heading"><span>候选结果</span><strong>{candidate.instruction}</strong></div><div className="room-editor-candidate-actions"><button type="button" onClick={() => { setCandidate(null); setError(''); }} disabled={saving}>{adviceMode ? '调整要求重试' : '继续修改'}</button><button type="button" className="primary" onClick={() => void handleAdopt()} disabled={saving}>{saving ? '正在保存…' : '采用此版本'}</button></div></>}
           {candidate && hasStructureError(candidate.review) && <p className="room-editor-guidance">AI 复核仍有修改建议，可查看后决定是否采用。</p>}
           {candidate && <><p className="room-editor-guidance">{reviewLabel(candidate.review)} · 请对比原图后确认采用</p><ImageReviewAdvice key={candidate.id} name={roomName} review={candidate.review} /></>}
           {error && <p className="room-editor-error" role="alert">{error}</p>}

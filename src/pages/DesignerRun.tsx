@@ -1,3 +1,5 @@
+import RoomImageEditor from '../components/RoomImageEditor';
+import { generateLocalEdit } from './designerLocalEdit';
 import { useEffect, useRef, useState } from 'react';
 import type { DesignerProject } from '../types/designerPlan';
 import { readAuthSession, sessionAuthorizationHeaders } from '../services/authSession';
@@ -82,63 +84,64 @@ function ResultViewer({
   project,
   sending,
   act,
+  reload,
 }: {
   project: DesignerProject;
   sending: boolean;
   act: Act;
+  reload: () => void;
 }) {
   const [selected, select] = useState('');
   const [editing, setEditing] = useState(false);
-  const versions = project.candidates.map((c) => ({
-    image: c.image,
-    hideReview:
-      c.subject === '全屋鸟瞰' &&
-      (c.attempt >= 2 ||
-        (project.phase === 'decision' && c.image === project.candidates.at(-1)?.image)),
-    label: `${c.subject} · 第 ${c.attempt} 版`,
-    note: c.note,
-    status:
-      c.status === 'pass'
-        ? '复核通过'
-        : c.status === 'fail'
-          ? '有明确偏差'
-          : c.note === '等待复核'
-            ? '正在复核'
-            : '待核实',
-  }));
-  const manual = project.manualReview;
-  if (manual) {
-    const index = versions.findIndex((c) => c.image === manual.base);
-    versions.splice(index + 1, 0, {
-      image: manual.image,
-      hideReview: false,
-      label: '全屋鸟瞰 · 人工修改稿',
-      status: '设计师已确认',
-      note: manual.note,
-    });
-  }
+  const [editor, setEditor] = useState<{ base: string; url: string; subject: string } | null>(null);
+  const [editError, setEditError] = useState(''),
+    [loadingEdit, setLoadingEdit] = useState(false);
+  useEffect(
+    () => () => {
+      if (editor) URL.revokeObjectURL(editor.url);
+    },
+    [editor],
+  );
+  const versions = project.candidates;
   const latest = versions.length - 1;
   if (latest < 0) return null;
-  const index = selected ? versions.findIndex((c) => c.image === selected) : latest;
+  const index = versions.findIndex((v) => v.subject === selected);
   const shown = index < 0 ? latest : index,
     current = versions[shown];
-  const currentRoom = project.sheet?.rooms.find(
-    (r) => r.label === project.candidates.find((c) => c.image === current.image)?.subject,
-  );
+  async function openEditor() {
+    setEditError('');
+    setLoadingEdit(true);
+    try {
+      const r = await fetch(`${endpoint}/${project.id}/image/${current.image}`, {
+        headers: sessionAuthorizationHeaders(),
+      });
+      if (!r.ok) throw Error('无法读取当前图片，请刷新后再试。');
+      setEditor({
+        base: current.image,
+        subject: current.subject,
+        url: URL.createObjectURL(await r.blob()),
+      });
+    } catch (e) {
+      setEditError((e as Error).message);
+    } finally {
+      setLoadingEdit(false);
+    }
+  }
+  const currentRoom = project.sheet?.rooms.find((r) => r.label === current.subject);
   const shot = currentRoom && project.shots?.[currentRoom.id];
-  const change = (i: number) => select(i === latest ? '' : versions[i].image);
+  const change = (i: number) => select(i === latest ? '' : versions[i].subject);
   return (
     <article className="dp-viewer">
       <label>
         查看结果{' '}
         <select
-          aria-label="选择空间和版本"
+          aria-label="选择查看空间"
           value={shown}
           onChange={(e) => change(Number(e.target.value))}
         >
           {versions.map((v, i) => (
             <option key={v.image} value={i}>
-              {v.label}
+              {v.subject}
             </option>
           ))}
         </select>
@@ -147,8 +150,8 @@ function ResultViewer({
         <Asset
           key={current.image}
           path={`/${project.id}/image/${current.image}`}
-          alt={current.label}
-          download={current.label}
+          alt={current.subject}
+          download={current.subject}
         />
       </div>
       <div className="dp-view-controls">
@@ -174,14 +177,49 @@ function ResultViewer({
           </p>
         </details>
       )}
-      {!current.hideReview && (
-        <>
-          <p>{current.status}</p>
-          <details key={current.image}>
-            <summary>查看复核依据</summary>
-            <p>{current.note}</p>
-          </details>
-        </>
+      {['decision', 'done', 'blocked'].includes(project.phase) && !project.retryPhase && (
+        <div className="dp-actions">
+          <button disabled={sending || loadingEdit} onClick={() => void openEditor()}>
+            {loadingEdit ? '读取图片…' : '局部修改'}
+          </button>
+          <small>生成修改预览 0.5 积分，采用后替换。</small>
+        </div>
+      )}
+      {editError && <p role="alert">{editError}</p>}
+      {editor && (
+        <RoomImageEditor
+          fineSelection
+          key={'editor:'+editor.base}
+          roomName={editor.subject}
+          imageUrl={editor.url}
+          currentVersionId={editor.base}
+          versions={[]}
+          onRestore={async () => {}}
+          onClose={() => setEditor(null)}
+          onGenerate={(mask, instruction) =>
+            generateLocalEdit(editor.url, mask, instruction, editor.subject, project.style)
+          }
+          onAdopt={async (v) => {
+            await request(`/${project.id}/adopt-edit`, {
+              revision: project.revision,
+              image: editor.base,
+              replacement: v.imageUrl,
+              instruction: v.instruction,
+            });
+            select(editor.subject);
+            setEditor(null);
+            reload();
+          }}
+        />
+      )}
+      {current.subject !== '全屋鸟瞰' && (
+        <details key={'review:'+current.image}>
+          <summary>{current.adopted ? '修改说明' : '查看最终图复核依据'}</summary>
+          <p>{current.note}</p>
+        </details>
+      )}
+      {current.subject === '全屋鸟瞰' && project.approved && project.phase !== 'decision' && (
+        <small>修改此图不会重新生成已完成的空间图。</small>
       )}
       {project.phase === 'decision' && shown === latest && (
         <>
@@ -410,7 +448,12 @@ export default function DesignerRun({ id, reset }: { id: string; reset: () => vo
                   {r.label}：{p.roomIssues?.[r.id]}
                 </p>
               ))}
-            <ResultViewer project={p} sending={sending} act={act} />
+            <ResultViewer
+              project={p}
+              sending={sending}
+              act={act}
+              reload={() => refresh((x) => x + 1)}
+            />
             {busy && <p role="status">模型任务在服务端运行，可刷新页面查看进度。</p>}
           </section>
         </div>

@@ -14,6 +14,7 @@ export type Candidate = {
   status: 'pass' | 'fail' | 'unknown';
   note: string;
   attempt: number;
+  adopted?: boolean;
   repair?: string;
   recompose?: boolean;
 };
