@@ -1,3 +1,10 @@
+export type RoomShot = {
+  cadBox: [number, number, number, number];
+  birdBox: [number, number, number, number];
+  station: string;
+  toward: string;
+  visible: string;
+};
 export type Mark = { id: string; label: string; fact: string; x: number; y: number };
 export type Question = Mark & { choices: string[] };
 export type PlanSheet = { rooms: Mark[]; questions: Question[] };
@@ -7,13 +14,27 @@ export type Candidate = {
   status: 'pass' | 'fail' | 'unknown';
   note: string;
   attempt: number;
+  repair?: string;
+  recompose?: boolean;
 };
 export type DesignerProject = {
   id: string;
   revision: string;
   style: string;
-  phase: 'reading' | 'confirm' | 'bird' | 'approve' | 'manual' | 'rooms' | 'done' | 'blocked';
+  phase:
+    | 'reading'
+    | 'confirm'
+    | 'bird'
+    | 'approve'
+    | 'decision'
+    | 'manual'
+    | 'rooms'
+    | 'done'
+    | 'blocked';
+  retryPhase?: 'reading' | 'bird' | 'rooms';
   sheet?: PlanSheet;
+  roomIssues?: Record<string, string>;
+  shots?: Record<string, RoomShot>;
   confirmedNotes?: string[];
   answers: Record<string, string>;
   candidates: Candidate[];

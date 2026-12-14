@@ -105,6 +105,10 @@ def render_prompt(ctx, view, previous):
                   *[f"{key} | {value}" for key,value in sorted(ctx["source_checks"].items())],
                   "材质、色彩、灯光和软装：按下列已批准风格资料；其中与已确认结构冲突的造型不采用。",
                   ctx["style_text"]])
+    if view.startswith("room:"):
+        lines.append("首要结构参考为目标空间 CAD 局部，第二张局部鸟瞰只供材质与布局；全图只供邻接索引。"
+                     "相机须落在工单指定的真实墙段或开口，沿给定朝向看向主体，以室内人眼高度水平构图。"
+                     "复核先判断站位、朝向和应见范围；整屋去顶、俯视、轴测、错房一律按机位错误重新构图，不以错图为局修底图。")
     if previous:
         changes=dict(previous.get("differences",{}))
         conflict=previous.get("baseline_conflict")
@@ -215,5 +219,5 @@ def room_images(root, source, bird, card, page):
     if bird is None:
         return {"cad":save(cad)}
     with Image.open(safe(root,bird,file=True)) as im:
-        return dict(cad=save(cad),cad_detail=crop(cad,"cad_box"),bird=bird,
-                    bird_detail=crop(im,"bird_box"))
+        return dict(cad_detail=crop(cad,"cad_box"),bird_detail=crop(im,"bird_box"),
+                    cad=save(cad),bird=bird)

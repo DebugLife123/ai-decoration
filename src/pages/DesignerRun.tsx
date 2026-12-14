@@ -88,8 +88,13 @@ function ResultViewer({
   act: Act;
 }) {
   const [selected, select] = useState('');
+  const [editing, setEditing] = useState(false);
   const versions = project.candidates.map((c) => ({
     image: c.image,
+    hideReview:
+      c.subject === '全屋鸟瞰' &&
+      (c.attempt >= 2 ||
+        (project.phase === 'decision' && c.image === project.candidates.at(-1)?.image)),
     label: `${c.subject} · 第 ${c.attempt} 版`,
     note: c.note,
     status:
@@ -106,6 +111,7 @@ function ResultViewer({
     const index = versions.findIndex((c) => c.image === manual.base);
     versions.splice(index + 1, 0, {
       image: manual.image,
+      hideReview: false,
       label: '全屋鸟瞰 · 人工修改稿',
       status: '设计师已确认',
       note: manual.note,
@@ -116,6 +122,10 @@ function ResultViewer({
   const index = selected ? versions.findIndex((c) => c.image === selected) : latest;
   const shown = index < 0 ? latest : index,
     current = versions[shown];
+  const currentRoom = project.sheet?.rooms.find(
+    (r) => r.label === project.candidates.find((c) => c.image === current.image)?.subject,
+  );
+  const shot = currentRoom && project.shots?.[currentRoom.id];
   const change = (i: number) => select(i === latest ? '' : versions[i].image);
   return (
     <article className="dp-viewer">
@@ -152,24 +162,45 @@ function ResultViewer({
           下一张
         </button>
       </div>
-      <p>{current.status}</p>
-      <details key={current.image}>
-        <summary>查看复核依据</summary>
-        <p>{current.note}</p>
-      </details>
-      {project.phase === 'approve' && shown === latest && (
-        <button
-          className="dp-primary"
-          disabled={sending}
-          onClick={() => void act('approve', { image: current.image })}
-        >
-          认可这版鸟瞰，按序生成各空间
-        </button>
+      {shot && (
+        <details key={'shot:' + current.image}>
+          <summary>查看本图机位与取景依据</summary>
+          <p>
+            站位：{shot.station}
+            <br />
+            朝向：{shot.toward}
+            <br />
+            画面范围：{shot.visible}
+          </p>
+        </details>
       )}
-      {project.phase === 'manual' && shown === latest && (
-        <ManualReview base={current.image} act={act} sending={sending} />
+      {!current.hideReview && (
+        <>
+          <p>{current.status}</p>
+          <details key={current.image}>
+            <summary>查看复核依据</summary>
+            <p>{current.note}</p>
+          </details>
+        </>
       )}
-      {['approve', 'manual'].includes(project.phase) && shown !== latest && (
+      {project.phase === 'decision' && shown === latest && (
+        <>
+          <div className="dp-actions">
+            <button
+              className="dp-primary"
+              disabled={sending}
+              onClick={() => void act('approve', { image: current.image })}
+            >
+              使用这版鸟瞰，进入逐房出图
+            </button>
+            <button disabled={sending} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+              {editing ? '收起人工修改' : '人工修改'}
+            </button>
+          </div>
+          {editing && <ManualReview base={current.image} sending={sending} act={act} />}
+        </>
+      )}
+      {project.phase === 'decision' && shown !== latest && (
         <button onClick={() => change(latest)}>返回待确认的鸟瞰版本</button>
       )}
     </article>
@@ -197,7 +228,7 @@ function ManualReview({ base, act, sending }: { base: string; act: Act; sending:
   return (
     <section className="dp-manual">
       <h3>人工核图与修改</h3>
-      <p>下载当前鸟瞰，核对复核意见并修改。确认后，各空间将以修改稿为参考出图。</p>
+      <p>下载当前鸟瞰，对照原图修改后上传。确认后，各空间将以修改稿为参考出图。</p>
       <label>
         上传修改稿（PNG / JPG）
         <input
@@ -276,6 +307,11 @@ export default function DesignerRun({ id, reset }: { id: string; reset: () => vo
     <div className="dp-panel dp-live">
       <small className="dp-label">LIVE PROJECT　/　{p?.style || '识读中'}</small>
       <h2 aria-live="polite">{p?.message || '正在读取任务…'}</h2>
+      {p?.phase === 'blocked' && p.retryPhase && (
+        <button className="dp-primary" disabled={sending} onClick={() => void act('retry', {})}>
+          重试当前步骤
+        </button>
+      )}
       {error && (
         <p role="alert">
           {error}{' '}
@@ -367,6 +403,13 @@ export default function DesignerRun({ id, reset }: { id: string; reset: () => vo
                 </button>
               </>
             )}
+            {rooms
+              .filter((r) => p.roomIssues?.[r.id])
+              .map((r) => (
+                <p key={r.id}>
+                  {r.label}：{p.roomIssues?.[r.id]}
+                </p>
+              ))}
             <ResultViewer project={p} sending={sending} act={act} />
             {busy && <p role="status">模型任务在服务端运行，可刷新页面查看进度。</p>}
           </section>

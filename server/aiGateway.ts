@@ -180,7 +180,7 @@ export async function callApi(config: GatewayConfig, path: string, init: Request
       logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: !responseReceived ? networkErrorCode(error) : undefined, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: error instanceof Error && error.name === 'AbortError' ? 'local_timeout' : 'failure' });
       if (error instanceof Error && error.name === 'AbortError') throw new AiDeadlineError(`${context.stage === 'room-review' ? '效果图复核' : isImageRequest ? '图片生成' : 'AI 分析'}请求超过 ${timeoutMs / 1000} 秒，本次步骤未完成。`);
       if (error instanceof UpstreamError) throw error;
-      throw new AiConnectionError(`上游接口连接失败：${error instanceof Error ? error.message : '未知网络错误'}`);
+      throw Object.assign(new AiConnectionError(`上游接口连接失败：${error instanceof Error ? error.message : '未知网络错误'}`), { code: networkErrorCode(error) });
     } finally {
       clearTimeout(timeout);
     }

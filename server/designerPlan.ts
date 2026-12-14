@@ -1,3 +1,4 @@
+import { cropReference, parseShot, roomPrompt, shotPrompt, frameRule } from './designerRoomShot.ts';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -64,7 +65,7 @@ const readPrompt =
 const criteria = ['structure', 'openings', 'furniture', 'style'] as const;
 export const birdOpeningRule =
   '鸟瞰逐扇检查：有门扇的平开门、双扇门、推拉门全部关闭在原洞口，可开启窗扇关闭并保留窗框。CAD 门弧只表示开启方式，不能画成打开。固定玻璃不改成活动扇，无门扇的敞口保持完全敞开；不能封墙代替关门。仅明确要求打开的具体门窗除外。';
-export function verdict(s: string, bird = false) {
+export function verdict(s: string, bird = false, room = false) {
   const o = parse(s);
   const checks = criteria.map((k) => {
     const c = object(o[k]);
@@ -97,12 +98,36 @@ export function verdict(s: string, bird = false) {
       });
     }
   }
+  let recompose = false;
+  if (room) {
+    const f = object(o.frame);
+    const kind = text(f.kind, 32);
+    if (
+      ![
+        'eye_level',
+        'overhead',
+        'cutaway',
+        'multi_room',
+        'wrong_room',
+        'wrong_view',
+        'unknown',
+      ].includes(kind)
+    )
+      throw err('缺少机位复核。');
+    recompose = kind !== 'eye_level' && kind !== 'unknown';
+    checks.unshift({
+      status: recompose ? 'fail' : kind === 'unknown' ? 'unknown' : 'pass',
+      location: '单空间人视机位',
+      observed: kind + '：' + text(f.observed),
+    });
+  }
   return {
     status: (checks.some((c) => c.status === 'fail')
       ? 'fail'
       : checks.some((c) => c.status === 'unknown')
         ? 'unknown'
         : 'pass') as Candidate['status'],
+    recompose,
     note: checks.map((c) => `${c.status} · ${c.location}：${c.observed}`).join('\n'),
     fix: checks
       .filter((c) => c.status === 'fail')
@@ -146,8 +171,48 @@ export function manualImage(value: unknown) {
   if (!png && !jpg) throw err('修改稿不是有效的 PNG/JPG 文件。');
   return data;
 }
+type WorkPhase = NonNullable<DesignerProject['retryPhase']>;
+const decisionMessage = '请选择使用当前鸟瞰进入逐房出图，或先人工修改。';
+const legacyTimeout = /模型服务响应超时|(?:请求|总耗时)超过 [\d.]+ 秒/;
+function restoreProject(p: RecordState) {
+  // Projects saved before checkpoints still retain their source, room queue and candidates.
+  if (p.phase === 'blocked' && !p.retryPhase && legacyTimeout.test(p.message))
+    p.retryPhase = !p.sheet ? 'reading' : p.approved ? 'rooms' : 'bird';
+  if (
+    (legacyManual(p) || ['manual', 'approve'].includes(p.phase)) &&
+    p.candidates.at(-1)?.subject === '全屋鸟瞰'
+  ) {
+    p.phase = 'decision';
+    p.message = decisionMessage;
+  }
+  return p;
+}
+class ModelTimeout extends Error {}
+function withTimeoutLabel(fn: Vision): Vision {
+  return async (prompt, images) => {
+    try {
+      return await fn(prompt, images);
+    } catch (error) {
+      const e = error as Error & { status?: number; code?: string; cause?: { code?: string } };
+      if (
+        [408, 504, 524].includes(e?.status ?? 0) ||
+        e?.name === 'TimeoutError' ||
+        /timeout|timedout|timed out|超时/i.test([e?.code, e?.cause?.code, e?.message].join(' ')) ||
+        legacyTimeout.test(e?.message ?? '')
+      )
+        throw new ModelTimeout('模型响应超时');
+      throw error;
+    }
+  };
+}
 const active = new Set<string>();
-export function designerPlanApi(env: Record<string, string>, vision: Vision, render: Render) {
+export function designerPlanApi(
+  env: Record<string, string>,
+  visionModel: Vision,
+  renderModel: Render,
+) {
+  const vision = withTimeoutLabel(visionModel),
+    render = withTimeoutLabel(renderModel);
   const wallet = databaseCredits(env),
     root = env.DESIGNER_PLAN_DIR || join(homedir(), '.decoration', 'designer-plans');
   const folder = (p: RecordState) => join(root, hash(p.owner), p.id);
@@ -187,6 +252,11 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
       try {
         await fn();
       } catch (e) {
+        if (
+          e instanceof ModelTimeout &&
+          (p.phase === 'reading' || p.phase === 'bird' || p.phase === 'rooms')
+        )
+          p.retryPhase = p.phase;
         p.phase = 'blocked';
         p.message = e instanceof Error ? e.message : '模型任务失败。';
       } finally {
@@ -202,7 +272,7 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
   async function runView(p: RecordState, u: User, subject: string, room?: Mark) {
     const original = await image(p, 'source');
     const bird = room && p.approved ? await image(p, p.approved) : null;
-    const refs = bird ? [original, bird] : [original];
+    let refs = [original];
     const basis = JSON.stringify({
       confirmedNotes: p.confirmedNotes,
       rooms: room ? [room] : p.sheet!.rooms,
@@ -210,60 +280,150 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
       style: p.style,
       materials: p.styleNote,
     });
-    const prompt = `${room ? '单空间人视效果图，站在入口朝室内，不画画外空间。第二张是已批准鸟瞰，只作材质和布局对照。' : '全屋近垂直去顶鸟瞰，保留完整外轮廓。' + birdOpeningRule}目标：${subject}。原图与设计师答复优先，不改墙体、门窗或家具位置数量。风格只改变外观，不输出文字标注。依据：${basis}`;
+    let instruction = '全屋近垂直去顶鸟瞰，保留完整外轮廓。' + birdOpeningRule;
+    if (room) {
+      if (!bird) throw err('缺少已确认的鸟瞰。');
+      // Already finished views need no new planning calls when resuming the queue.
+      const done = p.candidates.filter((c) => c.subject === subject).at(-1);
+      if (done && done.note !== '等待复核' && (done.status !== 'fail' || done.attempt >= 2))
+        return done.status === 'pass';
+      if (p.roomIssues?.[room.id]) return false;
+      p.shots ??= {};
+      let shot = p.shots[room.id];
+      if (!shot) {
+        p.message = subject + ' · 定位局部与取景机位';
+        await save(p);
+        const raw = await vision(shotPrompt(room, basis), [original, bird]);
+        try {
+          shot = parseShot(raw, room);
+        } catch {
+          (p.roomIssues ??= {})[room.id] = '无法从当前图纸可靠定位局部或机位，未生成此空间。';
+          await save(p);
+          return false;
+        }
+        p.shots[room.id] = shot;
+        await save(p);
+      }
+      refs = await Promise.all([
+        cropReference(original, shot.cadBox),
+        cropReference(bird, shot.birdBox),
+      ]);
+      instruction = roomPrompt(shot);
+    }
+    const prompt = `${instruction}目标：${subject}。原图与设计师答复优先，不改墙体、门窗或家具位置数量。风格只改变外观，不输出文字标注。依据：${basis}`;
     let repair = '',
       last = '';
     for (let n = 1; n <= (room ? 2 : 3); n++) {
-      p.message = `${subject} · ${n === 1 ? '生成中' : '已定位偏差，局部返修中'}`;
-      await save(p);
-      const generated = await billed(
-        u,
-        room ? CREDIT_COSTS.roomImage : CREDIT_COSTS.coverImage,
-        `设计师方案图 · ${subject}`,
-        async () => {
-          const result = await render(
-            repair
-              ? `第一张为返修底图，后续为原始参考。仅修正：${repair}。其余区域不改。\n${prompt}`
-              : prompt,
-            repair ? [last, ...refs] : refs,
-          );
-          if (!pic.test(result)) throw err('服务未返回内嵌图片，未采用外部图片地址。');
-          return result;
-        },
-      );
-      const name = randomUUID();
-      await writeFile(join(folder(p), name), generated, { mode: 0o600 });
-      const c: Candidate = {
-        subject,
-        image: name,
-        status: 'unknown',
-        note: '等待复核',
-        attempt: n,
-      };
-      p.candidates.push(c);
-      p.message = `${subject} · 正在对照原图复核`;
-      await save(p);
+      let c = p.candidates.find((v) => v.subject === subject && v.attempt === n);
+      let generated: string;
+      if (c) {
+        // A saved candidate is never rendered or billed again. Replay only its unfinished review.
+        if (c.status === 'pass') return true;
+        if (c.note !== '等待复核') {
+          if (c.status !== 'fail' || n === (room ? 2 : 3)) return false;
+          repair =
+            c.repair ??
+            c.note
+              .split('\n')
+              .filter((row) => row.startsWith('fail · '))
+              .map((row) => row.slice(7))
+              .join('；');
+          if (!repair) return false;
+          last = c.recompose ? '' : await image(p, c.image);
+          continue;
+        }
+        generated = await image(p, c.image);
+      } else {
+        p.message = `${subject} · ${n === 1 ? '生成中' : n > 1 && !last ? '正在重新取景' : '已定位偏差，局部返修中'}`;
+        await save(p);
+        generated = await billed(
+          u,
+          room ? CREDIT_COSTS.roomImage : CREDIT_COSTS.coverImage,
+          `设计师方案图 · ${subject}`,
+          async () => {
+            const result = await render(
+              repair
+                ? last
+                  ? room
+                    ? `${prompt}\n最后一张为返修底图，仅修正：${repair}。其余区域不改。`
+                    : `第一张为返修底图，后续为原始参考。仅修正：${repair}。其余区域不改。\n${prompt}`
+                  : `${prompt}\n从局部参考全新构图，不复用错图。前次偏差：${repair}`
+                : prompt,
+              repair && last ? (room ? [...refs, last] : [last, ...refs]) : refs,
+            );
+            if (!pic.test(result)) throw err('服务未返回内嵌图片，未采用外部图片地址。');
+            return result;
+          },
+        );
+        const name = randomUUID();
+        await writeFile(join(folder(p), name), generated, { mode: 0o600 });
+        c = {
+          subject,
+          image: name,
+          status: 'unknown',
+          note: '等待复核',
+          attempt: n,
+        };
+        p.candidates.push(c);
+        p.message = `${subject} · 正在对照原图复核`;
+        await save(p);
+      }
       const review = await vision(
-        `第一张原图，最后一张候选${bird ? '，中间图是鸟瞰参考' : ''}。先独立观察候选再对照，不照抄期望。目标${subject}，${room ? '只审核此机位应见物件' : '核全屋'}；原图及已确认要求：${basis}。具体检查结构与通路、开口门扇及隔断、家具设备的数量归属、风格。每项给清楚位置与实际所见，看不清为unknown；确定偏差为fail，不以风格抵消。${room ? '' : birdOpeningRule + ' 先从原图清点全部门窗与无扇敞口，每处在 apertures 数组单独列出 {location,expected,actual,observed}。expected/actual 只用 closed、open、leafless、fixed、unknown，画面门叶斜伸即 open，不可辨即 unknown。'} 返回JSON含四个必需键structure,openings,furniture,style，每个值格式 {"status":"pass|fail|unknown","location":"位置","observed":"实际所见及有误时所需纠正"}。`,
+        `${room ? instruction + '。' + frameRule : '第一张原图'}，最后一张候选${bird ? '，中间图是鸟瞰参考' : ''}。先独立观察候选再对照，不照抄期望。目标${subject}，${room ? '只审核此机位应见物件' : '核全屋'}；原图及已确认要求：${basis}。具体检查结构与通路、开口门扇及隔断、家具设备的数量归属、风格。每项给清楚位置与实际所见，看不清为unknown；确定偏差为fail，不以风格抵消。${room ? '' : birdOpeningRule + ' 先从原图清点全部门窗与无扇敞口，每处在 apertures 数组单独列出 {location,expected,actual,observed}。expected/actual 只用 closed、open、leafless、fixed、unknown，画面门叶斜伸即 open，不可辨即 unknown。'} 返回JSON含四个必需键structure,openings,furniture,style，每个值格式 {"status":"pass|fail|unknown","location":"位置","observed":"实际所见及有误时所需纠正"}。`,
         [...refs, generated],
       );
       let v: ReturnType<typeof verdict>;
       try {
-        v = verdict(review, !room);
-      } catch (e) {
-        if (room) throw e;
+        v = verdict(review, !room, !!room);
+      } catch {
+        if (room) {
+          c.note = '单空间复核记录不完整，机位及布局待核实。';
+          await save(p);
+          return false;
+        }
         c.note = '自动复核记录不完整，请设计师对照原图核实。';
         await save(p);
         return false;
       }
-      Object.assign(c, { status: v.status, note: v.note });
+      Object.assign(c, { status: v.status, note: v.note, repair: v.fix, recompose: v.recompose });
       await save(p);
       if (v.status === 'pass') return true;
       if (!v.fix) return false;
       repair = v.fix;
-      last = generated;
+      last = v.recompose ? '' : generated;
     }
     return false;
+  }
+  async function startWork(p: RecordState, u: User, phase: WorkPhase) {
+    p.phase = phase;
+    delete p.retryPhase;
+    p.message = {
+      reading: '正在识读房间与关键疑点',
+      bird: '正在处理全屋鸟瞰',
+      rooms: '正在处理逐房出图',
+    }[phase];
+    await save(p);
+    task(p, async () => {
+      if (phase === 'reading') {
+        p.sheet = await billed(u, CREDIT_COSTS.floorplanAnalysis, '设计师方案图 · 识别', async () =>
+          sheetFrom(await vision(readPrompt, [await image(p, 'source')])),
+        );
+        p.phase = 'confirm';
+        p.message = p.sheet.questions.length ? '请集中确认图上疑点。' : '没有识别出关键疑点。';
+      } else if (phase === 'bird') {
+        await runView(p, u, '全屋鸟瞰');
+        p.phase = 'decision';
+        p.message = decisionMessage;
+      } else {
+        const names = defaultRenderRooms(p.sheet!.rooms.map((r) => ({ name: r.label })));
+        let bad = 0;
+        for (const room of p.sheet!.rooms.filter((r) => names.includes(r.label))) {
+          if (!(await runView(p, u, room.label, room))) bad++;
+        }
+        p.phase = bad ? 'blocked' : 'done';
+        p.message = bad ? `${bad} 个空间未通过复核，其余结果已保留。` : '逐房队列已完成。';
+      }
+    });
   }
   return async (req: IncomingMessage, res: ServerResponse) => {
     const send = (code: number, v: unknown) => {
@@ -295,32 +455,26 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
         await save(p);
         await writeFile(join(folder(p), 'source'), src, { mode: 0o600 });
         active.add(p.id);
-        task(p, async () => {
-          p.sheet = await billed(
-            u,
-            CREDIT_COSTS.floorplanAnalysis,
-            '设计师方案图 · 识别',
-            async () => sheetFrom(await vision(readPrompt, [src])),
-          );
-          p.phase = 'confirm';
-          p.message = p.sheet.questions.length ? '请集中确认图上疑点。' : '没有识别出关键疑点。';
-        });
+        try {
+          await startWork(p, u, 'reading');
+        } catch (e) {
+          active.delete(p.id);
+          throw e;
+        }
         return send(202, { id: p.id });
       }
       if (!uid.test(id || '')) throw err('项目不存在。', 404);
       let p: RecordState;
       try {
-        p = JSON.parse(await readFile(join(root, hash(u.userId), id, 'project.json'), 'utf8'));
+        p = restoreProject(
+          JSON.parse(await readFile(join(root, hash(u.userId), id, 'project.json'), 'utf8')),
+        );
       } catch {
         throw err('项目不存在。', 404);
       }
       // Old projects stopped at the previous one-repair limit; do not re-render or charge on migration.
       if (req.method === 'GET' && !action) {
         const { owner: _owner, styleNote: _note, ...view } = p;
-        if (legacyManual(p)) {
-          view.phase = 'manual';
-          view.message = '旧版鸟瞰未通过，可上传人工修改稿后继续。';
-        }
         if (!active.has(id) && ['reading', 'bird', 'rooms'].includes(view.phase)) {
           view.phase = 'blocked';
           view.message = '服务已中断，请核对记录；未自动重复调用。';
@@ -342,7 +496,7 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
         res.end(Buffer.from(data.slice(data.indexOf(',') + 1), 'base64'));
         return;
       }
-      if (req.method !== 'POST' || !['confirm', 'approve', 'manual'].includes(action))
+      if (req.method !== 'POST' || !['confirm', 'approve', 'manual', 'retry'].includes(action))
         throw err('操作不存在。', 404);
       const b = await body(req);
       if (b.revision !== p.revision) throw err('图纸版本已变化。', 409);
@@ -350,8 +504,13 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
       active.add(id);
       try {
         // Re-read after taking the lock so delayed requests cannot reuse a stale gate.
-        p = JSON.parse(await readFile(join(root, hash(u.userId), id, 'project.json'), 'utf8'));
-        if (action === 'confirm') {
+        p = restoreProject(
+          JSON.parse(await readFile(join(root, hash(u.userId), id, 'project.json'), 'utf8')),
+        );
+        if (action === 'retry') {
+          if (p.phase !== 'blocked' || !p.retryPhase) throw err('当前没有可重试的超时步骤。', 409);
+          await startWork(p, u, p.retryPhase);
+        } else if (action === 'confirm') {
           if (p.phase !== 'confirm' || !p.sheet) throw err('当前不能确认原图。', 409);
           const a = object(b.answers);
           for (const q of p.sheet.questions) {
@@ -365,21 +524,13 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
           }
           if (new Set(p.sheet.rooms.map((r) => r.label)).size !== p.sheet.rooms.length)
             throw err('请用方位区分重名空间。');
-          p.phase = 'bird';
-          await save(p);
-          task(p, async () => {
-            const ok = await runView(p, u, '全屋鸟瞰');
-            p.phase = ok ? 'approve' : 'manual';
-            p.message = ok
-              ? '鸟瞰复核通过，请确认布局。'
-              : '请人工核对鸟瞰，上传修改稿后可直接进入逐房出图。';
-          });
+          await startWork(p, u, 'bird');
         } else {
           const bird = p.candidates.at(-1);
           if (!bird || bird.subject !== '全屋鸟瞰' || bird.image !== b.image)
             throw err('鸟瞰版本已变，请刷新后确认。', 409);
           if (action === 'manual') {
-            if (p.phase !== 'manual' && !legacyManual(p)) throw err('当前不在人工复核阶段。', 409);
+            if (p.phase !== 'decision') throw err('当前不在人工复核阶段。', 409);
             const data = manualImage(b.replacement),
               note = b.note ? text(b.note, 1000) : '设计师已核对并提交修改稿。',
               imageId = randomUUID();
@@ -393,21 +544,10 @@ export function designerPlanApi(env: Record<string, string>, vision: Vision, ren
             };
             p.approved = imageId;
           } else {
-            if (p.phase !== 'approve' || bird.status !== 'pass')
-              throw err('请确认当前通过审核的鸟瞰版本。', 409);
+            if (p.phase !== 'decision') throw err('当前鸟瞰尚未进入确认阶段。', 409);
             p.approved = bird.image;
           }
-          p.phase = 'rooms';
-          await save(p);
-          task(p, async () => {
-            const names = defaultRenderRooms(p.sheet!.rooms.map((r) => ({ name: r.label })));
-            let bad = 0;
-            for (const room of p.sheet!.rooms.filter((r) => names.includes(r.label))) {
-              if (!(await runView(p, u, room.label, room))) bad++;
-            }
-            p.phase = bad ? 'blocked' : 'done';
-            p.message = bad ? `${bad} 个空间未通过复核，其余结果已保留。` : '逐房队列已完成。';
-          });
+          await startWork(p, u, 'rooms');
         }
       } catch (e) {
         active.delete(id);

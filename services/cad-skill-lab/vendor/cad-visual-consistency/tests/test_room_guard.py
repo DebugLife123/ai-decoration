@@ -30,7 +30,7 @@ class RoomGuard(unittest.TestCase):
     def test_reference_and_observation_gaps(self):
         f=self.f
         t=f.raw("begin",view=ROOM)
-        self.assertEqual(list(t["reference_images"]),["cad","cad_detail","bird","bird_detail"])
+        self.assertEqual(list(t["reference_images"]),["cad_detail","bird_detail","cad","bird"])
         req=f.make_candidate_request(ROOM,28,ticket=t)
         for field,key in (("actual_reference_images","bird_detail"),("room_results","boundary"),
                           ("room_results","scale"),("room_results","furniture:r1/sofa")):
