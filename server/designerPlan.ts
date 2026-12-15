@@ -483,6 +483,8 @@ export function designerPlanApi(
         return send(202, { id: p.id });
       }
       if (!uid.test(id || '')) throw err('项目不存在。', 404);
+      // Pair the activity check with the start of this disk read. A task may finish while it is pending.
+      const activeAtReadStart = active.has(id);
       let p: RecordState;
       try {
         p = restoreProject(
@@ -500,7 +502,7 @@ export function designerPlanApi(
           manualReview: _manual,
           ...view
         } = p;
-        if (!active.has(id) && ['reading', 'bird', 'rooms'].includes(view.phase)) {
+        if (!activeAtReadStart && !active.has(id) && ['reading', 'bird', 'rooms'].includes(view.phase)) {
           view.phase = 'blocked';
           view.message = '服务已中断，请核对记录；未自动重复调用。';
         }
