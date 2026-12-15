@@ -13,7 +13,6 @@ export type DeskProps = {
   invalid: () => void;
   select: (id: string) => void;
   start: () => void;
-  example: () => void;
 };
 export default function DesignerUploadDesk(
   p: DeskProps & {
@@ -21,6 +20,7 @@ export default function DesignerUploadDesk(
     sidebar?: ReactNode;
     results?: ReactNode;
     report?: ReactNode;
+    onReportProgressTarget?: (node: HTMLDivElement | null) => void;
     scanning?: boolean;
     heading?: string;
     onReset?: () => void;
@@ -53,10 +53,6 @@ export default function DesignerUploadDesk(
             </>
           ) : (
             <>
-              <button className="btn" disabled={p.busy} onClick={() => input.current?.click()}>
-                <Upload />
-                上传户型图
-              </button>
               <button
                 className="btn desk-style-entry"
                 disabled={p.busy}
@@ -65,10 +61,6 @@ export default function DesignerUploadDesk(
               >
                 <Palette />
                 选择风格 · {p.style.name}
-              </button>
-              <button className="btn primary" disabled={!p.file || p.busy} onClick={p.start}>
-                {p.busy ? '正在提交…' : '开始识读图纸'}
-                <ArrowRight />
               </button>
             </>
           )}
@@ -88,6 +80,7 @@ export default function DesignerUploadDesk(
       />
       <div className="layout">
         <div className="left">
+          <div className="dp-report-progress-slot" ref={p.onReportProgressTarget} />
           <article className="card board">
             <div className="bar">
               <h2>户型设计图板</h2>
@@ -209,11 +202,10 @@ export default function DesignerUploadDesk(
                   </li>
                 ))}
               </ol>
-              <p>走廊和玄关保留在鸟瞰中，不单独出图。</p>
-              <small>识图 1 积分，效果图每次生成 1 积分。</small>
               <div className="aside-action">
-                <button className="btn" disabled={p.busy} onClick={p.example}>
-                  体验示例流程
+                <button className="btn primary" disabled={!p.file || p.busy} onClick={p.start}>
+                  {p.busy ? '正在提交…' : '开始识读图纸'}
+                  <ArrowRight />
                 </button>
               </div>
             </>

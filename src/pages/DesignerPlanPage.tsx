@@ -24,8 +24,7 @@ export default function DesignerPlanPage() {
   const [file, setFile] = useState<File | null>(null),
     [url, setUrl] = useState(''),
     [error, setError] = useState('');
-  const [styleId, setStyle] = useState(styles[0].id),
-    [demo, setDemo] = useState(false);
+  const [styleId, setStyle] = useState(styles[0].id);
   const [liveId, setLiveId] = useState(rememberedDesignerProject),
     [starting, setStarting] = useState(false);
   const startLock = useRef(false);
@@ -59,21 +58,18 @@ export default function DesignerPlanPage() {
     setError('');
     setUrl(URL.createObjectURL(f));
     setFile(f);
-    setDemo(false);
   }
   function reset() {
     forgetDesignerProject();
     setLiveId(null);
-    setDemo(false);
     setUrl('');
     setFile(null);
     setError('');
   }
   return (
     <DesignerRun
-      key={liveId || (demo ? 'demo' : 'upload')}
+      key={liveId || 'upload'}
       id={liveId}
-      demo={demo}
       reset={reset}
       desk={{
         file,
@@ -85,7 +81,6 @@ export default function DesignerPlanPage() {
         choose,
         select: setStyle,
         start: () => void start(),
-        example: () => setDemo(true),
         invalid: () => {
           setUrl('');
           setFile(null);

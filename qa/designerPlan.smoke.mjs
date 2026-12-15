@@ -34,6 +34,15 @@ try {
   );
   await page.goto(root + '/login/demo?next=%2Fdesigner-plan');
   await page.getByRole('heading', { name: '户型设计图板' }).waitFor();
+  const uploadSettings = page.locator('aside.right');
+  assert.equal(await page.locator('.hero').getByRole('button', { name: '上传户型图' }).count(), 0);
+  assert.equal(
+    await page.locator('.hero').getByRole('button', { name: '开始识读图纸' }).count(),
+    0,
+  );
+  assert.equal(await uploadSettings.getByRole('button', { name: '体验示例流程' }).count(), 0);
+  assert.equal(await page.getByText('走廊和玄关保留在鸟瞰中，不单独出图。').count(), 0);
+  assert.equal(await page.getByText('识图 1 积分，效果图每次生成 1 积分。').count(), 0);
   await page.getByRole('button', { name: /选择风格 ·/ }).click();
   const dlg = page.getByRole('dialog', { name: '选择空间风格' });
   await dlg.getByRole('button').nth(2).click();
@@ -41,7 +50,8 @@ try {
     .getByLabel('选择户型图', { exact: true })
     .setInputFiles({ name: 'plan.png', mimeType: 'image/png', buffer: white });
   await page.getByAltText('本地方案图预览').waitFor();
-  assert.ok(await page.getByRole('button', { name: '开始识读图纸' }).isEnabled());
+  const startReading = uploadSettings.getByRole('button', { name: '开始识读图纸' });
+  assert.ok(await startReading.isEnabled());
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.setViewportSize({ width: 1280, height: 850 });
@@ -139,7 +149,7 @@ try {
       json: { imageUrl: 'data:image/png;base64,' + red.toString('base64'), model: 'fixture' },
     });
   });
-  await page.getByRole('button', { name: '开始识读图纸' }).click();
+  await startReading.click();
   await page.getByAltText('当前版本平面方案图').waitFor();
   await page.getByRole('status', { name: '正在识别图纸' }).waitFor();
   p.phase = 'confirm';
@@ -174,6 +184,28 @@ try {
   p.phase = 'done';
   p.message = '逐房队列已完成。';
   await strip.getByRole('button', { name: '客厅 · 已出图' }).waitFor();
+  const reportProgress = page.getByRole('region', { name: '汇报准备进度' });
+  await reportProgress.waitFor();
+  assert.equal(
+    await page
+      .locator('.dp-report-progress-slot')
+      .getByRole('region', { name: '汇报准备进度' })
+      .count(),
+    1,
+  );
+  assert.equal(
+    await page.locator('.dp-report-area').getByRole('region', { name: '汇报准备进度' }).count(),
+    0,
+  );
+  assert.ok(
+    await page
+      .locator('.dp-report-progress-slot')
+      .evaluate(
+        (el) =>
+          el.compareDocumentPosition(document.querySelector('.board')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+  );
   assert.equal(
     await strip.getByRole('button', { name: '全屋鸟瞰 · 已出图' }).getAttribute('aria-pressed'),
     'true',

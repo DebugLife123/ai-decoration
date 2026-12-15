@@ -6,54 +6,22 @@ import { request } from '../services/designerPlans';
 import { useEffect, useRef, useState } from 'react';
 import type { DesignerProject } from '../types/designerPlan';
 
-const demoProject: DesignerProject = {
-  id: 'demo',
-  revision: 'demo',
-  source: '',
-  style: '流程示例',
-  phase: 'confirm',
-  answers: {},
-  candidates: [],
-  message: '请确认示例图上的两处疑点。',
-  sheet: {
-    rooms: [],
-    questions: [
-      {
-        id: 'A',
-        label: '厨房与餐厅之间是什么开口？',
-        fact: '请核对厨餐开口。',
-        x: 0.31,
-        y: 0.53,
-        choices: ['推拉门', '无门扇敞口'],
-      },
-      {
-        id: 'B',
-        label: '会客厅与品茗区是否分隔？',
-        fact: '请核对两区的连通关系。',
-        x: 0.75,
-        y: 0.5,
-        choices: ['完全敞开', '固定玻璃隔断'],
-      },
-    ],
-  },
-};
 export default function DesignerRun({
   id,
   reset,
   desk,
-  demo,
 }: {
   id: string | null;
   reset: () => void;
   desk: DeskProps;
-  demo: boolean;
 }) {
-  const [p, set] = useState<DesignerProject | null>(demo ? demoProject : null),
+  const [p, set] = useState<DesignerProject | null>(null),
     [answers, answer] = useState<Record<string, string>>({}),
     [roomNames, setRoomNames] = useState<Record<string, string>>({}),
     [error, setError] = useState(''),
     [sending, send] = useState(false),
-    [tick, refresh] = useState(0);
+    [tick, refresh] = useState(0),
+    [reportProgressTarget, setReportProgressTarget] = useState<HTMLDivElement | null>(null);
   const gate = useRef(false),
     touchX = useRef<number | null>(null);
   const [step, move] = useState(0),
@@ -88,17 +56,6 @@ export default function DesignerRun({
   }, [id, tick]);
   async function act(action: string, body: object) {
     if (gate.current || !p) return;
-    if (demo) {
-      set({
-        ...p,
-        phase: action === 'confirm' ? 'decision' : 'done',
-        message:
-          action === 'confirm'
-            ? '示例鸟瞰待确认，不调用模型。'
-            : '示例队列：会客厅、餐厅、厨房、品茗区。未生成实际图片。',
-      });
-      return;
-    }
     gate.current = true;
     send(true);
     setError('');
@@ -127,14 +84,12 @@ export default function DesignerRun({
           ? 2
           : 1;
   const scanning = !!reading || desk.busy;
-  if (!id && !demo) return <DesignerUploadDesk {...desk} scanning={scanning} />;
+  if (!id) return <DesignerUploadDesk {...desk} scanning={scanning} />;
   const sidebar = (
     <>
       <div className="paneltitle">
         <h2>{confirming ? '核对布局疑点' : '状态预览'}</h2>
-        <span className="pill">
-          {demo ? '示例' : confirming && q ? `${step + 1} / ${qs.length}` : '当前项目'}
-        </span>
+        <span className="pill">{confirming && q ? `${step + 1} / ${qs.length}` : '当前项目'}</span>
       </div>
       <p className="reportl">当前风格 · {p?.style || '读取中'}</p>
       {confirming ? (
@@ -257,11 +212,6 @@ export default function DesignerRun({
           重试当前步骤
         </button>
       )}
-      {demo && p?.phase === 'decision' && (
-        <button className="btn" onClick={() => void act('approve', {})}>
-          模拟确认，查看逐房队列
-        </button>
-      )}
       {rooms
         .filter((r) => p?.roomIssues?.[r.id])
         .map((r) => (
@@ -287,8 +237,8 @@ export default function DesignerRun({
   );
   const board = (
     <div className="dp-source-wrap">
-      {demo || desk.preview ? (
-        <img src={demo ? '/designer-demo-plan.svg' : desk.preview} alt="当前版本平面方案图" />
+      {desk.preview ? (
+        <img src={desk.preview} alt="当前版本平面方案图" />
       ) : (
         <Asset path={`/${id}/image/source`} alt="当前版本平面方案图" />
       )}
@@ -302,10 +252,10 @@ export default function DesignerRun({
   return (
     <DesignerUploadDesk
       {...desk}
-      file={demo ? null : desk.file}
       busy={sending || (!error && (!p || ['reading', 'bird', 'rooms'].includes(p.phase)))}
-      heading={demo ? '示例模式 · 不调用模型' : p?.phase === 'done' ? '已完成出图' : '方案工作台'}
+      heading={p?.phase === 'done' ? '已完成出图' : '方案工作台'}
       onReset={reset}
+      onReportProgressTarget={setReportProgressTarget}
       scanning={scanning}
       board={board}
       sidebar={sidebar}
@@ -326,6 +276,7 @@ export default function DesignerRun({
           <DesignerReport
             key={p.id + ':' + p.candidates.map((c) => c.image).join(':')}
             project={p}
+            progressTarget={reportProgressTarget}
           />
         )
       }

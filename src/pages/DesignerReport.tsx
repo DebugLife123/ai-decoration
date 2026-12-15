@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import localforage from 'localforage';
 import type { DesignerProject } from '../types/designerPlan';
 import type { ReportInput } from '../features/conceptReport/document';
@@ -43,7 +44,13 @@ function reportSource(project: DesignerProject): ReportInput {
   };
 }
 // Only generated analyses are cached. The report itself always uses the current final image IDs.
-export default function DesignerReport({ project }: { project: DesignerProject }) {
+export default function DesignerReport({
+  project,
+  progressTarget,
+}: {
+  project: DesignerProject;
+  progressTarget: HTMLDivElement | null;
+}) {
   const input = useMemo(() => reportSource(project), [project]);
   const scope = `v1:${readAuthSession()?.user.id}:${project.id}`;
   const publicRoom = input.results.find((r) => roomKind(r.name) === 'public');
@@ -112,37 +119,45 @@ export default function DesignerReport({ project }: { project: DesignerProject }
     if (open) anchor.current?.scrollIntoView({ block: 'start' });
   }, [open]);
   return (
-    <section className="dp-report-area" aria-label="全屋汇报">
-      <ReportPreparationCard progress={progress} complete={project.phase === 'done'} />
-      {progress.status === 'error' && (
-        <button
-          className="btn"
-          onClick={() => {
-            fail(undefined);
-            again((n) => n + 1);
-          }}
-        >
-          重试整理汇报
-        </button>
+    <>
+      {progressTarget &&
+        createPortal(
+          <ReportPreparationCard progress={progress} complete={project.phase === 'done'} />,
+          progressTarget,
+        )}
+      {(progress.status === 'error' || prepared?.doc) && (
+        <section className="dp-report-area" aria-label="全屋汇报">
+          {progress.status === 'error' && (
+            <button
+              className="btn"
+              onClick={() => {
+                fail(undefined);
+                again((n) => n + 1);
+              }}
+            >
+              重试整理汇报
+            </button>
+          )}
+          {prepared?.doc && (
+            <button className="btn primary" ref={entry} onClick={() => show(true)}>
+              查看汇报方案
+            </button>
+          )}
+          {open && prepared?.doc && (
+            <div ref={anchor}>
+              <ConceptReport
+                {...report}
+                preparedDocument={prepared.doc}
+                onBack={() => {
+                  show(false);
+                  entry.current?.focus();
+                  entry.current?.scrollIntoView({ block: 'center' });
+                }}
+              />
+            </div>
+          )}
+        </section>
       )}
-      {prepared?.doc && (
-        <button className="btn primary" ref={entry} onClick={() => show(true)}>
-          查看汇报方案
-        </button>
-      )}
-      {open && prepared?.doc && (
-        <div ref={anchor}>
-          <ConceptReport
-            {...report}
-            preparedDocument={prepared.doc}
-            onBack={() => {
-              show(false);
-              entry.current?.focus();
-              entry.current?.scrollIntoView({ block: 'center' });
-            }}
-          />
-        </div>
-      )}
-    </section>
+    </>
   );
 }
