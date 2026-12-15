@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {analyze,callApi} from './aiGateway.ts';
+import {analyze,callApi,readDesignerSheet} from './aiGateway.ts';
 const config={baseUrl:'https://test.invalid',apiKey:'vision-test-key',imageApiKey:'image-test-key',visionModel:'primary',visionFallbackModels:['secondary','third'],imageModel:'image',analysisTimeoutMs:1000,analysisTotalTimeoutMs:3000};
 const valid=()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({rooms:[{name:'客厅',evidence:[{type:'label',detail:'客厅'}]}]})}}]}));
 async function mocked(fn,work){const old=globalThis.fetch,log=console.info;const events=[];globalThis.fetch=fn;console.info=s=>events.push(JSON.parse(s));try{await work(events);}finally{globalThis.fetch=old;console.info=log;}}
@@ -25,4 +25,26 @@ test('successful primary never calls backup and plain photo analysis stays valid
 });
 test('image calls keep dedicated key and do not enter vision model routing',async()=>{
  let calls=0;await mocked(async(_url,init)=>{calls++;assert.equal(init.headers.Authorization,'Bearer image-test-key');assert.equal(JSON.parse(init.body).model,'image');return new Response('',{status:503});},async()=>{await assert.rejects(callApi(config,'/images/generations',{method:'POST',body:JSON.stringify({model:'image'})}));assert.equal(calls,1);});
+});
+
+test('designer reading keeps its evidence schema across a timeout and an invalid backup result', async () => {
+  const messages = [];
+  const room = { label: '客厅', fact: '客厅紧邻阳台', x: 0.4, y: 0.6 };
+  await mocked(async (_url, init) => {
+    const body = JSON.parse(init.body);
+    messages.push(body.messages);
+    if (body.model === 'primary') {
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+    }
+    if (body.model === 'secondary') return valid(); // Workbench JSON lacks designer evidence coordinates.
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ rooms: [room], questions: [] }) } }] });
+  }, async (events) => {
+    const sheet = await readDesignerSheet({ ...config, analysisTimeoutMs: 30 }, 'data:image/png;base64,YQ==');
+    assert.deepEqual(sheet, { rooms: [{ ...room, id: 'R1' }], questions: [] });
+    assert.equal(messages.length, 3);
+    assert.deepEqual(messages[0], messages[2]);
+    assert.match(messages[0][0].content[0].text, /关键疑点/);
+    assert.deepEqual(events.filter(e => e.event === 'vision_route_fallback').map(e => e.reason), ['timeout', 'invalid_result']);
+    assert.ok(events.every(e => e.stage === 'designer-analysis'));
+  });
 });

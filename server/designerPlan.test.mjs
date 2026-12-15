@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import { cropReference, parseShot, roomPrompt } from './designerRoomShot.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sheetFrom, verdict } from './designerPlan.ts';
+import { readPrompt, sheetFrom, verdict } from './designerPlan.ts';
 test('recognition requires positioned evidence, not a room guess', () => {
   const room = { label: '主卫', fact: '坐便紧邻主卫外窗', x: 0.4, y: 0.6 };
   assert.equal(sheetFrom(JSON.stringify({ rooms: [room], questions: [] })).rooms[0].id, 'R1');
@@ -172,6 +172,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
           { BACKEND_URL: wallet, CREDIT_GATEWAY_SECRET: 'x'.repeat(32), DESIGNER_PLAN_DIR: root },
           vision,
           render,
+          async (image) => sheetFrom(await vision(readPrompt, [image])),
         ),
       );
       const post = (path, data) =>

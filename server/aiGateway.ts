@@ -1,4 +1,4 @@
-import { designerPlanApi } from './designerPlan.ts';
+import { designerPlanApi, readPrompt, sheetFrom } from './designerPlan.ts';
 import { describeReviewReferences } from '../src/features/designQuality/reviewReferences.ts';
 import { roomReferences } from './roomReferences.ts';
 import { planRoutes } from '../src/features/conceptReport/planAnalysis.ts';
@@ -192,6 +192,22 @@ export async function analyze(config: GatewayConfig, image: string, mode: 'photo
   const instruction = '分析这张现场毛坯空间照片。用简洁中文描述空间类型、现有结构、采光、主要墙面地面和不可移动元素，供室内效果图生成使用。不要虚构看不见的结构。';
   const prompt = mode === 'photo' ? instruction : `${mode === 'cad' ? '分析这张 CAD 导出的住宅平面图' : '分析这张住宅户型图'}。识别图中全部文字标注的房间/区域，以及明显独立围合但未标注的房间；玄关、过道、阳台等标注区域即使开放连接也必须列出，不得遗漏或虚构。忽略图框，不猜测尺寸。只输出严格 JSON：{"rooms":[{"id":"r1","name":"原图标注名称或待确认房间（方位/特征）","description":"简短可见结构描述","confidence":0.0,"status":"confirmed|identified|unknown","evidence":[{"type":"label|fixture|adjacency|geometry","detail":"图上看到的依据"}],"adjacentTo":["r2"],"bounds":{"x":0.1,"y":0.2,"width":0.3,"height":0.4}}],"uncertainties":[]}。卧室主次只按原图标注或明确套卫/衣帽间关系确认；否则使用待确认名称并将候选写入 suggestedName。卫生间须有洁具或文字证据。bounds 必须按原图可见墙体/开放区域定位，返回相对于整张输入图片的归一化包围框 {x,y,width,height}，宽高必须大于0且不越界。图上定位不是推测实际尺寸；允许像素级近似，禁止套用示例坐标。只有确实不可定位才返回 null 并在 uncertainties 写明原因。adjacentTo 使用通过门洞或开放通道直接连通的房间 id，墙两侧相邻但不连通不算。最多20个空间，不要 Markdown。`;
   const stage = mode === 'photo' ? 'photo-analysis' : mode === 'cad' ? 'cad-plan-analysis' : 'floorplan-analysis';
+  return routeVisionAnalysis(config, image, prompt, stage, context, (text) => {
+    if (!text.trim() || (mode !== 'photo' && !hasRecognizedRooms(text))) {
+      throw new InvalidAnalysisError('模型未返回有效的空间识别结果，本次识别未完成。');
+    }
+    return text;
+  });
+}
+
+export function readDesignerSheet(config: GatewayConfig, image: string) {
+  return routeVisionAnalysis(config, image, readPrompt, 'designer-analysis', { operation: 'designer-plan' }, (text) => {
+    try { return sheetFrom(text); }
+    catch (error) { throw new InvalidAnalysisError('未获得有效的设计师图纸识读结果。', { cause: error }); }
+  });
+}
+
+async function routeVisionAnalysis<T>(config: GatewayConfig, image: string, prompt: string, stage: string, context: AiCallContext, parseResult: (text: string) => T): Promise<T> {
   const requestId = context.requestId || crypto.randomUUID();
   const models = [...new Set([config.visionModel, ...(config.visionFallbackModels || [])].map(m => m.trim()).filter(Boolean))].slice(0, 3);
   const startedAt = Date.now();
@@ -206,12 +222,9 @@ export async function analyze(config: GatewayConfig, image: string, mode: 'photo
       const payload = await callApi({ ...config, analysisTimeoutMs: Math.min(perModelTimeout, remaining) }, '/chat/completions', {
         method: 'POST', body: JSON.stringify({ model, temperature: 0.2, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] }] }),
       }, { ...context, requestId, operation: context.operation || 'analysis', stage, model, inputImageBytes: imageByteLength(image), maxAttempts: 1 });
-      const text = textFrom(payload);
-      if (!text.trim() || (mode !== 'photo' && !hasRecognizedRooms(text))) {
-        throw new InvalidAnalysisError('模型未返回有效的空间识别结果，本次识别未完成。');
-      }
+      const result = parseResult(textFrom(payload));
       logAiEvent({ event: 'vision_route_success', requestId, stage, model, candidate: index + 1, durationMs: Date.now() - startedAt });
-      return text;
+      return result;
     } catch (error) {
       lastError = error;
       const retryable = error instanceof AiConnectionError || error instanceof AiDeadlineError || error instanceof InvalidAnalysisError
@@ -567,14 +580,13 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
   };
   const designer = designerPlanApi(env, async (prompt, images) => {
     const content = [{type:'text',text:prompt}, ...images.map(url=>({type:'image_url',image_url:{url,detail:'high'}}))];
-    const stages = images.length === 1 ? 'designer-analysis' : 'room-review';
     let failure: unknown;
     for (const model of new Set([config.visionModel,...(config.visionFallbackModels||[])])) {
-      try { return textFrom(await callApi(config,'/chat/completions',{method:'POST',body:JSON.stringify({model,messages:[{role:'user',content}]})},{operation:'designer-plan',stage:stages,model,maxAttempts:1})); }
+      try { return textFrom(await callApi(config,'/chat/completions',{method:'POST',body:JSON.stringify({model,messages:[{role:'user',content}]})},{operation:'designer-plan',stage:'room-review',model,maxAttempts:1})); }
       catch(e){failure=e;if(!(e instanceof UpstreamError && [403,404].includes(e.status))) throw e;}
     }
     throw failure;
-  }, async(prompt,images)=>(await edit(config,images,prompt,{operation:'designer-plan',maxAttempts:1})).imageUrl);
+  }, async(prompt,images)=>(await edit(config,images,prompt,{operation:'designer-plan',maxAttempts:1})).imageUrl, (image) => readDesignerSheet(config, image));
   const jobs = new Map<string, GenerationJob>();
   // Inputs are retained only while a partial job can be retried. Never return them from a status endpoint.
   const retryInputs = new Map<string, GenerateRequest>();
