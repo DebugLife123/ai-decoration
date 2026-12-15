@@ -220,7 +220,7 @@ async function routeVisionAnalysis<T>(config: GatewayConfig, image: string, prom
     const model = models[index];
     try {
       const payload = await callApi({ ...config, analysisTimeoutMs: Math.min(perModelTimeout, remaining) }, '/chat/completions', {
-        method: 'POST', body: JSON.stringify({ model, temperature: 0.2, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] }] }),
+        method: 'POST', body: JSON.stringify({ model, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image, detail: 'high' } }] }] }),
       }, { ...context, requestId, operation: context.operation || 'analysis', stage, model, inputImageBytes: imageByteLength(image), maxAttempts: 1 });
       const result = parseResult(textFrom(payload));
       logAiEvent({ event: 'vision_route_success', requestId, stage, model, candidate: index + 1, durationMs: Date.now() - startedAt });

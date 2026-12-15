@@ -32,6 +32,7 @@ test('designer reading keeps its evidence schema across a timeout and an invalid
   const room = { label: '客厅', fact: '客厅紧邻阳台', x: 0.4, y: 0.6 };
   await mocked(async (_url, init) => {
     const body = JSON.parse(init.body);
+    assert.equal(Object.hasOwn(body, 'temperature'), false, 'vision candidates use provider default temperature');
     messages.push(body.messages);
     if (body.model === 'primary') {
       return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
