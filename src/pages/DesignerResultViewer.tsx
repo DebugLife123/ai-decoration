@@ -82,7 +82,7 @@ export default function ResultViewer({
           const state = v
             ? '已出图'
             : project.sheet?.rooms.some((r) => r.label === name && project.roomIssues?.[r.id])
-              ? '待人工处理'
+              ? '待补生成'
               : ['done', 'blocked'].includes(project.phase) && !project.retryPhase
                 ? '未生成'
                 : '待返回';

@@ -69,9 +69,9 @@ async function listen(t, handler) {
 for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passage'])
   test(
     mode === 'blocked-passage'
-      ? 'a wall blocking a passage regenerates from original crops and a second failure is withheld'
+      ? 'a wall blocking a passage regenerates from original crops and delivers the last image even with incomplete camera evidence'
       : mode === 'recompose'
-        ? 'wrong room camera regenerates from crops only and rejects a repeated overhead'
+        ? 'wrong room camera regenerates from crops only and delivers the final reviewed version'
         : mode === 'incomplete'
           ? 'incomplete first bird review allows continuing without a replacement or a rerender'
           : mode === 'retry'
@@ -118,7 +118,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         }
       }
       const vision = async (_prompt, images) => {
-        if (_prompt.includes('取景工单')) return JSON.stringify(shot);
+        if (_prompt.includes('取景工单')) return mode === 'blocked-passage' ? 'null' : JSON.stringify(shot);
         if (images.length === 1) {
           timeoutOnce('read');
           return JSON.stringify({
@@ -267,11 +267,10 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
           409,
         );
         assert.equal((await post(`/${id}/approve`, { revision, image })).status, 202);
-        await retry('rooms', 2);
         const done = await waitFor('done');
         assert.equal(done.approved, image);
         assert.equal(renders.length, 5);
-        assert.equal(reviews, 5);
+        assert.equal(reviews, 4);
         assert.deepEqual(
           done.candidates.map((c) => c.subject),
           ['全屋鸟瞰', '客厅', '主卧'],
@@ -284,12 +283,15 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       }
       assert.equal((await post(`/${id}/manual`, { revision, image, replacement })).status, 202);
       if (mode === 'recompose' || mode === 'blocked-passage') {
-        const stopped = await waitFor('blocked');
-        assert.deepEqual(
-          stopped.candidates.map((c) => c.subject),
-          ['全屋鸟瞰'],
-        );
-        assert.match(stopped.roomIssues.R1, /待人工处理/);
+        const delivered = await waitFor('done');
+        assert.deepEqual(delivered.candidates.map(c => c.subject), ['全屋鸟瞰', '客厅']);
+        const room = delivered.candidates[1];
+        assert.equal(room.attempt, 2);
+        assert.equal(room.status, 'fail');
+        const response = await fetch(`${base}/${id}/image/${room.image}`, { headers: { authorization: 'Bearer test' } });
+        assert.equal(response.status, 200);
+        assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'), versions[4].split(',')[1]);
+        if (mode === 'blocked-passage') assert.deepEqual(renders[3].images.slice(1), [source, replacement]);
         assert.equal(renders.length, 5);
         assert.match(renders[4].prompt, /全新构图/);
         assert.deepEqual(renders[4].images, renders[3].images);
