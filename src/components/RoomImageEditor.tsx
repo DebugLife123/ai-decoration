@@ -15,7 +15,7 @@ type Props = {
   initialInstruction?: string;
   editMode?: 'local' | 'advice';
   onClose: () => void;
-  onGenerate: (mask: string | undefined, instruction: string) => Promise<{ imageUrl: string; model: string; review?: StructureReview }>;
+  onGenerate: (mask: string | undefined, instruction: string, lassoOnly: boolean) => Promise<{ imageUrl: string; model: string; review?: StructureReview }>;
   onAdopt: (version: RoomImageVersion) => Promise<void>;
   onRestore: (version: RoomImageVersion) => Promise<void>;
 };
@@ -28,7 +28,7 @@ export default function RoomImageEditor({ roomName, fineSelection=false, imageUr
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [redo, setRedo] = useState<Stroke[]>([]);
   const [brushSize, setBrushSize] = useState(fineSelection?5:38);
-  const [tool, setTool] = useState<'paint' | 'erase' | 'lasso'>('paint');
+  const [tool, setTool] = useState<Stroke['mode']>(fineSelection ? 'lasso' : 'paint');
   const [instruction, setInstruction] = useState(initialInstruction);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -36,6 +36,8 @@ export default function RoomImageEditor({ roomName, fineSelection=false, imageUr
   const [comparison, setComparison] = useState(50);
   const [saving, setSaving] = useState(false);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
+
+  const selectionHint = tool === 'lasso' ? '沿目标外缘圈一周，松开后圈内整块可改' : tool === 'erase' ? '擦除不需要修改的选区' : '画笔只修改笔迹覆盖处';
 
   useEffect(() => {
     const target = canvasRef.current;
@@ -50,8 +52,8 @@ export default function RoomImageEditor({ roomName, fineSelection=false, imageUr
       if (!stroke.points.length) continue;
       context.save();
       context.globalCompositeOperation = stroke.mode === 'erase' ? 'destination-out' : 'source-over';
-      context.strokeStyle = 'rgba(196, 83, 54, .42)';
-      context.fillStyle = 'rgba(196, 83, 54, .42)';
+      context.strokeStyle = '#c45336';
+      context.fillStyle = '#c45336';
       context.lineWidth = stroke.size;
       context.lineCap = 'round';
       context.lineJoin = 'round';
@@ -67,7 +69,7 @@ export default function RoomImageEditor({ roomName, fineSelection=false, imageUr
       }
       context.restore();
     }
-  }, [strokes,candidate]);
+  }, [strokes, candidate, imageSize]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -142,7 +144,7 @@ export default function RoomImageEditor({ roomName, fineSelection=false, imageUr
     if ((!adviceMode && !strokes.some((stroke) => stroke.mode !== 'erase')) || !instruction.trim()) { setError(adviceMode ? '请填写修改要求。' : '请先涂抹要修改的区域，并填写修改要求。'); return; }
     setBusy(true); setError(''); setCandidate(null);
     try {
-      const result = await onGenerate(adviceMode ? undefined : createMask(), instruction.trim());
+      const result = await onGenerate(adviceMode ? undefined : createMask(), instruction.trim(), strokes.some(s => s.mode === 'lasso') && !strokes.some(s => s.mode === 'paint'));
       setCandidate({ id: createId(), parentVersionId: currentVersionId, imageUrl: result.imageUrl, instruction: instruction.trim(), createdAt: new Date().toISOString(), model: result.model, review: result.review });
       setComparison(50);
     } catch (cause) { setError(cause instanceof Error ? cause.message : '改图失败，请保留原图后重试。'); }
@@ -164,18 +166,18 @@ export default function RoomImageEditor({ roomName, fineSelection=false, imageUr
         <div className="room-editor-workspace">
           <div className={`room-editor-canvas ${candidate ? 'has-candidate' : ''}`}>
             <div className="room-editor-image-stack" style={{ aspectRatio: imageSize.width && imageSize.height ? `${imageSize.width} / ${imageSize.height}` : '4 / 3' }}>
-              <img ref={imageRef} src={candidate?.imageUrl || imageUrl} alt={`${roomName}编辑画布`} onLoad={() => { const target = canvasRef.current; const source = imageRef.current; if (source) { if (target) { target.width = source.naturalWidth; target.height = source.naturalHeight; } setImageSize({ width: source.naturalWidth, height: source.naturalHeight }); } }} />
+              <img ref={imageRef} src={candidate?.imageUrl || imageUrl} alt={`${roomName}编辑画布`} onLoad={() => { const source = imageRef.current; if (source) setImageSize({ width: source.naturalWidth, height: source.naturalHeight }); }} />
               {candidate && <div className="room-editor-original" style={{ clipPath: `inset(0 ${100 - comparison}% 0 0)` }}><img src={imageUrl} alt="编辑前原图" /></div>}
-              {!candidate && !adviceMode && <canvas ref={canvasRef} onPointerDown={startStroke} onPointerMove={moveStroke} onPointerUp={stopStroke} onPointerCancel={stopStroke} aria-label="涂抹需要修改的区域" />}
+              {!candidate && !adviceMode && <canvas style={{ opacity: 0.42 }} ref={canvasRef} onPointerDown={startStroke} onPointerMove={moveStroke} onPointerUp={stopStroke} onPointerCancel={stopStroke} aria-label="涂抹需要修改的区域" />}
               {candidate && <div className="room-editor-compare-divider" style={{ left: `${comparison}%` }}><span /></div>}
             </div>
-            <span className="room-editor-canvas-label">{candidate ? '拖动下方滑块比较前后' : adviceMode ? '按修改建议生成候选，无需圈涂' : '涂抹需要修改的区域'}</span>
+            <span className="room-editor-canvas-label">{candidate ? '拖动下方滑块比较前后' : adviceMode ? '按修改建议生成候选，无需圈涂' : selectionHint}</span>
           </div>
           {candidate && <label className="room-editor-compare"><span>原图</span><input type="range" min="0" max="100" value={comparison} onChange={(event) => setComparison(Number(event.target.value))} aria-label="调整前后对比位置" /><span>候选</span></label>}
-          {!candidate && !adviceMode && <div className="room-editor-tools"><div className="room-editor-tool-group"><button type="button" className={tool === 'paint' ? 'active' : ''} onClick={() => setTool('paint')} title="画笔">画笔</button>{fineSelection&&<button type="button" className={tool==='lasso'?'active':''} onClick={()=>setTool('lasso')} title="沿边缘圈出区域，松开后填充">圈选</button>}<button type="button" className={tool === 'erase' ? 'active' : ''} onClick={() => setTool('erase')} title="橡皮擦">擦除</button></div><label>笔刷 <input type="range" min={fineSelection?1:12} max="96" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} /><output>{brushSize}px</output></label><div className="room-editor-tool-group"><button type="button" onClick={() => { if (strokes.length) { setRedo((items) => [strokes[strokes.length - 1], ...items]); setStrokes((current) => current.slice(0, -1)); } }} disabled={!strokes.length} title="撤销">撤销</button><button type="button" onClick={() => { if (redo.length) { setStrokes((items) => [...items, redo[0]]); setRedo((items) => items.slice(1)); } }} disabled={!redo.length} title="重做">重做</button><button type="button" onClick={() => { setStrokes([]); setRedo([]); }} disabled={!strokes.length}>清空</button></div></div>}
+          {!candidate && !adviceMode && <div className="room-editor-tools"><div className="room-editor-tool-group"><button type="button" className={tool === 'paint' ? 'active' : ''} onClick={() => setTool('paint')} title="画笔">画笔</button>{fineSelection&&<button type="button" className={tool==='lasso'?'active':''} aria-pressed={tool === 'lasso'} onClick={()=>setTool('lasso')} title="沿边缘圈出区域，松开后填充">圈选</button>}<button type="button" className={tool === 'erase' ? 'active' : ''} onClick={() => setTool('erase')} title="橡皮擦">擦除</button></div><label>笔刷 <input type="range" min={fineSelection?1:12} max="96" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} /><output>{brushSize}px</output></label><div className="room-editor-tool-group"><button type="button" onClick={() => { if (strokes.length) { setRedo((items) => [strokes[strokes.length - 1], ...items]); setStrokes((current) => current.slice(0, -1)); } }} disabled={!strokes.length} title="撤销">撤销</button><button type="button" onClick={() => { if (redo.length) { setStrokes((items) => [...items, redo[0]]); setRedo((items) => items.slice(1)); } }} disabled={!redo.length} title="重做">重做</button><button type="button" onClick={() => { setStrokes([]); setRedo([]); }} disabled={!strokes.length}>清空</button></div></div>}
         </div>
         <aside className="room-editor-side">
-          {!candidate ? <><label className="room-editor-prompt" htmlFor="room-edit-instruction"><span>修改要求</span><textarea id="room-edit-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={600} placeholder={adviceMode ? '修改建议已带入，可直接生成或补充你的要求。' : '例如：仅将圈选墙面改为低饱和雾霾蓝乳胶漆，保留家具、灯光和拍摄视角。'} /></label><small className="room-editor-guidance">{adviceMode ? '将结合当前效果图、原始户型图和全屋鸟瞰进行修改，无需圈涂。生成后请对比确认，原图不会自动替换。' : '仅编辑涂抹选区；模型可能对边缘与光照做少量融合，生成结果请对比确认。'}</small><button type="button" className="room-editor-generate" onClick={() => void generate()} disabled={busy || !instruction.trim() || (!adviceMode && !strokes.some(stroke => stroke.mode !== 'erase'))}>{busy ? <><i />正在生成候选…</> : adviceMode ? '按建议生成候选' : '生成编辑候选'}</button></> : <><div className="room-editor-candidate-heading"><span>候选结果</span><strong>{candidate.instruction}</strong></div><div className="room-editor-candidate-actions"><button type="button" onClick={() => { setCandidate(null); setError(''); }} disabled={saving}>{adviceMode ? '调整要求重试' : '继续修改'}</button><button type="button" className="primary" onClick={() => void handleAdopt()} disabled={saving}>{saving ? '正在保存…' : '采用此版本'}</button></div></>}
+          {!candidate ? <><label className="room-editor-prompt" htmlFor="room-edit-instruction"><span>修改要求</span><textarea id="room-edit-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={600} placeholder={adviceMode ? '修改建议已带入，可直接生成或补充你的要求。' : '例如：仅将圈选墙面改为低饱和雾霾蓝乳胶漆，保留家具、灯光和拍摄视角。'} /></label><small className="room-editor-guidance">{adviceMode ? '将结合当前效果图、原始户型图和全屋鸟瞰进行修改，无需圈涂。生成后请对比确认，原图不会自动替换。' : fineSelection ? '着色处是实际修改范围。要把门补成墙，请圈住整扇门和门框，外缘留少量相邻墙面。' : '仅修改画笔涂过的区域。'}</small><button type="button" className="room-editor-generate" onClick={() => void generate()} disabled={busy || !instruction.trim() || (!adviceMode && !strokes.some(stroke => stroke.mode !== 'erase'))}>{busy ? <><i />正在生成候选…</> : adviceMode ? '按建议生成候选' : '生成编辑候选'}</button></> : <><div className="room-editor-candidate-heading"><span>候选结果</span><strong>{candidate.instruction}</strong></div><div className="room-editor-candidate-actions"><button type="button" onClick={() => { setCandidate(null); setError(''); }} disabled={saving}>{adviceMode ? '调整要求重试' : '继续修改'}</button><button type="button" className="primary" onClick={() => void handleAdopt()} disabled={saving}>{saving ? '正在保存…' : '采用此版本'}</button></div></>}
           {candidate && hasStructureError(candidate.review) && <p className="room-editor-guidance">AI 复核仍有修改建议，可查看后决定是否采用。</p>}
           {candidate && <><p className="room-editor-guidance">{reviewLabel(candidate.review)} · 请对比原图后确认采用</p><ImageReviewAdvice key={candidate.id} name={roomName} review={candidate.review} /></>}
           {error && <p className="room-editor-error" role="alert">{error}</p>}

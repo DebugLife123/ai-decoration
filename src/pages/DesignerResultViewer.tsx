@@ -168,8 +168,8 @@ export default function ResultViewer({
               versions={[]}
               onRestore={async () => {}}
               onClose={() => setEditor(null)}
-              onGenerate={(mask, instruction) =>
-                generateLocalEdit(editor.url, mask, instruction, editor.subject, project.style)
+              onGenerate={(mask, instruction, lassoOnly) =>
+                generateLocalEdit(editor.url, mask, instruction, editor.subject, project.style, lassoOnly)
               }
               onAdopt={async (v) => {
                 await request(`/${project.id}/adopt-edit`, {

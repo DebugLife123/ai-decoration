@@ -72,7 +72,7 @@ test('local edit uses floorplan and overview as references and charges once desp
  });
 });
 test('local edit without original plan remains pending and never inherits old acceptance',async()=>{
- await scenario({},async({base,calls,reviews})=>{const result=await json(base+'/api/ai/edit-room-image',{image,mask:image,instruction:'修改墙色',roomName:'客厅'});assert.equal(result.status,200);assert.equal(result.body.review.status,'unverified');assert.equal(calls.length,1);assert.equal(reviews.length,0);});
+ await scenario({},async({base,calls,reviews})=>{const result=await json(base+'/api/ai/edit-room-image',{image,mask:image,instruction:'将圈选的门补成墙面与周围连接',roomName:'客厅'});assert.equal(result.status,200);assert.match(calls[0].prompt,/填满原门洞/);assert.doesNotMatch(calls[0].prompt,/有结构参考支持/);assert.equal(result.body.review.status,'unverified');assert.equal(calls.length,1);assert.equal(reviews.length,0);});
 });
 
 test('explicit empty scope generates only overview and never falls back to kitchen renders',async()=>{

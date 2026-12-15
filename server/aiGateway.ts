@@ -417,9 +417,12 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   const referenceBytes = references?.images.reduce((total, source) => total + imageByteLength(source), 0) ?? 0;
   if (referenceBytes > 24 * 1024 * 1024) throw new Error('结构参考图片过大，请重新打开或缩小图片后重试。');
   const referencePrompt = references ? `图片1是被编辑的空间效果图。${adviceMode ? '本次按修改建议改图，不使用选区遮罩。' : '遮罩仅作用于图片1。'}其后的图片依次是参考图：\n${references.prompt}` : '';
+  const localStructureRule = request.floorPlan
+    ? '选区内只有在请求明确要求且有结构参考支持时才修正布局、墙体或门窗。'
+    : '选区内按用户明确要求修改，未提及的结构沿用原图。如果用户要求把门补成墙，移除被选门扇、门框与把手，沿相邻墙面延续墙色、纹理、透视及可见踢脚线，填满原门洞，补墙与相邻墙面保持同一平面、同色同亮度，墙脚高度连续。保留门前被遮挡关系中的前景陈设、枝叶及其原位轮廓。';
   const editScope = adviceMode
     ? `根据修改要求修正“${roomName.trim()}”的当前效果图，允许调整与问题相关的结构及相邻区域，不受局部选区限制。保留无关区域的设计、材质和整体风格，尽量保持镜头视角与光照。先核对参考依据；参考冲突或证据不足时，不擅自新增门窗、拆墙或打通空间。只输出当前空间修改后的效果图。`
-    : `仅修改“${roomName.trim()}”中用户遮罩选中的区域。严格保持未遮罩区域、镜头视角、透视和整体光照不变；选区内只有在请求明确要求且有结构参考支持时才修正布局、墙体或门窗。仅允许选区边缘必要的自然融合。`;
+    : `仅修改“${roomName.trim()}”中用户遮罩选中的区域。严格保持未遮罩区域、镜头视角、透视和整体光照不变；${localStructureRule}遮罩轮廓仅界定编辑范围，不要把轮廓画入结果。仅允许选区边缘必要的自然融合。`;
   form.append('prompt', `${referencePrompt}\n${editScope}用户要求：${instruction.trim()}。整体设计风格：${style || '沿用原图'}。`);
   form.append('n', '1');
   form.append('size', '1024x1024');

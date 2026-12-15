@@ -221,7 +221,7 @@ try {
   await page.getByRole('button', { name: '重试整理汇报' }).click();
   await page.getByRole('button', { name: '查看汇报方案' }).waitFor();
   await page.getByRole('button', { name: '局部修改' }).click();
-  await page.getByRole('button', { name: '圈选', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '圈选', exact: true }).getAttribute('aria-pressed'), 'true');
   const canvas = page.getByLabel('涂抹需要修改的区域');
   await page.waitForFunction(
     () => document.querySelector('.room-editor-image-stack canvas')?.width === 200,
