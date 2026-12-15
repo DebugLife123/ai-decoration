@@ -40,7 +40,9 @@ const aperture = (expected, actual) => ({
   location: '客厅入口',
   expected,
   actual,
-  observed: '门叶伸入过道',
+  leafGeometry: 'straight',
+  handing: 'match',
+  observed: '门框与门板上沿可见',
 });
 
 test('bird review distinguishes closed leaves, fixed glass, leafless passages and uncertainty', () => {
@@ -49,6 +51,12 @@ test('bird review distinguishes closed leaves, fixed glass, leafless passages an
       verdict(JSON.stringify({ ...review, apertures: [aperture(state, state)] }), true).status,
       'pass',
     );
+  }
+  for (const defect of [{ leafGeometry: 'deformed' }, { handing: 'reversed' }]) {
+    const row = { ...aperture('open', 'open'), ...defect };
+    const result = verdict(JSON.stringify({ ...review, apertures: [row] }), true);
+    assert.equal(result.status, 'fail');
+    assert.match(result.fix, /客厅入口/);
   }
   const unknown = verdict(
     JSON.stringify({ ...review, apertures: [aperture('closed', 'unknown')] }),
@@ -140,7 +148,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         if (mode === 'incomplete' && images.length === 2) return '{}';
         return JSON.stringify(
           images.length === 2
-            ? { ...review, apertures: [aperture('closed', 'open')] }
+            ? { ...review, apertures: [aperture('open', 'closed')] }
             : {
                 ...review,
                 openings:
@@ -245,7 +253,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       );
       assert.equal(renders.length, 3);
       for (const r of renders) assert.match(r.prompt, /可开启窗扇关闭/);
-      assert.match(renders[2].prompt, /应为 closed，实见 open/);
+      assert.match(renders[2].prompt, /应为 open，实见 closed/);
       const image = manual.candidates.at(-1).image;
       assert.equal(
         (await post(`/${id}/manual`, { revision, image: 'stale-version', replacement })).status,
@@ -426,4 +434,18 @@ test('public room crops include near and far evidence independently in each refe
     ],
   ])
     assert.throws(() => parseShot(JSON.stringify({ ...draft, passages }), room));
+});
+import { inwardEntryReference } from './designerEntryDetail.ts';
+test('entry guide requires a matching CAD swing and relocates its leaf to the inside', async () => {
+  const png = async svg => 'data:image/png;base64,' + (await sharp(Buffer.from(svg)).png().toBuffer()).toString('base64');
+  const entry = { label: '门厅', fact: '东侧入户门向户外开启', x: 0.7, y: 0.5 };
+  const source = await png('<svg width="400" height="400"><rect width="400" height="400" fill="white"/><path d="M300 200h30" stroke="cyan" stroke-width="2"/><path d="M330 200a30 30 0 0 1 -30 30" stroke="black" fill="none"/></svg>');
+  const result = await inwardEntryReference(source, entry);
+  assert.ok(result);
+  const {data,info} = await sharp(Buffer.from(result.split(',')[1], 'base64')).raw().toBuffer({resolveWithObject:true});
+  const pixel=(x,y)=>data[(y*info.width+x)*info.channels];
+  assert.ok(pixel(285,206)<180);
+  assert.ok(pixel(320,200)>245);
+  assert.equal(await inwardEntryReference(source,{ ...entry, fact:'东侧入户门内开' }), undefined);
+  assert.equal(await inwardEntryReference(await png('<svg width="400" height="400"><rect width="400" height="400" fill="white"/></svg>'), entry), undefined);
 });
