@@ -4,7 +4,7 @@ import RoomImageEditor from '../components/RoomImageEditor';
 import { generateLocalEdit } from './designerLocalEdit';
 import { useEffect, useState } from 'react';
 import type { DesignerProject } from '../types/designerPlan';
-import { sessionAuthorizationHeaders } from '../services/authSession';
+import { readDesignerImage } from '../services/designerImages';
 import { readImage } from '../services/inspirationPlan';
 
 import { request, endpoint } from '../services/designerPlans';
@@ -43,14 +43,11 @@ export default function ResultViewer({
     setEditError('');
     setLoadingEdit(true);
     try {
-      const r = await fetch(`${endpoint}/${project.id}/image/${current.image}`, {
-        headers: sessionAuthorizationHeaders(),
-      });
-      if (!r.ok) throw Error('无法读取当前图片，请刷新后再试。');
+      const blob = await readDesignerImage(`${endpoint}/${project.id}/image/${current.image}`);
       setEditor({
         base: current.image,
         subject: current.subject,
-        url: URL.createObjectURL(await r.blob()),
+        url: URL.createObjectURL(blob),
       });
     } catch (e) {
       setEditError((e as Error).message);
