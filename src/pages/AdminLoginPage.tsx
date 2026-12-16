@@ -66,7 +66,7 @@ export default function AdminLoginPage() {
 
   return <section className="aa-access" aria-labelledby="aa-title">
     <div className="aa-panel">
-      <div className="aa-brand"><BrandMark /><strong>简易装</strong><span>管理平台</span></div>
+      <div className="aa-brand"><BrandMark /><strong>云速佳</strong><span>管理平台</span></div>
       <div className="aa-core">
         <p className="aa-overline">ADMINISTRATOR ACCESS</p>
         <h1 id="aa-title">管理员登录</h1><p className="aa-intro">使用平台分配的管理员账号进入控制台。</p>

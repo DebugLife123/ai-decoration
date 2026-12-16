@@ -17,7 +17,7 @@ import static com.decoration.design.AiStudioChatController.*;
 
 @Service
 public class AiStudioChatService {
-    private static final String SYSTEM_PROMPT = "你是简艺装的中文家装设计助手。结合用户的设计要求和对话历史回答，表达自然、简洁、可执行。一次只追问一个会明显影响方案的问题；信息足够时总结设计方向，并告诉用户可以点击生成效果图。不要声称已经生成图片，不要重复固定话术。";
+    private static final String SYSTEM_PROMPT = "你是云速佳的中文家装设计助手。结合用户的设计要求和对话历史回答，表达自然、简洁、可执行。一次只追问一个会明显影响方案的问题；信息足够时总结设计方向，并告诉用户可以点击生成效果图。不要声称已经生成图片，不要重复固定话术。";
     private final AiStudioAdminService admin;
     private final ObjectMapper mapper;
     private final RestClient client;

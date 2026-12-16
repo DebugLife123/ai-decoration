@@ -132,8 +132,8 @@ export default function Navbar() {
   return <header ref={headerRef} className={`navbar jyz-header${!isHome || scrolled ? ' scrolled' : ''}${mobileOpen ? ' mobile-nav-open' : ''}${isBusiness ? ' business-header' : ''}`} onBlur={(event) => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) closeMenus();
   }}>
-    <Link to={homePath} className="brand" aria-label="简易装首页" onClick={closeMenus}>
-      <span className="brand-mark" aria-hidden="true"><BrandMark /></span><span className="brand-name">简易装</span>
+    <Link to={homePath} className="brand" aria-label="云速佳首页" onClick={closeMenus}>
+      <span className="brand-mark" aria-hidden="true"><BrandMark /></span><span className="brand-name">云速佳</span>
     </Link>
     <nav className="main-nav" id="jyz-main-navigation" aria-label={isBusiness ? '企业工作区导航' : '主导航'}>
       {isBusiness ? businessItems.map(renderLink) : <>{renderLink({ path: '/', label: '首页' })}{renderDropdown('creation', 'AI创作', creationItems)}{renderLink({ path: '/projects', label: '我的项目' })}{renderLink({ path: '/inspiration', label: '灵感广场' })}{renderDropdown('resources', '资源中心', resourceItems)}<Link to="/subscription" className="pill-nav-item mobile-nav-action" onClick={closeMenus}><img className="membership-icon" src="/reference-design/header/membership.svg" alt="" />开通会员</Link></>}

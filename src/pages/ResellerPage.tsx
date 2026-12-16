@@ -60,7 +60,7 @@ export default function ResellerPage() {
 
   return <div className="reseller-page">
     <aside className="reseller-rail">
-      <a className="reseller-brand" href="/reseller"><span><BrandMark /></span><strong>简易装<small>PARTNER PORTAL</small></strong></a>
+      <a className="reseller-brand" href="/reseller"><span><BrandMark /></span><strong>云速佳<small>PARTNER PORTAL</small></strong></a>
       <div className="reseller-nav-label">代理服务</div>
       <div className="reseller-nav-active"><span>▦</span><div><strong>企业总览</strong><small>订阅与使用情况</small></div></div>
       <div className="reseller-rail-foot"><i />代理服务正常</div>

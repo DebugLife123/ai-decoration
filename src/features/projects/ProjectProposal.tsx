@@ -66,7 +66,7 @@ function ProposalDocument({ proposal, styleNames }: { proposal: Proposal; styleN
       <section className="proposal-cover">
         <header className="proposal-brand">
           {logo && <img src={logo} alt="公司 Logo" />}
-          <div><strong>{details.company || '简艺装'}</strong><span>装修设计提案</span></div>
+          <div><strong>{details.company || '云速佳'}</strong><span>装修设计提案</span></div>
         </header>
         <h1>{project.name}</h1>
         <p className="proposal-meta">{[project.spaceType, styleNames[project.style] || project.style, `方案版本 ${versions.length} 个`].filter(Boolean).join(' · ')}</p>

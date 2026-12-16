@@ -33,7 +33,7 @@ export function StudioLauncher(props: Props) {
       <div className="ais-launch-plane" aria-hidden="true" />
       <div className="ais-launch-inner">
         <header className="ais-launch-heading">
-          <p>JIANYIZHUANG CREATIVE WORKSPACE</p>
+          <p>云速佳 CREATIVE WORKSPACE</p>
           <h1 id="ais-launch-title">AI 创作<span>工作台</span></h1>
         </header>
         <StudioComposer {...props} />

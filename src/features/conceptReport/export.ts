@@ -66,7 +66,7 @@ export async function slidePng(slide: ConceptDocument['slides'][number]) {
 export async function exportConceptPdf(doc: ConceptDocument) {
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: [960, 540], compress: true });
-  pdf.setProperties({ title: `${doc.projectName} · 概念汇报`, subject: '概念示意，非施工依据', creator: '简易装' });
+  pdf.setProperties({ title: `${doc.projectName} · 概念汇报`, subject: '概念示意，非施工依据', creator: '云速佳' });
   for (let i = 0; i < doc.slides.length; i++) {
     if (i) pdf.addPage([960, 540], 'landscape');
     pdf.addImage(await slidePng(doc.slides[i]), 'PNG', 0, 0, 960, 540, undefined, 'FAST');
@@ -75,7 +75,7 @@ export async function exportConceptPdf(doc: ConceptDocument) {
 }
 export async function exportConceptPpt(doc: ConceptDocument) {
   const { default: PptxGenJS } = await import('pptxgenjs');
-  const ppt = new PptxGenJS(); ppt.layout = 'LAYOUT_WIDE'; ppt.author = '简易装'; ppt.title = doc.projectName; ppt.subject = '概念示意，非施工依据';
+  const ppt = new PptxGenJS(); ppt.layout = 'LAYOUT_WIDE'; ppt.author = '云速佳'; ppt.title = doc.projectName; ppt.subject = '概念示意，非施工依据';
   ppt.theme = { headFontFace: 'Microsoft YaHei', bodyFontFace: 'Microsoft YaHei' };
   const box = (e: Element) => ({ x: e.x / 120, y: e.y / 120, w: e.w / 120, h: e.h / 120 });
   for (const page of doc.slides) {

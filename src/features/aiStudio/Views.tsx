@@ -77,7 +77,7 @@ async function download(r: Result, g: Generation) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const name = ['简艺装', r.imageUrl ? '效果图' : '示例', r.brief.space, r.brief.style, r.id.slice(0, 8)]
+  const name = ['云速佳', r.imageUrl ? '效果图' : '示例', r.brief.space, r.brief.style, r.id.slice(0, 8)]
     .filter(Boolean).join('-').replace(/[\\/:*?"<>|]/g, '_');
   a.download = `${name}.${g.transparent ? 'png' : 'jpg'}`;
   a.click();

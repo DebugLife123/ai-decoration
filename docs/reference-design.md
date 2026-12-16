@@ -1,6 +1,6 @@
 # Homepage reference provenance
 
-The user explicitly authorized close replication and reuse of the local handoff at `D:\C盘下载文件夹\architect-ai-desktop-demo-source-handoff-20260813-154004\architect-ai-desktop-demo` for the 简易装 homepage redesign.
+The user explicitly authorized close replication and reuse of the local handoff at `D:\C盘下载文件夹\architect-ai-desktop-demo-source-handoff-20260813-154004\architect-ai-desktop-demo` for the 云速佳 homepage redesign.
 
 ## Sources inspected
 
@@ -57,4 +57,4 @@ Field tabs support mouse/touch, arrow keys, Home and End, selected-tab focus man
 
 ## Account access adaptation
 
-The requested reference `login.html`, `login.css`, and `login.js` supply the split-panel composition, model orbit, theme control, form spacing and responsive behavior. React renders the 简易装 brand and existing backend email/password login and personal/business registration. Unsupported OTP and social login placeholders are omitted. Login is a dedicated route, matching the reference page, with a return-to-home link. The public root and display pages remain accessible without authentication; generation, saving, publishing, inquiries, calculation and purchasing actions require login. Private workspaces, project data and localhost canvas remain authenticated routes. Login return destinations retain query parameters and fragments, reject external URLs and login loops. Legacy local-demo sessions are no longer accepted. Administrative and reseller login styling remains independent.
+The requested reference `login.html`, `login.css`, and `login.js` supply the split-panel composition, model orbit, theme control, form spacing and responsive behavior. React renders the 云速佳 brand and existing backend email/password login and personal/business registration. Unsupported OTP and social login placeholders are omitted. Login is a dedicated route, matching the reference page, with a return-to-home link. The public root and display pages remain accessible without authentication; generation, saving, publishing, inquiries, calculation and purchasing actions require login. Private workspaces, project data and localhost canvas remain authenticated routes. Login return destinations retain query parameters and fragments, reject external URLs and login loops. Legacy local-demo sessions are no longer accepted. Administrative and reseller login styling remains independent.

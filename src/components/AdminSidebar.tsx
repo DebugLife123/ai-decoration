@@ -74,7 +74,7 @@ export default function AdminSidebar() {
   return <>
     {mobileOpen && <button type="button" className="admin-rail-backdrop" aria-label="关闭导航菜单" onClick={() => setMobileOpen(false)} />}
     <aside className={`admin-rail${collapsed ? ' is-collapsed' : ''}${mobileOpen ? ' is-mobile-open' : ''}`}>
-    <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>简易装</strong><small>CONTROL PANEL</small></span></div>
+    <div className="admin-brand"><span className="admin-brand-mark"><BrandMark /></span><span><strong>云速佳</strong><small>CONTROL PANEL</small></span></div>
     {Array.from(new Set(navItems.map((item) => item.section))).map((section) => <section className="admin-rail-section" key={section}>
       <div className="admin-rail-label">{section}</div>
       {navItems.filter((item) => item.section === section).map((item) => {
@@ -83,7 +83,7 @@ export default function AdminSidebar() {
       })}
     </section>)}
 
-    <div className="admin-rail-footer">简易装 · 管理控制台</div>
+    <div className="admin-rail-footer">云速佳 · 管理控制台</div>
     </aside>
   </>;
 }

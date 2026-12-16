@@ -225,7 +225,7 @@ export default function StudioPreview({ archive = false }: { archive?: boolean }
   }, [businessMode, reloadSessions]);
   useEffect(() => {
     const old = document.title;
-    document.title = archive ? '我的项目 · 简艺装' : 'AI 对话创作台 · 简艺装';
+    document.title = archive ? '我的项目 · 云速佳' : 'AI 对话创作台 · 云速佳';
     return () => {
       document.title = old;
     };

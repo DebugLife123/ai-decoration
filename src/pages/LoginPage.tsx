@@ -66,7 +66,7 @@ export default function LoginPage() {
   const registering = mode === 'register';
   return <div className="reference-login">
     <header className="rl-header">
-      <div className="rl-brand-nav"><Link to="/" className="rl-back"><ArrowLeft size={27} aria-hidden="true" />返回官网</Link><Link to="/" className="rl-home" aria-label="简易装首页"><BrandMark />简易装</Link></div>
+      <div className="rl-brand-nav"><Link to="/" className="rl-back"><ArrowLeft size={27} aria-hidden="true" />返回官网</Link><Link to="/" className="rl-home" aria-label="云速佳首页"><BrandMark />云速佳</Link></div>
       <button type="button" className="rl-theme" aria-label="深色主题" aria-pressed={theme === 'dark'} onClick={(e) => void toggleReferenceTheme(e.currentTarget)}><img src={`/reference-design/header/${theme === 'dark' ? 'moon' : 'sun'}.svg`} alt="" /></button>
     </header>
     <main className="rl-layout"><ModelOrbit />
@@ -118,6 +118,6 @@ function ModelOrbit() {
         <span className="rl-token"><img src={`/reference-design/models/${model}.svg`} alt="" /></span>
       </span>)}
     </div>)}
-    <div className="rl-core"><BrandMark /><p>JIAN YI ZHUANG</p><h1 id="rl-title">简易装 <em>AI</em></h1><span>让灵感抵达方案</span></div>
+    <div className="rl-core"><BrandMark /><p>云速佳</p><h1 id="rl-title">云速佳 <em>AI</em></h1><span>让灵感抵达方案</span></div>
   </div></section>;
 }

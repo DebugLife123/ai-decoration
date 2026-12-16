@@ -30,7 +30,7 @@ const base = process.env.BRAND_BASE || 'http://127.0.0.1:5229';
     await page.locator('a[href*="/login/demo"]').click();
     await page.waitForURL('**/workspace');
     await settled(2);
-    await page.getByRole('link',{name:'简易装首页'}).click();
+    await page.getByRole('link',{name:'云速佳首页'}).click();
     await settled(3);
     const enter = async path => {
       await page.locator('.jyz-header button').filter({hasText:'AI创作'}).first().click();

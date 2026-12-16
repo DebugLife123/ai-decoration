@@ -81,7 +81,7 @@ public class CreditPaymentGateway {
             request.setAppid(settings.value("wechat.app-id"));
             request.setMchid(settings.value("wechat.merchant-id"));
             request.setOutTradeNo(merchantOrderNo(order.id()));
-            request.setDescription("简艺装积分充值");
+            request.setDescription("云速佳积分充值");
             request.setNotifyUrl(callbackUrl(settings, "/wechat"));
             var amount = new Amount();
             amount.setTotal(order.amountCents());
@@ -103,7 +103,7 @@ public class CreditPaymentGateway {
         var content = json.writeValueAsString(Map.of(
                 "out_trade_no", merchantOrderNo(order.id()),
                 "total_amount", BigDecimal.valueOf(order.amountCents(), 2).toPlainString(),
-                "subject", "简艺装积分充值",
+                "subject", "云速佳积分充值",
                 "product_code", mobile ? "QUICK_WAP_WAY" : "FAST_INSTANT_TRADE_PAY"));
         String url;
         if (mobile) {

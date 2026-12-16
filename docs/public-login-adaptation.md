@@ -12,7 +12,7 @@
 
 ## Reference and backend adaptation
 
-The original login page's split-screen composition, dark interior backdrop, model orbits, form layout, theme switch and responsive treatment are adapted to 简易装. Original model SVGs and optimized reference interior artwork are reused. Email/password login and personal/business registration use the existing server endpoints. Unsupported SMS verification and social-provider placeholders are not displayed. Backend/admin/reseller authorization is not replaced.
+The original login page's split-screen composition, dark interior backdrop, model orbits, form layout, theme switch and responsive treatment are adapted to 云速佳. Original model SVGs and optimized reference interior artwork are reused. Email/password login and personal/business registration use the existing server endpoints. Unsupported SMS verification and social-provider placeholders are not displayed. Backend/admin/reseller authorization is not replaced.
 
 ## Verification
 

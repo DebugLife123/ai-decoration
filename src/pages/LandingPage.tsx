@@ -217,15 +217,15 @@ export default function LandingPage() {
       <div className="ld-shell ld-hero-content">
         <div className="ld-hero-copy-block">
           <p className="ld-eyebrow">DESIGN INTELLIGENCE PLATFORM</p>
-          <h1 id="ld-title" className="ld-title" aria-label="简易装 AI 设计">
+          <h1 id="ld-title" className="ld-title" aria-label="云速佳 AI 设计">
             <svg className="ld-title-svg" viewBox="0 0 820 150" aria-hidden="true" focusable="false">
               <defs>
                 <linearGradient id="ld-title-white" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#fff" /><stop offset="46%" stopColor="#fff" stopOpacity=".98" /><stop offset="76%" stopColor="#c9d1d8" stopOpacity=".64" /><stop offset="100%" stopColor="#6f7a83" stopOpacity=".08" /></linearGradient>
                 <linearGradient id="ld-title-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ff9559" /><stop offset="46%" stopColor="#ff7a2f" stopOpacity=".98" /><stop offset="76%" stopColor="#d95a17" stopOpacity=".66" /><stop offset="100%" stopColor="#84320d" stopOpacity=".08" /></linearGradient>
                 <clipPath id="ld-title-fill-clip"><rect className="ld-title-fill-wipe" x="0" y="0" width="820" height="150" /></clipPath>
               </defs>
-              <g className="ld-title-outlines">{['简', '易', '装', 'A', 'I', '设', '计'].map((glyph, index) => <text key={index} className="ld-title-outline" style={{ '--glyph-index': index } as CSSProperties} x={[10, 128, 246, 378, 462, 521, 639][index]} y="116">{glyph}</text>)}</g>
-              <g clipPath="url(#ld-title-fill-clip)">{['简', '易', '装', 'A', 'I', '设', '计'].map((glyph, index) => <text key={index} className={`ld-title-fill${index === 3 || index === 4 ? ' ld-title-fill-ai' : ''}`} x={[10, 128, 246, 378, 462, 521, 639][index]} y="116">{glyph}</text>)}</g>
+              <g className="ld-title-outlines">{['云', '速', '佳', 'A', 'I', '设', '计'].map((glyph, index) => <text key={index} className="ld-title-outline" style={{ '--glyph-index': index } as CSSProperties} x={[10, 128, 246, 378, 462, 521, 639][index]} y="116">{glyph}</text>)}</g>
+              <g clipPath="url(#ld-title-fill-clip)">{['云', '速', '佳', 'A', 'I', '设', '计'].map((glyph, index) => <text key={index} className={`ld-title-fill${index === 3 || index === 4 ? ' ld-title-fill-ai' : ''}`} x={[10, 128, 246, 378, 462, 521, 639][index]} y="116">{glyph}</text>)}</g>
             </svg>
           </h1>
           <p className="ld-hero-description">让每一个家的想象，都有答案。</p>
@@ -265,6 +265,6 @@ export default function LandingPage() {
     <section className="ld-section" aria-labelledby="ld-resources-title"><div className="ld-shell"><div className="ld-heading ld-heading-row"><div><p className="ld-eyebrow">DESIGN RESOURCES</p><h2 id="ld-resources-title">让好想法，更进一步</h2></div><div className="ld-resource-filters" role="group" aria-label="资源分类">{['全部', '案例', '材料', '预算'].map((filter) => <button type="button" aria-pressed={resourceFilter === filter} onClick={() => setResourceFilter(filter)} key={filter}>{filter}</button>)}</div></div><div className="ld-resource-grid">{resources.filter((item) => resourceFilter === '全部' || item.type === resourceFilter).map((item) => <Link className="ld-resource-card" to={item.route} key={item.type}><div className="ld-resource-image"><img src={asset(item.image)} alt={`${item.type}资源展示图`} loading="lazy" decoding="async" /></div><div className="ld-resource-copy"><span>{item.type} / EXPLORE</span><h3>{item.title}</h3><p>{item.description}</p><ArrowRight size={19} /></div></Link>)}</div></div></section>
 
     <section className="ld-closing"><div className="ld-shell"><Box size={30} strokeWidth={1.2} /><div><p className="ld-eyebrow">DESIGN YOUR NEXT CHAPTER</p><h2>你的理想生活，从这里开始。</h2></div><Link className="ld-button ld-button-primary" to="/workspace?source=floorplan">开启我的设计 <ArrowRight size={18} /></Link></div></section>
-    <footer className="ld-footer ld-shell"><div><strong>简易装 <span>AI 设计</span></strong><p>让 AI 成为更顺手的空间创作工具。</p></div><nav aria-label="页脚导航"><Link to="/projects">我的项目</Link><Link to="/inspiration">风格灵感</Link><Link to="/materials">材料库</Link><Link to="/budget">装修预算</Link></nav><a href="#landing-top" className="ld-back-top">返回顶部 ↑</a></footer>
+    <footer className="ld-footer ld-shell"><div><strong>云速佳 <span>AI 设计</span></strong><p>让 AI 成为更顺手的空间创作工具。</p></div><nav aria-label="页脚导航"><Link to="/projects">我的项目</Link><Link to="/inspiration">风格灵感</Link><Link to="/materials">材料库</Link><Link to="/budget">装修预算</Link></nav><a href="#landing-top" className="ld-back-top">返回顶部 ↑</a></footer>
   </div>;
 }

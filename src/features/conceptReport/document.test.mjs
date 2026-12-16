@@ -88,7 +88,7 @@ test('公共区爆炸分析紧跟效果页，目录和页码自动更新，不�
  assert.equal(doc.slides.length,10);assert.equal(doc.slides[5].title,'公共区空间爆炸分析');assert.match(doc.slides[6].title,/卧室/);
  assert.ok(doc.slides[5].elements.some(e=>e.kind==='image'&&e.src==='exploded-public'));
  assert.ok(doc.slides[1].elements.some(e=>e.kind==='text'&&e.text.includes('公共区空间爆炸分析')));
- assert.ok(!doc.slides.some(s=>s.elements.some(e=>e.kind==='text'&&e.text==='简易装 / 全屋概念设计')));
+ assert.ok(!doc.slides.some(s=>s.elements.some(e=>e.kind==='text'&&e.text==='云速佳 / 全屋概念设计')));
  input.results=input.results.filter(r=>!['客厅','餐厅'].includes(r.name));
  assert.ok(!buildConceptDocument(input).slides.some(s=>s.title==='公共区空间爆炸分析'));
 });

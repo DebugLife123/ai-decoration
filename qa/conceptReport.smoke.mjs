@@ -149,7 +149,7 @@ try{
  assert.equal(await page.locator('.concept-pages article').count(),15);
  assert.equal(await page.getByText('本页文字与说明',{exact:true}).count(),0);assert.equal(publicAnalysisCalls,1);assert.ok(project.versions[0].publicAnalysis.imageUrl.startsWith('/api/v1/projects/'));
  const slideText=async n=>page.locator(`#concept-page-${n} img`).evaluate(im=>{const svg=new DOMParser().parseFromString(decodeURIComponent(im.src.split(',').slice(1).join(',')),'image/svg+xml');return [...svg.querySelectorAll('text')].map(e=>e.textContent).join(' ')});
- assert.ok((await slideText(11)).includes('公共区空间爆炸分析'));assert.ok(!(await slideText(11)).includes('简易装 / 全屋概念设计'));
+ assert.ok((await slideText(11)).includes('公共区空间爆炸分析'));assert.ok(!(await slideText(11)).includes('云速佳 / 全屋概念设计'));
  const planText=await slideText(3);assert.ok(planText.includes('日常动线'));assert.ok(planText.includes('厨卫区'));assert.ok(planText.includes('起居'));assert.ok(!/\br\d+\b/.test(planText));
  assert.ok(!(await slideText(13)).includes('暂无色卡'));
  assert.ok((await slideText(13)).includes('浅木色'));

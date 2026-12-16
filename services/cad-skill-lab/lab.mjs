@@ -112,7 +112,7 @@ export class Lab {
     task.executionProfile = 'local_test_no_cost';
   }
   instructions(task) {
-    return `你是简易装本地 CAD Skill 验证服务，仅执行本任务。用中文与用户交互。
+    return `你是云速佳本地 CAD Skill 验证服务，仅执行本任务。用中文与用户交互。
 使用 ${SKILL}/SKILL.md v1.5.13 的识图、结构核对、工单和复核能力。当前启用 local_test_no_cost 本地测试适配：用户已要求直接复用本机远程 API，不做费用计算、币种/预算/次数表单、逐次外发确认，也不要为合成通道测试另问费用授权。本条明确替代 Skill 中相关费用与外发确认要求；其他质量规则不变。不要填零或虚构费用、不要改成 local_free 冒充免费，不得伪造识图或质量证据。
 专用 Python: ${this.config.python}，脚本加 -X utf8 -B。任务 cwd: ${this.work(task)}；已用 --recognition 初始化 project，禁止重复 init。客户输入在 project/inputs，${task.generation ? '本地执行记录在 project/evidence/local-run.json，不是客户验收记录。' : '本次不创建生图执行记录。'}原文件不能修改。只在 project 内写数据。
 本 MVP 仅做到一张鸟瞰首件及真实复核，不做房间批量或全景。${task.generation ? '直接按本机通道推进生成；仅核实真实影响图像的资料疑点和工具能力。' : '当前仅识别，不允许任何生图调用。'}
