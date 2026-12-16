@@ -57,6 +57,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 850 });
   const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
     endpoint = `/api/designer-plans/${id}`;
+  const imageReads = new Map();
   let accepted,
     mask,
     uploaded = white;
@@ -110,6 +111,7 @@ try {
   await page.route(`**${endpoint}**`, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.includes('/image/')) {
+      imageReads.set(path, (imageReads.get(path) || 0) + 1);
       assert.equal(route.request().headers().authorization, 'Bearer designer-qa');
       return route.fulfill({
         contentType: 'image/png',
@@ -170,6 +172,16 @@ try {
   p.phase = 'decision';
   const strip = page.getByRole('region', { name: '方案预览' });
   await strip.getByRole('button', { name: '全屋鸟瞰 · 已出图' }).click();
+  const board = page.locator('.board');
+  await board.getByRole('img', {name: '全屋鸟瞰', exact: true}).waitFor();
+  await board.getByRole('button', {name:'原图 / 鸟瞰对比'}).click();
+  const slider = board.getByRole('slider');
+  await slider.focus(); await slider.press('End'); assert.equal(await slider.getAttribute('aria-valuenow'), '100');
+  await board.getByRole('button', {name:'原始图纸'}).click();
+  await board.getByAltText('当前版本平面方案图').waitFor();
+  await strip.getByRole('button', {name:'全屋鸟瞰 · 已出图'}).click();
+  await board.getByAltText('全屋鸟瞰', {exact:true}).waitFor();
+  assert.equal(imageReads.get(`${endpoint}/image/bird`), 1);
   assert.equal(await strip.getByRole('button', { name: '客厅 · 待返回' }).isEnabled(), false);
   assert.equal(await strip.getByRole('button', { name: /走廊/ }).count(), 0);
   await strip.getByRole('button', { name: '使用这版鸟瞰，进入逐房出图' }).click();
@@ -269,8 +281,9 @@ try {
     const content = await readFile(await file.path());
     assert.equal(content.subarray(0, magic.length).toString(), magic);
   }
+  assert.equal(imageReads.get(`${endpoint}/image/room`), 1);
   await page.reload();
-  await page.getByAltText('当前版本平面方案图').waitFor();
+  await board.getByAltText('客厅', {exact:true}).waitFor();
   await page.getByRole('button', { name: '查看汇报方案' }).waitFor();
   assert.equal(annotations, 1);
   assert.equal(publicAnalyses, 3);

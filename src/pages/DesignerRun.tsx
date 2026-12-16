@@ -1,3 +1,5 @@
+import PlanComparison from '../components/PlanComparison';
+import { birdName } from '../features/designerPlan/spaces';
 import DesignerUploadDesk, { type DeskProps } from './DesignerUploadDesk';
 import DesignerReport from './DesignerReport';
 import Asset from './DesignerAsset';
@@ -22,6 +24,8 @@ export default function DesignerRun({
     [sending, send] = useState(false),
     [tick, refresh] = useState(0),
     [reportProgressTarget, setReportProgressTarget] = useState<HTMLDivElement | null>(null);
+  const [selected, select] = useState('');
+  const [mode, setMode] = useState<'effect' | 'source' | 'compare'>('effect');
   const gate = useRef(false),
     touchX = useRef<number | null>(null);
   const [step, move] = useState(0),
@@ -235,7 +239,7 @@ export default function DesignerRun({
       )}
     </>
   );
-  const board = (
+  const original = (
     <div className="dp-source-wrap">
       {desk.preview ? (
         <img src={desk.preview} alt="当前版本平面方案图" />
@@ -249,6 +253,15 @@ export default function DesignerRun({
       )}
     </div>
   );
+  const current = p?.candidates.find(c => c.subject === selected) ?? p?.candidates.at(-1);
+  const bird = p?.candidates.find(c => c.subject === birdName);
+  const board = !current || mode === 'source' ? original : mode === 'compare' && bird ? (
+    <Asset key={'compare:' + bird.image} path={`/${id}/image/${bird.image}`} alt="全屋鸟瞰彩平">
+      {render => desk.preview ? <PlanComparison original={desk.preview} render={render} title="鸟瞰彩平" /> : (
+        <Asset path={`/${id}/image/source`} alt="原始图纸">{src => <PlanComparison original={src} render={render} title="鸟瞰彩平" />}</Asset>
+      )}
+    </Asset>
+  ) : <div className="dp-frame"><Asset key={current.image} path={`/${id}/image/${current.image}`} alt={current.subject} download={current.subject} /></div>;
   return (
     <DesignerUploadDesk
       {...desk}
@@ -258,11 +271,18 @@ export default function DesignerRun({
       onReportProgressTarget={setReportProgressTarget}
       scanning={scanning}
       board={board}
+      boardTools={current && <div className="dp-board-modes" role="group" aria-label="图板视图">
+        <button aria-pressed={mode === 'source'} onClick={() => setMode('source')}>原始图纸</button>
+        <button aria-pressed={mode === 'effect'} onClick={() => setMode('effect')}>{current.subject}</button>
+        {bird && <button aria-pressed={mode === 'compare'} onClick={() => setMode('compare')}>原图 / 鸟瞰对比</button>}
+      </div>}
       sidebar={sidebar}
       results={
         p && (
           <ResultViewer
             project={p}
+            selected={selected}
+            select={subject => { select(subject); setMode('effect'); }}
             sending={sending}
             act={act}
             reload={() => refresh((x) => x + 1)}

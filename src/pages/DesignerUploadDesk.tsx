@@ -17,6 +17,7 @@ export type DeskProps = {
 export default function DesignerUploadDesk(
   p: DeskProps & {
     board?: ReactNode;
+    boardTools?: ReactNode;
     sidebar?: ReactNode;
     results?: ReactNode;
     report?: ReactNode;
@@ -84,7 +85,7 @@ export default function DesignerUploadDesk(
           <article className="card board">
             <div className="bar">
               <h2>户型设计图板</h2>
-              <small>{p.scanning ? '识读中' : p.file || p.board ? '原图预览' : '等待图纸'}</small>
+              {p.boardTools || <small>{p.scanning ? '识读中' : p.file || p.board ? '原图预览' : '等待图纸'}</small>}
             </div>
             {!p.sidebar && (
               <aside className="desk-upload-advice">

@@ -225,3 +225,8 @@
 .dp-report-area > div {
   margin-top: 16px;
 }
+.dp-upload-desk .field > .dp-frame { position: absolute; inset: 0; height: auto; margin: 0; border: 0; }
+.dp-upload-desk .board .bar { flex-wrap: wrap; gap: 8px; }
+.dp-board-modes { display: flex; flex-wrap: wrap; gap: 4px; }
+.dp-board-modes button { border-radius: 6px; background: transparent; padding: 5px 9px; }
+.dp-board-modes button[aria-pressed=true] { background: #e5effe; color: #174d99; }

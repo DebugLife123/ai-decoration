@@ -13,16 +13,18 @@ import Asset from './DesignerAsset';
 type Act = (action: string, body: object) => Promise<void>;
 export default function ResultViewer({
   project,
+  selected, select,
   sending,
   act,
   reload,
 }: {
   project: DesignerProject;
+  selected: string;
+  select: (subject: string) => void;
   sending: boolean;
   act: Act;
   reload: () => void;
 }) {
-  const [selected, select] = useState('');
   const [editing, setEditing] = useState(false);
   const [editor, setEditor] = useState<{ base: string; url: string; subject: string } | null>(null);
   const [editError, setEditError] = useState(''),
@@ -109,14 +111,6 @@ export default function ResultViewer({
       </div>
       {current && (
         <>
-          <div className="dp-frame">
-            <Asset
-              key={current.image}
-              path={`/${project.id}/image/${current.image}`}
-              alt={current.subject}
-              download={current.subject}
-            />
-          </div>
           <div className="dp-view-controls">
             <button disabled={shown === 0} onClick={() => change(shown - 1)}>
               <ChevronLeft size={17} /> 上一张
