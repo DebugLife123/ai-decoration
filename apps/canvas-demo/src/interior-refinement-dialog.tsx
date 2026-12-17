@@ -3,11 +3,10 @@ import { Alert, Checkbox, Input, Modal, Select } from "antd";
 import { Sparkles } from "lucide-react";
 import type { CanvasProjectAsset } from "@infinite-canvas/core";
 import type { CanvasNodeData, CanvasConnection } from "@infinite-canvas/core/canvas/types/canvas";
-import type { InteriorCandidate } from "./interior-candidates";
-import { currentCandidate } from "./interior-candidates";
+import { currentCandidate, matchesCandidateInput, type InteriorCandidate, type InteriorCandidateInputKeys } from "./interior-candidates";
 import { refinementAssetIds } from "./interior-refinement";
 
-type Props = { title: string; projectId: string; assets: CanvasProjectAsset[]; nodes: CanvasNodeData[]; connections: CanvasConnection[]; candidates: InteriorCandidate[]; inputKey: string; preferredSourceId?: string; preferredResultId?: string; excludedIds: Set<string>; error: string; onConfirm: (sourceId: string, resultId: string, note: string, manualConfirmed: boolean) => void; onCancel: () => void };
+type Props = { title: string; projectId: string; assets: CanvasProjectAsset[]; nodes: CanvasNodeData[]; connections: CanvasConnection[]; candidates: InteriorCandidate[]; inputKey: InteriorCandidateInputKeys; preferredSourceId?: string; preferredResultId?: string; excludedIds: Set<string>; error: string; onConfirm: (sourceId: string, resultId: string, note: string, manualConfirmed: boolean) => void; onCancel: () => void };
 
 export function InteriorRefinementDialog({ title, projectId, assets, nodes, connections, candidates, inputKey, preferredSourceId, preferredResultId, excludedIds, error, onConfirm, onCancel }: Props) {
     const availableIds = new Set(assets.map((asset) => asset.assetId));
@@ -24,7 +23,7 @@ export function InteriorRefinementDialog({ title, projectId, assets, nodes, conn
     return <Modal className="canvas-demo-modal canvas-overlay-modal" open title={<span className="canvas-demo-modal__title"><Sparkles className="size-4" />从画布加入候选 · {title}</span>} okText="加入候选" cancelText="取消" onCancel={onCancel} okButtonProps={{ disabled: !sourceValid || !selected || (!linked && !manualConfirmed) }} onOk={() => { if (sourceId && sourceValid && selected && (linked || manualConfirmed)) onConfirm(sourceId, selected.assetId, note.trim(), manualConfirmed); }}>
         <p className="mb-4 text-sm">选择精修来源和结果图片。加入后可与其他方案对比，不会自动采用。</p>
         {error ? <Alert className="mb-3" type="error" showIcon message={error} /> : null}
-        <label className="mb-4 flex flex-col gap-2 text-sm">精修来源<Select aria-label="精修来源方案" value={sourceId} placeholder="选择当前条件下的来源方案" options={candidates.map((candidate, index) => ({ value: candidate.assetId, label: `方案 ${index + 1}${candidate.inputKey !== inputKey ? " · 条件已变化" : ""}`, disabled: !sources.includes(candidate) }))} onChange={(value) => { setSourceId(value); setResultId(undefined); setManualConfirmed(false); }} /></label>
+        <label className="mb-4 flex flex-col gap-2 text-sm">精修来源<Select aria-label="精修来源方案" value={sourceId} placeholder="选择当前条件下的来源方案" options={candidates.map((candidate, index) => ({ value: candidate.assetId, label: `方案 ${index + 1}${!matchesCandidateInput(candidate, inputKey) ? " · 条件已变化" : ""}`, disabled: !sources.includes(candidate) }))} onChange={(value) => { setSourceId(value); setResultId(undefined); setManualConfirmed(false); }} /></label>
         {!sourceValid ? <Alert className="mb-3" type="warning" showIcon message="先选择仍适用于当前设计条件的来源方案。" /> : null}
         <label className="mb-4 flex flex-col gap-2 text-sm">精修结果<Select aria-label="画布精修结果" showSearch optionFilterProp="label" value={resultId} placeholder="选择已保存的项目图片" options={results.map((asset) => ({ value: asset.assetId, label: `${asset.name}${relatedIds.has(asset.assetId) ? " · 已记录来源关系" : " · 需人工确认来源"}` }))} onChange={(value) => { setResultId(value); setManualConfirmed(false); }} /></label>
         {!results.length ? <Alert className="mb-3" type="info" message="尚无可加入的结果，请先在画布中精修并保存图片。" /> : null}

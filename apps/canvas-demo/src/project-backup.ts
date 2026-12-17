@@ -47,6 +47,40 @@ function blobToDataUrl(blob: Blob, mimeType: string) {
 
 function fail(message: string): never { throw new Error(`项目备份无法导入：${message}`); }
 
+export function remapInteriorCandidateInputKey(inputKey: string, remapAssetId: (id: unknown) => unknown, remap: (value: any) => any) {
+    try {
+        const parsed = JSON.parse(inputKey);
+        if (Array.isArray(parsed) && parsed[0] === "birdseye-only") {
+            parsed[1] = remapAssetId(parsed[1]);
+            parsed[2] = remapAssetId(parsed[2]);
+            parsed[6] = remap(parsed[6]);
+            for (let index = 7; index < parsed.length; index++) parsed[index] = remap(parsed[index]);
+            if (parsed.length > 11) parsed[11] = remapAssetId(parsed[11]);
+            return JSON.stringify(parsed);
+        }
+        const [serializedConditions, referenceIds, ...extraConditions] = parsed;
+        if (serializedConditions === "45°" && typeof referenceIds === "string" && Array.isArray(extraConditions[0])) {
+            const [floorPlanId, style] = JSON.parse(referenceIds);
+            const [birdReferences, planRevision, cadRooms] = extraConditions;
+            return JSON.stringify(["45°", JSON.stringify([remapAssetId(floorPlanId), style]), birdReferences.map(remapAssetId), remap(planRevision), remap(cadRooms)]);
+        }
+        if (typeof serializedConditions !== "string" || !Array.isArray(referenceIds)) return inputKey;
+        const conditions = JSON.parse(serializedConditions);
+        if (!Array.isArray(conditions) || ![2, 4].includes(conditions.length) && conditions.length < 10) return inputKey;
+        conditions[0] = remapAssetId(conditions[0]);
+        if (conditions.length > 2) conditions[2] = remapAssetId(conditions[2]);
+        if (conditions.length === 4 && Array.isArray(conditions[3])) conditions[3] = conditions[3].map(remapAssetId);
+        if (conditions.length >= 10) {
+            if (Array.isArray(conditions[6])) conditions[6] = conditions[6].map(remapAssetId);
+            for (let index = 7; index < conditions.length; index++) conditions[index] = remap(conditions[index]);
+        }
+        return JSON.stringify([JSON.stringify(conditions), referenceIds.map(remapAssetId), ...extraConditions]);
+    } catch (error) {
+        if (error instanceof SyntaxError || error instanceof TypeError) return inputKey;
+        throw error;
+    }
+}
+
 export async function createInteriorProjectBackup(input: {
     project: any;
     assets: Array<{ asset: any; blob: Blob }>;
@@ -236,8 +270,26 @@ function validateBackup(value: unknown): asserts value is InteriorProjectBackup 
                     || (room.location.approximate !== undefined && room.location.approximate !== true))) fail("CAD 识别房间范围无效。");
                 if (room.labelPoint !== undefined && (!validPoint(room.labelPoint) || room.labelPoint.x < 0 || room.labelPoint.x > 1
                     || room.labelPoint.y < 0 || room.labelPoint.y > 1)) fail("CAD 房名位置无效。");
-                if (room.data !== undefined && (!room.data || typeof room.data.summary !== "string"
-                    || !Array.isArray(room.data.details) || room.data.details.some((detail: unknown) => typeof detail !== "string"))) fail("CAD 房间读取详情无效。");
+                if (room.data !== undefined) {
+                    if (!room.data || typeof room.data.summary !== "string"
+                        || !Array.isArray(room.data.details) || room.data.details.some((detail: unknown) => typeof detail !== "string")) fail("CAD 房间读取详情无效。");
+                    const measured = room.data.measured;
+                    if (measured !== undefined && (!measured || !["closed", "derived", "vision", "manual"].includes(measured.source)
+                        || typeof measured.size !== "string" || !Number.isFinite(measured.scale) || measured.scale <= 0
+                        || !["mm", "CAD 图纸单位"].includes(measured.unit)
+                        || (measured.area !== undefined && (!Number.isFinite(measured.area) || measured.area < 0))
+                        || !Array.isArray(measured.rows) || measured.rows.some((row: any) => !row || typeof row.id !== "string"
+                            || !["wall", "door", "window", "open", "furniture"].includes(row.kind)
+                            || !["linked", "block", "vision", "divider", "candidate", "unresolved"].includes(row.source)
+                            || typeof row.name !== "string" || typeof row.size !== "string" || !validPoint(row.point)
+                            || (row.end !== undefined && !validPoint(row.end))
+                            || (row.direction !== undefined && typeof row.direction !== "string")
+                            || (row.shape !== undefined && typeof row.shape !== "string")
+                            || (row.canAssociate !== undefined && row.canAssociate !== true)
+                            || !Array.isArray(row.handles) || row.handles.some((handle: unknown) => typeof handle !== "string" || !/^[\da-f]+$/i.test(handle))))) {
+                        fail("CAD 房间量测数据无效。");
+                    }
+                }
                 scanIds.add(room.id);
                 roomIds.add(room.id);
             }
@@ -287,33 +339,15 @@ export async function readInteriorProjectBackup(file: File) {
     }
     const projectId = nanoid();
     const remapAssetId = (id: unknown) => typeof id === "string" ? assetIds.get(id) ?? id : id;
-    const remapCandidateInput = (inputKey: string) => {
-        try {
-            const [serializedConditions, referenceIds, ...extraConditions] = JSON.parse(inputKey);
-            if (typeof serializedConditions !== "string" || !Array.isArray(referenceIds)) return inputKey;
-            const conditions = JSON.parse(serializedConditions);
-            if (!Array.isArray(conditions) || ![2, 4].includes(conditions.length) && conditions.length < 10) return inputKey;
-            // The first field is the floor plan for all three candidate types.
-            conditions[0] = remapAssetId(conditions[0]);
-            if (conditions.length > 2) conditions[2] = remapAssetId(conditions[2]);
-            if (conditions.length === 4 && Array.isArray(conditions[3])) conditions[3] = conditions[3].map(remapAssetId);
-            if (conditions.length >= 10) {
-                if (Array.isArray(conditions[6])) conditions[6] = conditions[6].map(remapAssetId);
-                for (let i = 7; i < conditions.length; i++) conditions[i] = remap(conditions[i]);
-            }
-            return JSON.stringify([JSON.stringify(conditions), referenceIds.map(remapAssetId), ...extraConditions]);
-        } catch (error) {
-            if (error instanceof SyntaxError || error instanceof TypeError) return inputKey;
-            throw error;
-        }
-    };
     const remap = (item: any): any => {
         if (Array.isArray(item)) return item.map(remap);
         if (!item || typeof item !== "object") return item;
         return Object.fromEntries(Object.entries(item).map(([key, value]) => {
             if (["assetId", "projectAssetId", "floorPlanId", "birdseyeAssetId", "wholeHomeAssetId", "resultAssetId", "sourceAssetId", "imageAssetId", "cameraReferenceAssetId"].includes(key)) return [key, remapAssetId(value)];
             if (["referenceAssetIds", "sourceAssetIds", "assetIds"].includes(key) && Array.isArray(value)) return [key, value.map(remapAssetId)];
-            if (key === "inputKey" && typeof value === "string" && typeof item.assetId === "string" && Array.isArray(item.sourceAssetIds)) return [key, remapCandidateInput(value)];
+            if (key === "inputKey" && typeof value === "string" && typeof item.assetId === "string" && Array.isArray(item.sourceAssetIds)) {
+                return [key, remapInteriorCandidateInputKey(value, remapAssetId, remap)];
+            }
             if (["versionId", "currentVersionId", "parentVersionId", "sourceVersionId"].includes(key) && typeof value === "string") return [key, versionIds.get(value) || value];
             if (key === "id" && versionIds.has(value as string)) return [key, versionIds.get(value as string)];
             if (key === "projectId" && value === backup.project.id) return [key, projectId];

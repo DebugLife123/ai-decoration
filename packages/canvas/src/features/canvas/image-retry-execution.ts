@@ -5,7 +5,8 @@ import type { CanvasGenerationConfig } from "./generation-preferences";
 import type { CanvasImportedImage } from "./contracts";
 import type { ReferenceImage } from "../../types/image";
 import { resolveCanvasRetryImageMetadata, type CanvasRetryImageResult } from "./generation-result";
-import { compositeCanvasMaskEdit } from "./mask-image";
+import { executeMaskImageEdit } from "./mask-image";
+import type { CanvasPendingMaskResult } from "../../types/canvas";
 
 export async function executeCanvasImageRetry({
     projectId,
@@ -20,6 +21,7 @@ export async function executeCanvasImageRetry({
     references,
     signal,
     defaultImageSize,
+    onResultAvailable,
 }: {
     projectId: string;
     generation: CanvasImageGeneration | undefined;
@@ -33,19 +35,19 @@ export async function executeCanvasImageRetry({
     references: ReferenceImage[];
     signal: AbortSignal;
     defaultImageSize: { width: number; height: number };
+    onResultAvailable?: (result: CanvasPendingMaskResult | undefined) => void;
 }): Promise<CanvasRetryImageResult> {
     const editInputs = useReferenceImages ? savedMetadata?.imageEditInputs : undefined;
-    const image = await generateCanvasImage(generation, {
+    const result = editInputs ? await executeMaskImageEdit({
+        projectId, generation, settings, prompt, references, mask: editInputs.mask, keepOutsideMask: editInputs.keepOutsideMask,
+        options: editInputs.options, pending: savedMetadata?.pendingMaskResult, signal, onResultAvailable,
+    }) : (await generateCanvasImage(generation, {
         projectId,
         operation: useReferenceImages ? "edit" : "generate",
         prompt,
         settings,
         references,
-        ...(editInputs ? { mask: editInputs.mask } : {}),
-    }, signal);
-    const result = editInputs?.keepOutsideMask
-        ? await compositeCanvasMaskEdit(references[0].dataUrl, image.dataUrl, editInputs.mask.dataUrl, signal)
-        : image.dataUrl;
+    }, signal)).dataUrl;
     const uploadedImage = await saveResultImage(result, `canvas-${imageId || node.id}.png`, signal);
     const retryImage: CanvasNodeImage = {
         id: imageId || node.metadata?.primaryImageId || nanoid(),
@@ -65,6 +67,6 @@ export async function executeCanvasImageRetry({
         uploadedImage,
         defaultImageSize,
         prompt,
-        generationMetadata: resolveCanvasRetryImageMetadata(savedMetadata, settings, useReferenceImages, references),
+        generationMetadata: { ...resolveCanvasRetryImageMetadata(savedMetadata, settings, useReferenceImages, references), ...(editInputs ? { pendingMaskResult: undefined } : {}) },
     };
 }

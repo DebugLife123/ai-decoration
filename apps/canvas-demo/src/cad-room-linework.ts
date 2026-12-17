@@ -1,24 +1,100 @@
 import { cadFloorPlanTransform } from "./cad-floor-plan-registration";
-import { cadRoomLinkSources } from "./cad-room-links";
+import { cadFurnitureDefaultFront } from "./cad-room-furniture";
+import { cadRoomLinkSources, isCadFurnitureType, type CadFurnitureLink } from "./cad-room-links";
 import { readProjectCadPlanSource } from "./cad-room-structure";
 import { cadOutlineStructureLayer } from "./cad-room-topology";
 import { dxfSourceKey, dxfUnitMillimeters } from "./dxf-floor-plan";
 import { collectDxfOutlines } from "./dxf-floor-plan-geometry";
 import { cadFurnitureShapeFromDxf, fitCadFurniture, listCadFurniture } from "./floor-plan-editor/cad-furniture";
 import { furnitureProfileFromCadBlock } from "./floor-plan-editor/furniture-symbols";
-import { planDistance, planInterpolate, planPositionMm, pointInPlanPolygon, projectToSegment } from "./floor-plan-editor/layout";
+import { planDistance, planInterpolate, pointInPlanPolygon, projectToSegment } from "./floor-plan-editor/layout";
 import type { ProjectCadDrawing } from "./project-cad-drawing";
 import { roomCameraColor, roomCameraGeometry, roomLocationBounds, type RoomCamera, type RoomLocation, type RoomPoint } from "./room-location";
 
 type Bounds = ReturnType<typeof roomLocationBounds>;
 type CadCircle = { handle: string; rootHandle: string; layer: string; center: RoomPoint; radius: number; diameterMm: number };
 type CadEdge = { start: RoomPoint; end: RoomPoint; length: number };
+type CadFurnitureCandidate = {
+    center: RoomPoint; category: string; handle: string; rootHandle: string; layer: string; blockName?: string;
+    width: number; depth: number; diameterMm?: number; block?: Omit<CadFurnitureLink, "roomId">;
+    canAssociate: boolean;
+};
+export type CadReferenceMark = { label: string; point: RoomPoint; color: string; end?: RoomPoint; labelOnly?: boolean };
 
-let cachedOutlines: { source: Awaited<ReturnType<typeof readProjectCadPlanSource>>; geometry: ReturnType<typeof collectDxfOutlines> } | undefined;
+function cadRoomGeometry(source: Awaited<ReturnType<typeof readProjectCadPlanSource>>) {
+    const geometry = collectDxfOutlines(source);
+    const blockLayers = new Map(geometry.blockInstances.map(({ id, layer }) => [id, layer]));
+    const blockLineCounts = new Map<string, { structure: number; total: number }>();
+    for (const outline of geometry.outlines) {
+        const handle = outline.source?.within?.[0]?.handle;
+        const blockLayer = outline.blockId && blockLayers.get(outline.blockId);
+        if (!handle || !blockLayer || !isFurnitureLayer(blockLayer) || outline.layer === blockLayer) continue;
+        const root = handle.toUpperCase();
+        const counts = blockLineCounts.get(root) ?? { structure: 0, total: 0 };
+        if (cadOutlineStructureLayer(outline)) counts.structure++;
+        counts.total++;
+        blockLineCounts.set(root, counts);
+    }
+    // Include the geometry that inherited the furniture layer in the denominator.
+    for (const outline of geometry.outlines) {
+        const handle = outline.source?.within?.[0]?.handle;
+        if (!handle || !outline.blockId || outline.layer !== blockLayers.get(outline.blockId)) continue;
+        const counts = blockLineCounts.get(handle.toUpperCase());
+        if (counts) counts.total++;
+    }
+    const nonFurnitureBlocks = new Set([...blockLineCounts].flatMap(([handle, { structure, total }]) =>
+        structure >= 2 && structure / total >= 0.8 ? [handle] : []));
+    return { ...geometry, nonFurnitureBlocks };
+}
+
+let cachedOutlines: { source: Awaited<ReturnType<typeof readProjectCadPlanSource>>; geometry: ReturnType<typeof cadRoomGeometry> } | undefined;
 
 export function cadRoomSourceGeometry(source: Awaited<ReturnType<typeof readProjectCadPlanSource>>) {
-    if (cachedOutlines?.source !== source) cachedOutlines = { source, geometry: collectDxfOutlines(source) };
+    if (cachedOutlines?.source !== source || !(cachedOutlines.geometry.nonFurnitureBlocks instanceof Set)) {
+        cachedOutlines = { source, geometry: cadRoomGeometry(source) };
+    }
     return cachedOutlines.geometry;
+}
+
+export function cadNonFurnitureCompositeHandles(drawing: Awaited<ReturnType<typeof readProjectCadPlanSource>>) {
+    const blocks = new Map(Object.entries(drawing.blocks ?? {}).map(([name, block]) => [name.toLowerCase(), block]));
+    const byHandle = new Map((drawing.entities ?? []).flatMap((entity) =>
+        typeof entity.handle === "string" ? [[entity.handle.toUpperCase(), entity] as const] : []));
+    const roles = new Map<string, "wall" | "furniture" | "other">();
+    const role = (layer: string): "wall" | "furniture" | "other" => {
+        const name = layer.trim().replace(/^\d+[-_]/, "");
+        if (/^(?:A[-_])?WALL(?:S|[-_]EXT|[-_]INT)?$|^(?:墙|墙体|墙线|承重墙|隔墙|新建墙体)$|^(?:A[-_])?DOORS?$|^(?:门|门线|门洞)$|^(?:A[-_])?(?:WIN|WINDOW|WINDOWS|GLAZ)$|^(?:窗|窗线|窗户)$/i.test(name)) return "wall";
+        if (/^(?:FF[-_]FURN(?:ITURE)?|(?:活动家具|固定家具|家具|家具线))$/i.test(name)) return "furniture";
+        return "other";
+    };
+    const countBlock = (name: string | undefined, inheritedLayer: string, stack: Set<string>): { wall: number; furniture: number; other: number } => {
+        const key = name?.toLowerCase();
+        const block = key && blocks.get(key);
+        if (!key || !block || stack.has(key)) return { wall: 0, furniture: 0, other: 0 };
+        const nextStack = new Set(stack).add(key);
+        return block.entities.reduce((total, entity) => {
+            const layer = entity.layer && entity.layer !== "0" ? entity.layer : inheritedLayer;
+            if (entity.type === "INSERT") {
+                const child = countBlock(entity.name, layer, nextStack);
+                total.wall += child.wall;
+                total.furniture += child.furniture;
+                total.other += child.other;
+            } else {
+                total[role(layer)]++;
+            }
+            return total;
+        }, { wall: 0, furniture: 0, other: 0 });
+    };
+    for (const [handle, entity] of byHandle) {
+        if (entity.type !== "INSERT" || !("name" in entity)) continue;
+        if (furnitureProfileFromCadBlock(entity.name)) continue;
+        const counts = countBlock(entity.name, entity.layer || "0", new Set());
+        const total = counts.wall + counts.furniture + counts.other;
+        if (counts.wall >= 6 && counts.wall / Math.max(total, 1) >= 0.45 && counts.wall >= counts.furniture * 3) {
+            roles.set(handle, "wall");
+        }
+    }
+    return new Set([...roles].flatMap(([handle, value]) => value === "wall" ? [handle] : []));
 }
 
 function overlappingRoomCircles(circles: CadCircle[], roomPolygon: RoomPoint[]) {
@@ -91,31 +167,51 @@ export async function readCadRoomLinework(drawing: ProjectCadDrawing, location: 
     const coordinateUnit = unit === undefined ? "CAD 图纸单位" : "mm";
 
     const geometry = cadRoomSourceGeometry(source);
+    const compositeWallBlocks = cadNonFurnitureCompositeHandles(source);
     const project = (point: RoomPoint) => toPixels(transform.toImage(point));
     const roomPolygon = location.points.map(toPixels);
     const dividers = (drawing.floorPlanCrop?.dividers ?? []).map(({ start, end }) => ({ start: project(start), end: project(end) }))
         .filter(({ start, end }) => pointInPlanPolygon(planInterpolate(start, end, 0.5), roomPolygon));
-    const dividerHint = dividers.map(({ start, end }) => "开放分界两端 "
-        + planPositionMm(start, coordinateScale) + " → " + planPositionMm(end, coordinateScale)
-        + "，跨度 " + Math.round(planDistance(start, end) * coordinateScale) + " " + coordinateUnit + "，保持通行。").join("\n");
     const reserved = new Set(drawing.roomLinks?.flatMap((link) => cadRoomLinkSources(link).map(({ handle }) => handle.toUpperCase())));
+    const nestedNonFurnitureBlocks = geometry.nonFurnitureBlocks instanceof Set ? geometry.nonFurnitureBlocks : new Set<string>();
+    const rootStructure = new Set([...nestedNonFurnitureBlocks, ...compositeWallBlocks]);
+    const roots = new Map(source.entities.flatMap((entity) => {
+        const handle: unknown = entity.handle;
+        return typeof handle === "string" ? [[handle.toUpperCase(), entity] as const] : [];
+    }));
+    const canAssociateRoot = (handle: string) => {
+        const type = roots.get(handle)?.type;
+        return Boolean(type && isCadFurnitureType(type));
+    };
+    for (const outline of geometry.outlines) {
+        const identified = outline.source;
+        const root = identified?.within?.[0]?.handle ?? identified?.handle;
+        const rootKey = root?.toUpperCase();
+        if (!rootKey || !cadOutlineStructureLayer(outline) || isFurnitureLayer(roots.get(rootKey)?.layer ?? "")) continue;
+        rootStructure.add(rootKey);
+    }
     const circles = cadUnit === undefined ? [] : geometry.outlines.flatMap(({ circle, source, layer }) => {
         if (!circle || !source || (layer !== "0" && !isFurnitureLayer(layer))) return [];
         const rootHandle = source.within?.[0]?.handle ?? source.handle;
+        if (rootStructure.has(rootHandle.toUpperCase())) return [];
         return [{ handle: dxfSourceKey(source), rootHandle, layer, center: project(circle.center),
             radius: circle.radius / cadUnitsPerPixel, diameterMm: circle.radius * cadUnit * 2 }];
     });
     const overlappingCircles = [...overlappingRoomCircles(circles, roomPolygon).values()];
-    const circleRoots = new Set(overlappingCircles.map(({ rootHandle }) => rootHandle));
-    const measuredCircles = overlappingCircles.filter(({ rootHandle }) => !reserved.has(rootHandle))
+    const circleRoots = new Set(overlappingCircles.map(({ rootHandle }) => rootHandle.toUpperCase()));
+    const measuredCircles: CadFurnitureCandidate[] = overlappingCircles.filter(({ rootHandle }) => !reserved.has(rootHandle.toUpperCase()))
         .map(({ handle, rootHandle, layer, center, diameterMm }) => ({
             center, category: "相叠圆形轮廓（用途未标注）", handle, rootHandle, layer, blockName: undefined,
             width: diameterMm, depth: diameterMm, diameterMm,
+            canAssociate: handle.toUpperCase() === rootHandle.toUpperCase() && canAssociateRoot(rootHandle.toUpperCase()),
         }));
-    const candidateFurniture = [...listCadFurniture(geometry)].flatMap(([layer, candidates]) => candidates.flatMap((candidate) => {
+    const candidateFurniture: CadFurnitureCandidate[] = [...listCadFurniture(geometry)].flatMap(([layer, candidates]) => candidates.flatMap((candidate) => {
         const handle = candidate.source?.handle
             ?? candidate.outlines.find(({ source }) => source?.within?.length)?.source?.within?.[0]?.handle;
-        if (!handle || candidate.source?.type === "HATCH" || reserved.has(handle) || circleRoots.has(handle)) return [];
+        const rootHandle = candidate.source?.within?.[0]?.handle ?? handle;
+        const rootKey = rootHandle?.toUpperCase();
+        if (!handle || !rootHandle || !rootKey || candidate.source?.type === "HATCH" || reserved.has(rootKey)
+            || circleRoots.has(rootKey) || rootStructure.has(rootKey)) return [];
         const profile = furnitureProfileFromCadBlock(candidate.name);
         if (!profile && !isFurnitureLayer(layer)) return [];
         const circular = candidate.source?.type === "CIRCLE" || candidate.source?.type === "ELLIPSE";
@@ -126,11 +222,19 @@ export async function readCadRoomLinework(drawing: ProjectCadDrawing, location: 
         if (!corners.every((point) => pointInPlanPolygon(point, roomPolygon))) return [];
         const fitted = fitCadFurniture(shape, coordinateScale, 0);
         if (!fitted) return [];
-        return [{ center: fitted.center, category: profile?.label ?? (circular ? "圆形轮廓（用途未标注）"
-            : candidate.name ? "家具图块（类别未标注）" : "家具层闭合轮廓（用途未标注）"),
-            blockName: candidate.name, handle, rootHandle: handle, layer, width: fitted.widthMm, depth: fitted.depthMm, diameterMm: undefined }];
+        const block = profile && candidate.source?.type === "INSERT" && !candidate.source.within?.length && candidate.source.cell === undefined
+            ? { handle, type: "INSERT" as const, symbol: profile.symbol, role: "furniture" as const,
+                identifiedBy: "block" as const, front: cadFurnitureDefaultFront } satisfies Omit<CadFurnitureLink, "roomId"> : undefined;
+        const category = profile?.label ?? (circular ? candidate.source?.type === "ELLIPSE" ? "椭圆形轮廓（用途未标注）" : "圆形轮廓（用途未标注）"
+            : candidate.name ? "家具图块（类别未标注）" : "家具层闭合轮廓（用途未标注）");
+        return [{ center: fitted.center, category,
+            blockName: candidate.name, handle, rootHandle, layer, width: fitted.widthMm, depth: fitted.depthMm, diameterMm: undefined, block,
+            canAssociate: handle.toUpperCase() === rootKey && candidate.source?.cell === undefined
+                && !candidate.outlines.some(({ source }) => source?.within?.[0]?.cell !== undefined)
+                && canAssociateRoot(rootKey) }];
     }));
-    const furniture = [...measuredCircles, ...candidateFurniture].sort((a, b) => a.center.y - b.center.y || a.center.x - b.center.x)
+    const furniture = [...measuredCircles, ...candidateFurniture]
+        .sort((a, b) => a.center.y - b.center.y || a.center.x - b.center.x)
         .map((item, index) => ({ ...item, label: `C${index + 1}` }));
     const bounds = roomLocationBounds(location);
     const margin = unit === undefined ? Math.min((bounds.right - bounds.left) * width, (bounds.bottom - bounds.top) * height) * 0.1 : 450 / unit;
@@ -142,71 +246,33 @@ export async function readCadRoomLinework(drawing: ProjectCadDrawing, location: 
         bottom: Math.min(height, Math.max(bounds.bottom * height + margin, (cameraStart?.y ?? -Infinity) + margin / 4)),
     };
     const segments: Array<[RoomPoint, RoomPoint]> = [];
-    const layers = new Map<string, number>();
-    const straightRuns = new Map<string, { layer: string; start: RoomPoint; end: RoomPoint; length: number }>();
     const structure = { wall: new Map<string, CadEdge>(), door: new Map<string, CadEdge>(), window: new Map<string, CadEdge>() };
     const nearBoundary = (point: RoomPoint) => roomPolygon.some((start, index) =>
         planDistance(point, projectToSegment(point, start, roomPolygon[(index + 1) % roomPolygon.length]).point) <= margin);
-    let outlineCount = 0;
     for (const outline of geometry.outlines) {
         // Reject outlines outside the crop before clipping each individual edge.
         const points = outline.points.map(project);
         if (points.every(({ x }) => x < frame.left) || points.every(({ x }) => x > frame.right)
             || points.every(({ y }) => y < frame.top) || points.every(({ y }) => y > frame.bottom)) continue;
-        const before = segments.length;
+        const kind = cadOutlineStructureLayer(outline);
+        const source = outline.source;
+        const handle = (source?.within?.[0]?.handle ?? source?.handle)?.toUpperCase();
+        const found = kind && handle && !reserved.has(handle) && rootStructure.has(handle) && !compositeWallBlocks.has(handle)
+            ? structure[kind] : undefined;
         const straight = outline.straightEdges && new Set(outline.straightEdges);
         const edgeCount = outline.closed ? points.length : points.length - 1;
         for (let index = 0; index < edgeCount; index++) {
             const line = clipLine(points[index], points[(index + 1) % points.length], frame);
             if (!line) continue;
             segments.push(line);
-            if (straight && !straight.has(index)) continue;
+            if (!found || !handle || straight && !straight.has(index)) continue;
             const [start, end] = line;
             const length = planDistance(start, end) * coordinateScale;
-            if (unit !== undefined && length < 300) continue;
-            const coords = [planPositionMm(start, coordinateScale), planPositionMm(end, coordinateScale)].sort();
-            const key = coords.join(" ");
-            if (!straightRuns.has(key)) straightRuns.set(key, { layer: outline.layer, start, end, length });
-        }
-        if (segments.length !== before) {
-            outlineCount++;
-            layers.set(outline.layer, (layers.get(outline.layer) ?? 0) + 1);
-            const kind = cadOutlineStructureLayer(outline);
-            const source = outline.source;
-            const handle = source?.within?.[0]?.handle ?? source?.handle;
-            if (kind && handle) {
-                const found = structure[kind];
-                for (const [start, end] of segments.slice(before)) {
-                    const length = planDistance(start, end) * coordinateScale;
-                    if (length <= (found.get(handle)?.length ?? 0) || (unit !== undefined && length < 300)) continue;
-                    if ([start, planInterpolate(start, end, 0.5), end].every(nearBoundary)) found.set(handle, { start, end, length });
-                }
-            }
+            if (length <= (found.get(handle)?.length ?? 0) || (unit !== undefined && length < 300)) continue;
+            if ([start, planInterpolate(start, end, 0.5), end].every(nearBoundary)) found.set(handle, { start, end, length });
         }
     }
     if (!segments.length) throw new Error("当前房间范围内未找到可读取的 DXF 线稿。");
-    const layerList = [...layers].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([layer, count]) => `${layer}（${count}）`).join("、");
-    const examples = [...straightRuns.values()].sort((a, b) => b.length - a.length).slice(0, 16);
-    const structuralEdges = ([["墙", structure.wall], ["门", structure.door], ["窗", structure.window]] as const)
-        .flatMap(([name, edges]) => [...edges.values()].sort((a, b) => b.length - a.length).slice(0, 4)
-            .map(({ start, end, length }) => name + "层 " + planPositionMm(start, coordinateScale) + " → "
-                + planPositionMm(end, coordinateScale) + "，可见线长 " + Math.round(length) + " " + coordinateUnit));
-    const structureHint = structuralEdges.length ? "房间边缘的 CAD 图层线段候选（户型底图左上为原点，X 向右、Y 向下）。请结合原图核对走向和开口，线段可见长度只描述图元本身。\n"
-        + structuralEdges.map((edge) => "- " + edge).join("\n") : "";
-    const evidence = [
-        `已从 DXF 提取局部 CAD 线稿，共 ${outlineCount} 条图元轮廓、${layers.size} 个图层。主要图层及数量为 ${layerList}。`,
-        `房间${location.approximate ? "推算范围" : location.origin === "cad" ? "轮廓" : "选区"}的 CAD 模型空间顶点（原图单位）：${location.points.map((point) => {
-            const { x, y } = transform.toCad(point);
-            return `(${x.toFixed(2)}, ${y.toFixed(2)})`;
-        }).join(" → ")}。`,
-        furniture.length ? `从家具图层、已知家具块及相叠圆形轮廓读取了 ${furniture.length} 个未关联的对象。CAD 来源：${furniture.map(({ label, layer, handle, blockName }) =>
-            `${label} · ${layer} · 图元 ${handle}${blockName ? ` · ${blockName}` : ""}`).join("、")}。` : "",
-        unit === undefined ? "DXF 未标明可识别的长度单位，坐标按原图单位表示。" : "",
-        structureHint, dividerHint,
-        examples.length ? `较长的原图直线在参考图裁切范围内的坐标如下。原点为户型底图左上，X 向右、Y 向下，单位为 ${coordinateUnit}。线段的用途以平面图及已关联图元为准。` : "",
-        ...examples.map(({ layer, start, end, length }) =>
-            `- ${layer} ${planPositionMm(start, coordinateScale)} → ${planPositionMm(end, coordinateScale)}，可见线长 ${Math.round(length)} ${coordinateUnit}。`),
-    ].filter(Boolean).join("\n");
 
     const cropWidth = frame.right - frame.left, cropHeight = frame.bottom - frame.top;
     const scale = 1600 / Math.max(cropWidth, cropHeight);
@@ -218,7 +284,8 @@ export async function readCadRoomLinework(drawing: ProjectCadDrawing, location: 
         };
     }
 
-    function createReference(camera: RoomCamera) {
+    function createReference(camera: RoomCamera, marks: CadReferenceMark[] = furniture.map(({ center, label }) =>
+        ({ point: center, label, color: "#854d0e" }))) {
         signal.throwIfAborted();
         const canvas = document.createElement("canvas");
         canvas.width = referenceWidth;
@@ -241,12 +308,41 @@ export async function readCadRoomLinework(drawing: ProjectCadDrawing, location: 
         context.textAlign = "center";
         context.textBaseline = "middle";
         context.font = `bold ${20 / scale}px sans-serif`;
-        context.fillStyle = "#1d4ed8";
-        context.strokeStyle = "#fff";
-        context.lineWidth = 4 / scale;
-        for (const { center, label } of furniture) {
-            context.strokeText(label, center.x, center.y);
-            context.fillText(label, center.x, center.y);
+        const labelBoxes: { x: number; y: number; halfWidth: number }[] = [];
+        for (const { point, end, color, label, labelOnly } of marks) {
+            const line = end && clipLine(point, end, frame);
+            if (end && !line) continue;
+            if (line && !labelOnly) {
+                context.strokeStyle = color;
+                context.lineWidth = 3 / scale;
+                context.beginPath();
+                context.moveTo(line[0].x, line[0].y);
+                context.lineTo(line[1].x, line[1].y);
+                context.stroke();
+            }
+            const anchor = line ? planInterpolate(line[0], line[1], 0.5) : point;
+            if (anchor.x < frame.left || anchor.x > frame.right || anchor.y < frame.top || anchor.y > frame.bottom) continue;
+            const halfWidth = (context.measureText(label).width + 7 / scale) / 2;
+            const placements = [[0, 0], [0, -24], [0, 24], [-34, 0], [34, 0], [-34, -24], [34, 24]];
+            const spot = placements.map(([dx, dy]) => ({
+                x: Math.max(frame.left + halfWidth, Math.min(frame.right - halfWidth, anchor.x + dx / scale)),
+                y: Math.max(frame.top + 12 / scale, Math.min(frame.bottom - 12 / scale, anchor.y + dy / scale)),
+            })).find(({ x, y }) => labelBoxes.every((box) => Math.abs(x - box.x) >= box.halfWidth + halfWidth || Math.abs(y - box.y) >= 22 / scale))
+                ?? anchor;
+            labelBoxes.push({ ...spot, halfWidth });
+            if (planDistance(spot, anchor) > 8 / scale) {
+                context.beginPath();
+                context.strokeStyle = color;
+                context.lineWidth = 1 / scale;
+                context.moveTo(anchor.x, anchor.y);
+                context.lineTo(spot.x, spot.y);
+                context.stroke();
+            }
+            context.fillStyle = color;
+            context.strokeStyle = "#fff";
+            context.lineWidth = 4 / scale;
+            context.strokeText(label, spot.x, spot.y);
+            context.fillText(label, spot.x, spot.y);
         }
 
         context.strokeStyle = "#2563eb";
@@ -258,12 +354,14 @@ export async function readCadRoomLinework(drawing: ProjectCadDrawing, location: 
         context.stroke();
 
         context.strokeStyle = "#047857";
-        context.beginPath();
-        for (const { start, end } of dividers) {
-            context.moveTo(start.x, start.y);
-            context.lineTo(end.x, end.y);
+        if (!marks.some(({ label }) => label.startsWith("O"))) {
+            context.beginPath();
+            for (const { start, end } of dividers) {
+                context.moveTo(start.x, start.y);
+                context.lineTo(end.x, end.y);
+            }
+            context.stroke();
         }
-        context.stroke();
 
         const direction = clipLine(toPixels(camera.start), toPixels(camera.end), frame);
         const end = direction?.[1];
@@ -285,7 +383,9 @@ export async function readCadRoomLinework(drawing: ProjectCadDrawing, location: 
         context.fill();
         return canvas.toDataURL("image/png");
     }
-    return { unit, evidence, furniture, overlappingCircles, coordinateScale, coordinateUnit, createReference, toReferencePoint, outlineCount, structure, structureHint, dividerHint };
+    return { unit, furniture, overlappingCircles, coordinateScale, coordinateUnit, createReference, toReferencePoint, structure, dividers, rootStructure,
+        nonFurnitureBlocks: compositeWallBlocks,
+        imageAspect: referenceWidth / referenceHeight };
 }
 
 function isFurnitureLayer(layer: string) {

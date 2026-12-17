@@ -1,16 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
-import { Alert, Button, Checkbox, Input, Modal, Popconfirm, Select } from "antd";
-import { ClipboardList, Eye, FileText, Layers, Map as MapIcon, MapPin, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { Alert, Button, Checkbox, Dropdown, Image, Input, Modal, Popconfirm, Select } from "antd";
+import { ClipboardList, FileText, Layers, Map as MapIcon, MapPin, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { CanvasFurnitureLibrary, defaultCanvasGenerationPreferences, type CanvasAgentBridgeContext, type CanvasGenerationConfig, type CanvasGenerationPreferences, type CanvasImageGeneration, type CanvasProjectAsset, type CanvasSelection } from "@infinite-canvas/core";
 import { ImageSettingsPanel } from "@infinite-canvas/core/host/settings/image";
 import { CanvasModelPicker } from "@infinite-canvas/core/canvas/components/canvas-model-picker";
+import { CanvasNodeCropDialog } from "@infinite-canvas/core/canvas/components/canvas-node-crop-dialog";
+import { cropDataUrl } from "@infinite-canvas/core/canvas/lib/canvas-image-data";
 import { parseAspectRatio, parsePixelSize } from "@infinite-canvas/core/canvas/media-size";
 import type { CanvasConnection, CanvasNodeData } from "@infinite-canvas/core/canvas/types/canvas";
 import { CanvasWorkbenchLayout } from "@infinite-canvas/core";
 import type { CanvasTheme } from "@infinite-canvas/core/canvas-theme";
 import type { CanvasFurnitureCatalog } from "@infinite-canvas/core/furniture-catalog";
 import { nanoid } from "nanoid";
-import { loadInteriorWorkflow, saveInteriorWorkflow, type CadPlanWorkspace, type InteriorFurnitureReference, type InteriorImageGenerationSettings, type InteriorWorkflowRoom, type InteriorWorkflowState, type InteriorWorkingState } from "./interior-workflow-persistence";
+import { loadInteriorWorkflow, saveInteriorWorkflow, type CadPlanWorkspace, type InteriorFurnitureReference, type InteriorImageGenerationSettings, type InteriorWorkflowRoom, type InteriorWorkflowState, type InteriorWorkingState, type RoomReferenceKind, type WholeHomeLayoutScan } from "./interior-workflow-persistence";
 import { DxfFloorPlanPanel } from "./dxf-floor-plan-panel";
 import type { DxfFloorPlan, DxfOutline } from "./dxf-floor-plan";
 import { activeProjectCadPlanVariant, adoptProjectCadFloorPlan, loadProjectCadDrawing, projectCadPlanVariants, subscribeToProjectCadDrawing, type ProjectCadDrawing } from "./project-cad-drawing";
@@ -20,9 +22,18 @@ import { createDxfFloorPlanImage, type DxfPreviewSize } from "./dxf-floor-plan-i
 import { canvasDemoPersistence } from "./mock-persistence";
 import { RoomLocationDialog, type RoomLocationMode } from "./room-location-dialog";
 import { FloorPlanPreview } from "./floor-plan-preview";
-import { createRoomLocationReference, isRoomCameraValid, isRoomLocationValid, locateCadRoom, roomCameraGeometry, roomLocationBounds, type RoomCamera, type RoomLocation } from "./room-location";
-import { InteriorCandidateList, InteriorGenerationEvidence, type GenerationEvidenceReference } from "./interior-candidate-list";
-import { birdseyeInputKey, candidateRemovalReason, currentCandidate, removeInteriorCandidate, roomInputKey, wholeHomeInputKey, type InteriorCandidate, type InteriorRefinementTarget } from "./interior-candidates";
+import { readFloorPlanUpload } from "./floor-plan-upload";
+import { checkCachedRoomWalls, createRoomLayoutAnalysisReference, createRoomLocationReference, isRoomCameraValid, isRoomLocationValid, locateCadRoom, nearbyRoomAnnotations, roomCameraGeometry, roomLabelPoint, roomLocationBounds, type RoomCamera, type RoomLocation } from "./room-location";
+import { createRoomPerspectiveGuide, roomPerspectiveVersion } from "./room-perspective";
+import { chooseFirstRoomCamera } from "./room-auto-camera";
+import { guideSurfaces } from "./room-guide-surfaces";
+import { readAdjacentView } from "./room-adjacent-view";
+import { withMatchedFinishes } from "./room-guide-finish";
+import { bitmapFrame, bitmapGuideGeometry, cameraAppearanceRole, framePlanMarks, guideFurnitureText, guidePromptInventory,
+    ordinaryRoomReferenceIds, roomPerspectiveEnabled, roomReferenceKinds, roomReferenceNames, selectedRoomReferences, type BitmapFrame } from "./room-guide-input";
+import type { RoomFrame } from "./room-camera-frame";
+import { InteriorCandidateList } from "./interior-candidate-list";
+import { appearanceReferenceWarning, candidateRemovalReason, currentCandidate, perspectiveRenderLabel, removeInteriorCandidate, roomBirdseyeCrop, roomBirdseyeOnlyInputKey, roomInputKey, wholeHomeInputKey, type InteriorCandidate, type InteriorRefinementTarget } from "./interior-candidates";
 import { InteriorRefinementDialog } from "./interior-refinement-dialog";
 import { createRefinementCandidate, refinementAssetIds } from "./interior-refinement";
 import { attachInteriorDocumentWorkflowRefs, createInteriorDesignDocument, downloadInteriorDocument, downloadInteriorDocumentDocx, type InteriorDesignDocument, type InteriorDocumentSection, type InteriorSchemeSnapshot } from "./interior-document";
@@ -31,17 +42,30 @@ import { generateInteriorDesignAdvice, type InteriorAssistantAttachment, type In
 import { generateInteriorDocument } from "./interior-document-ai";
 import { InteriorDocumentEditor } from "./interior-document-editor";
 import { readInteriorResultImage } from "./interior-result-image";
+import { downloadPendingInteriorResult, interiorResultUrl, loadPendingInteriorResults, readPendingInteriorResult,
+    removePendingInteriorResult, savePendingInteriorResult, type InteriorResultReference, type PendingInteriorResult } from "./interior-generation-recovery";
 import { resolveInteriorSelection, type InteriorSelectionOwner } from "./interior-selection";
-import { detectInteriorRooms, type InteriorRoomSuggestion } from "./interior-room-detection-ai";
+import { detectInteriorRooms, matchDetectedRoom, normalizeDetectedRoomName, type InteriorRoomSuggestion } from "./interior-room-detection-ai";
+import { reviewRoomOutlines, roomOutlineOverlap, type RoomOutlineReviewCache } from "./room-outline-review";
 import { InteriorRoomDetectionDialog, type ReviewedRoomSuggestion } from "./interior-room-detection-dialog";
 import { InteriorReferenceImages } from "./interior-reference-images";
 import { furnitureCategory, furnitureDimensions, furnitureGroupLabels, furnitureImageUrl, searchFurnitureCatalog, type FurnitureCatalogItem } from "./furniture-catalog";
 import { createFurnitureCatalogPreview } from "./furniture-catalog-preview";
 import { canBindFurnitureByCategory, furnitureCategoryKey, matchedFurniturePrompt, productFurnitureCategoryKey, requestFurnitureMatches, type FurnitureMatchRequest, type RoomFurnitureMatch } from "./room-furniture-matching";
-import { analyzeInteriorRoomLayout, getRoomCamera, hasCurrentRoomLayout, InteriorRoomLayoutTimeout, isRoomCameraAxisAligned, roomCameraPrompt, roomDesignPromptDraft, roomFurniturePlanText, roomFurniturePlanValidationError, type InteriorRoomLayoutRequest, type InteriorRoomLayoutResult } from "./interior-room-layout";
-import { createRoomPerspectiveDraft, roomPerspectiveVersion } from "./room-perspective";
+import { analyzeInteriorRoomLayout, getRoomCamera, hasCurrentRoomLayout, InteriorRoomLayoutTimeout, isRoomCameraAxisAligned, planDirection, recognizedRoomSpaceForGeneration, roomCameraDirection, roomCameraPrompt, roomDesignPromptDraft, roomFurnitureCameraLayoutText, roomFurnitureInCameraText, roomFurniturePlanText, roomFurniturePlanValidationError, roomFurnitureTypesText, type InteriorRoomLayoutRequest, type InteriorRoomLayoutResult } from "./interior-room-layout";
 import { createWholeHomeRoomReference } from "./whole-home-room-reference";
-import { planFurnitureLabels, planPositionMm, planRoomEntities, planSeatView, planStructurePrompt, planViewPosition, scaleOf, type FloorPlanLayout } from "./floor-plan-editor/layout";
+import { editedInventoryText, furnitureSummary, reconcileFurnitureInventory } from "./room-furniture-inventory";
+import { applyFurnitureEdits, RoomFurnitureEditor, type FurniturePlacement, type RoomFurnitureEditorProps } from "./room-furniture-editor";
+import { applyOpeningEdits, roomStructureMarks, type OpeningEdit } from "./room-openings";
+import { replacesCornersWithBox } from "./plan-polygon-overlap";
+import { birdseyeFurnitureInputs, birdseyeRoomLayouts, changedBirdseyeRooms } from "./whole-home-birdseye";
+import { cameraSpaceText, eyeLevelLayoutText, generationRoomFurniture, layoutAfterCameraChange, sameRoomGeometry, roomFurnitureMarks, roomFurnitureStyleText, roomPromptRequirements } from "./interior-room-layout";
+import { markedFurnitureRelations, roomBoundaryText } from "./room-plan-relations";
+import { roomAppearanceDrafts } from "./room-appearance-draft";
+import { BirdseyeFurniturePreview } from "./birdseye-furniture-preview";
+import { birdseyeFurnitureGuidePrompt, birdseyeProjectionPrompt, birdseyeRoomArea, createBirdseyePlanGuide, describeBirdseyeRooms, readBirdseyeGeometry, wholeHomeBirdseyeKey } from "./whole-home-birdseye";
+import { planFurnitureLabels, planPositionMm, planRoomEntities, planSeatView, planStructurePrompt, planViewPosition, pointInPlanPolygon, scaleOf, type FloorPlanLayout } from "./floor-plan-editor/layout";
+import { cadRoomAllowsFurnitureCandidates, cadRoomData, cadRoomDataMarks, cadRoomDataPrompt } from "./cad-room-data";
 import type { RoomFrameVisibility } from "./floor-plan-editor/frame-visibility";
 import { describeRoomFrame } from "./floor-plan-editor/view-composition";
 import type { RoomGeometryChange } from "./floor-plan-editor/room-wall-boundary";
@@ -49,30 +73,37 @@ import type { RoomGeometryChange } from "./floor-plan-editor/room-wall-boundary"
 const FloorPlanEditor = lazy(() => import("./floor-plan-editor/editor"));
 
 type Room = InteriorWorkflowRoom;
+class AssistantImageStepError extends Error {
+    constructor(message: string, readonly recovery?: PendingInteriorResult) { super(message); }
+}
+
 type RoomGenerationPreview = {
+    projectId: string;
     roomId: string;
-    key: string;
-    annotationKey: string;
+    key?: string;
     count: number;
-    planOnly: boolean;
-    usePerspectiveDraft: boolean;
-    planRevision?: string;
-    cadRevision?: string;
+    birdseyeOnly?: true;
+    birdseyeAssetId?: string;
+    perspectiveNotice?: string;
+    perspectiveRenderMs?: number;
     cadNotice?: string;
     layoutRecognitionNotice?: string;
-    cadFurnitureOnly: boolean;
     perspectiveUnavailable: boolean;
     layoutAnalysisTimedOut?: true;
-    structuralReferenceCount: number;
+    structuralReferenceIds: string[];
     matchingWarning?: string;
-    configuredSize: string;
-    frameVisibility?: RoomFrameVisibility;
     geometryEvidence?: string;
-    settings: Pick<CanvasGenerationConfig, "model" | "quality" | "size" | "background">;
+    settings: Pick<CanvasGenerationConfig, "model" | "quality" | "size" | "background"> & { complexity?: InteriorImageGenerationSettings["complexity"] };
     prompt: string;
-    references: GenerationEvidenceReference[];
+    references: InteriorResultReference[];
     furnitureMatches: RoomFurnitureMatch[];
-    unmatchedReferences: GenerationEvidenceReference[];
+    inputKey: string;
+    camera?: RoomCamera;
+    cameraReferenceAssetId?: string;
+    archiveReferenceIds: string[];
+    sourceAssetIds: string[];
+    designVariant?: InteriorCandidate["designVariant"];
+    assertCurrent: (signal: AbortSignal) => Promise<void>;
 };
 type Props = {
     theme: CanvasTheme;
@@ -90,6 +121,7 @@ type Props = {
     imageModel: string;
     furnitureCatalog: CanvasFurnitureCatalog;
     imageGatewayReady: boolean;
+    imageGatewayCapabilities: string[];
     readAssetContent: (projectId: string, assetId: string, signal?: AbortSignal) => Promise<Blob>;
     imageGatewayStatus: string;
     onCheckImageGateway: () => void;
@@ -123,9 +155,292 @@ function createSuggestedRoom(suggestion: InteriorRoomSuggestion, floorPlanId: st
 function getFloorPlanAnnotations(rooms: Room[], floorPlanId: string) {
     return rooms.flatMap(({ id, name, location }) => isRoomLocationValid(location, floorPlanId) ? [{ id, name, location }] : []);
 }
+
+function mergeWholeHomeRoomLocations(stored: Room[], visible: Room[], suggestions: InteriorRoomSuggestion[], floorPlanId: string) {
+    const ready = visible.map(({ id, name, location }) => ({
+        id, name, points: isRoomLocationValid(location, floorPlanId) ? location.points : undefined,
+    }));
+    const next = new Map(stored.map((room) => [room.id, room]));
+    const unlocatedNames = new Set<string>();
+    const nameKey = (room: { name: string }) => normalizeDetectedRoomName(room.name).toLocaleLowerCase();
+    for (const suggestion of suggestions) {
+        const { points, name } = suggestion;
+        const matchByName = matchDetectedRoom(suggestion, ready);
+        if (!points) {
+            if (!matchByName?.points) unlocatedNames.add(name);
+            continue;
+        }
+        const positions = ready.filter((room) => room.points && roomOutlineOverlap(points, room.points) >= 0.6);
+        if (matchByName?.points && positions.length <= 1) {
+            const storedRoom = next.get(matchByName.id);
+            const original = visible.find((item) => item.id === matchByName.id);
+            const unique = suggestions.filter((other) => matchDetectedRoom(other, ready)?.id === matchByName.id).length === 1;
+            if (unique && storedRoom && original?.location?.origin === "ai" && suggestion.outlineKind !== "uncertain"
+                && !replacesCornersWithBox(original.location.points, points)
+                && (!positions.length || positions[0].id === storedRoom.id)
+                && JSON.stringify(original.location.points) !== JSON.stringify(points)) {
+                next.set(storedRoom.id, { ...storedRoom, location: { floorPlanId, origin: "ai", points },
+                    camera: storedRoom.camera ?? getRoomCamera(original, floorPlanId), layoutAnalysis: undefined, resultAssetId: undefined,
+                    furnitureNeedsReview: storedRoom.furniturePlanSource === "ai" ? true : undefined });
+            }
+            continue;
+        }
+        if (positions.length === 1) continue;
+        if (positions.length > 1) {
+            unlocatedNames.add(name);
+            continue;
+        }
+        const hasUniqueName = suggestions.filter((room) => nameKey(room) === nameKey(suggestion)).length === 1;
+        // Same-name rooms with distinct positions should not claim an unlocated room's design data.
+        const room = matchByName && hasUniqueName ? next.get(matchByName.id) : undefined;
+        if (matchByName && room) {
+            next.set(room.id, { ...room, location: { floorPlanId, origin: "ai", points }, layoutAnalysis: undefined, resultAssetId: undefined });
+            matchByName.points = points;
+            continue;
+        }
+        const added = createSuggestedRoom(suggestion, floorPlanId);
+        next.set(added.id, added);
+        ready.push({ id: added.id, name: added.name, points });
+    }
+    return { rooms: [...next.values()], unlocatedNames: [...unlocatedNames] };
+}
+
+function hasReusableWholeHomeRoomLayout(room: Room, floorPlanId: string, drawing?: ProjectCadDrawing) {
+    return hasCurrentRoomLayout(room, floorPlanId) && !roomFurniturePlanValidationError(room.furniturePlan)
+        && (!roomPerspectiveEnabled(room, floorPlanId, false) || room.location?.origin === "cad" || room.useFloorPlanLayout
+            || room.layoutAnalysis?.perspectiveVersion === roomPerspectiveVersion)
+        && (room.layoutAnalysis?.cadRevision === undefined || room.layoutAnalysis.cadRevision === drawing?.revision);
+}
+
+// A perspective renderer change should rebuild the eye-level geometry without
+// treating a saved furniture inventory as a new recognition request.
+function needsPerspectiveOnlyRefresh(room: Room, floorPlanId: string) {
+    return room.location?.origin !== "cad"
+        && room.furniturePlan !== undefined
+        && !room.furnitureNeedsReview
+        && hasCurrentRoomLayout(room, floorPlanId)
+        && roomPerspectiveEnabled(room, floorPlanId, false)
+        && room.layoutAnalysis?.perspectiveVersion !== roomPerspectiveVersion;
+}
 function roomCadRevision(drawing: ProjectCadDrawing | undefined, room: Room, floorPlanId: string) {
     if (room.useFloorPlanLayout || drawing?.registration?.floorPlanId !== floorPlanId) return;
     if (room.usePlanOnlyGeneration !== false || drawing.roomLinks?.some((link) => link.roomId === room.id)) return drawing.revision;
+}
+const roomReferenceOptionId = (kind: RoomReferenceKind) => `room-reference:${kind}`;
+
+const roomPromptOutput = "输出自然的室内摄影效果，画面里去除说明文字、框线与箭头。";
+const roomInputPreparationVersion = 24;
+const supportsImageComplexity = (model: string) => model.split("::").pop()?.trim().toLowerCase() === "gpt-image-2.6";
+const configuredImageComplexity = (model: string, value: string | undefined): InteriorImageGenerationSettings["complexity"] =>
+    supportsImageComplexity(model) && (value === "low" || value === "medium" || value === "high") ? value : undefined;
+
+function labelFurnitureMatches(items: RoomFurnitureMatch[], marks: ReturnType<typeof roomFurnitureMarks>) {
+    if (!marks.length) return items;
+    const labels = new Map(marks.map((mark) => [mark.index, mark]));
+    return items.map((item, index) => {
+        const mark = labels.get(index);
+        return { ...item, planMark: mark?.name === item.category ? mark.id : undefined };
+    });
+}
+
+function appearanceInputFurniture(items: Room["furniturePlan"], marks: ReturnType<typeof roomFurnitureMarks>): RoomFurnitureMatch[] {
+    const labels = new Map(marks.map((mark) => [mark.index, mark.id]));
+    return (items ?? []).map((item, index) => ({ ...item,
+        reference: item.reference ? { assetId: item.reference.assetId, name: "已绑定商品图", source: "manual" as const } : undefined,
+        planMark: labels.get(index),
+    }));
+}
+
+function mergeAppearanceDrafts(items: RoomFurnitureMatch[], drafts: RoomFurnitureMatch[]) {
+    const byMark = new Map(drafts.flatMap((item) => item.planMark && item.designDescriptionSource === "ai"
+        ? [[item.planMark, item] as const] : []));
+    return items.map((item) => {
+        if (item.reference && item.designDescriptionSource === "ai") return { ...item, designDescription: undefined, designDescriptionSource: undefined };
+        if (item.designDescription?.trim() || item.reference || !item.planMark) return item;
+        const draft = byMark.get(item.planMark);
+        return draft?.category === item.category ? { ...item, designDescription: draft.designDescription, designDescriptionSource: "ai" as const } : item;
+    });
+}
+
+function startRoomAppearanceDrafts(matches: RoomFurnitureMatch[], requirements: string, projectId: string, roomId: string, signal: AbortSignal) {
+    return roomAppearanceDrafts(matches, requirements, projectId, roomId, signal).catch(() => ({
+        matches,
+        warning: matches.some((item) => item.planMark && !item.reference
+            && !item.designDescription?.trim())
+            ? "部分家具未取得 AI 外观草案，按已指定的款式和风格生成。" : undefined,
+    }));
+}
+
+function roomReferenceCameraPrompt(camera: RoomCamera, image: RoomFrame, planNumber?: number, perspectiveNumber?: number,
+    birdseye?: { number: number; bounds: ReturnType<typeof roomLocationBounds> }) {
+    if (perspectiveNumber) return `锁定第${perspectiveNumber}张眼平底稿的机位、中轴和画幅。保持墙角、家具轮廓与画边的交点，沿用原裁切和平视角度。`;
+    if (planNumber) return roomCameraPrompt(camera, image, { planNumber });
+    if (!birdseye) return "在目标房间内以眼平高度水平取景，保持墙面竖直。";
+    const { left, right, top, bottom } = birdseye.bounds;
+    const x = (camera.start.x - left) / (right - left), y = (camera.start.y - top) / (bottom - top);
+    const station = (y < 0.33 ? "上" : y > 0.67 ? "下" : "") + (x < 0.33 ? "左" : x > 0.67 ? "右" : "");
+    const { dx, dy } = roomCameraDirection(camera, image);
+    return `以第${birdseye.number}张鸟瞰图的上下左右为准，从目标房间${station ? station + "侧" : "中部"}向图中${planDirection(dx, dy)}方水平拍摄，画面左侧对应图中${planDirection(dy, -dx)}方。保持眼平视角。`;
+}
+
+function roomPhotographyText(room: Room, requirements: string, hasBirdseye: boolean, hasWindow: boolean, allWindowsHidden = false) {
+    const wetArea = /厨房|浴室|卫浴|卫生间|洗手间/.test(room.type + room.name);
+    const surfaceSource = hasBirdseye ? "未指定处沿用鸟瞰中可辨认的饰面，再随全屋风格补足。" : "未指定处随全屋风格补足。";
+    const materials = "墙面、天花、地面\n墙面、天花与地面先按房间指定的饰面、颜色和光泽呈现。" + surfaceSource
+        + "缺少造型依据时，墙面用连续饰面，天花平整收口。"
+        + (wetArea ? "地面呈现防滑质感与铺装接缝。" : "按真实尺度铺设，换机位时保持地板铺向、光泽和墙脚收口一致。");
+    let light = "整体曝光自然，保留亮部细节、家具投影与接触阴影。";
+    if (/夜|傍晚|黄昏|灯|照明|色温|采光|自然光|日光|阳光|光照|逆光|光线|日落|夕阳|night|dusk|lighting/i.test(requirements)) {
+        light = "按设计要求的时段和光线表现明暗。人工照明取自已有或明确指定的灯具，光照向远处衰减。";
+    } else if (hasWindow && allWindowsHidden) {
+        light = "日间自然光从画外进入。保留底稿中的墙段与开口，窗体不入镜。保持家具落地阴影。";
+    } else if (hasWindow) {
+        light = "日间自然光从已确认的窗位进入，窗侧较亮，向室内柔和衰减。保持家具落地阴影。";
+    }
+    return [materials, "灯光\n" + light, "氛围与输出\n按房间要求和整体风格呈现氛围。未指定时，保持自然、平静，材质纹理清晰。"
+        + roomPromptOutput].join("\n\n");
+}
+
+function roomPromptSections(parts: { task: string; referenceNotes: string[]; camera?: string; space?: string; furniture?: string; requirements: string; photography: string }) {
+    const space = parts.space && [...new Set(parts.space.split("\n").map((line) => line.trim()).filter(Boolean))].join("\n");
+    return [parts.task, parts.requirements,
+        ["机位与结构", parts.camera, space && "空间结构\n" + space,
+            parts.referenceNotes.length && "参考图\n" + parts.referenceNotes.join("\n")].filter(Boolean).join("\n"),
+        "家具与款式\n" + (parts.furniture || "保留已有依据的家具和通行空间，只呈现当前机位可见的部分。"),
+        parts.photography,
+    ].filter(Boolean).join("\n\n");
+}
+
+function roomPromptSection(block: string) {
+    if (/^生成「[^\n]*」的眼平室内效果图。/.test(block)) return "task";
+    if (/^(全屋风格|房间要求)：/.test(block)) return "requirements";
+    return /^(机位与结构|家具与款式|墙面、天花、地面|灯光|氛围与输出|参考图|拍摄机位|空间结构|家具布局)\n/.exec(block)?.[1];
+}
+
+function generatedRoomPromptSections(text: string) {
+    const sections = new Map<string, string[]>();
+    let current: string[] | undefined;
+    for (const block of text.split("\n\n")) {
+        const section = roomPromptSection(block);
+        if (section) {
+            current = [block];
+            sections.set(section, current);
+        } else if (block === roomPromptOutput) {
+            current = undefined;
+        } else {
+            current?.push(block);
+        }
+    }
+    return sections;
+}
+
+function legacyGeneratedRoomPromptSection(block: string) {
+    if (/^拍摄机位\n相机站在第\d+张图的红点，沿红箭头朝图纸[上下左右]{1,2}方水平取景。沿用这个站位、朝向和画幅。$/.test(block)) return "拍摄机位";
+    const [heading, ...lines] = block.split("\n");
+    if (heading === "参考图" && lines.length === 3
+        && /^第1张 · .+ · 局部户型与机位 · 布局与取景。红点是相机站位，红箭头是拍摄方向。用墙线、门窗和家具符号确定布局。$/.test(lines[0])
+        && lines[1] === "第2张 · 完整标注户型。蓝线标出目标房间，用全图核对相邻空间及真实开口。"
+        && lines[2] === "第3张 · 该房间的鸟瞰局部。沿用可辨认的家具款式、材质和色彩，墙体、开口与家具占地以户型为准。") return heading;
+    if (heading === "空间结构" && lines.every((line) => line.includes("沿边为开放口")) && recognizedRoomSpaceForGeneration(lines.join("\n")) !== lines.join("\n")) return heading;
+}
+
+function mergeRoomPrompt(edit: { text: string; template: string } | undefined, template: string | undefined) {
+    if (!edit) return template ?? "";
+    if (!template || !edit.text.trim()) return edit.text;
+    if (edit.text === edit.template) return template;
+    // Keep the old section boundaries for a partially edited legacy prompt so its
+    // untouched image roles can still be refreshed when the designer reorders references.
+    if (!edit.template.includes("机位与结构\n") && template.includes("机位与结构\n")) {
+        template = template.split("\n\n").flatMap((block) => {
+            if (block.startsWith("机位与结构\n")) return block.replace(/^机位与结构\n/, "拍摄机位\n").split(/\n(?=空间结构\n|参考图\n)/);
+            if (block.startsWith("墙面、天花、地面\n") || block.startsWith("灯光\n")) return [];
+            if (block.startsWith("氛围与输出\n")) return roomPromptOutput;
+            return block.replace(/^家具与款式\n/, "家具布局\n");
+        }).join("\n\n");
+    }
+    const prior = generatedRoomPromptSections(edit.template);
+    const next = generatedRoomPromptSections(template);
+    const blocks = edit.text.split("\n\n");
+    let hasUneditedSection = false;
+    for (const [section, oldBlocks] of prior) {
+        const index = blocks.findIndex((_, start) => oldBlocks.every((block, offset) => blocks[start + offset] === block));
+        if (index < 0) {
+            if (section !== "家具与款式" && section !== "家具布局") continue;
+            const edited = blocks.findIndex((block) => roomPromptSection(block) === section);
+            if (edited < 0) continue;
+            const old = oldBlocks.join("\n\n");
+            const fresh = next.get(section)?.join("\n\n") ?? "";
+            // A designer may have appended a note to an otherwise generated inventory.
+            if (blocks[edited].startsWith(old + "\n")) {
+                blocks[edited] = fresh + blocks[edited].slice(old.length);
+            } else {
+                const row = /^(F\d+) ([^：\n]+)：(.*)$/;
+                const oldLines = new Set(old.split("\n"));
+                const oldRows = [...oldLines].map((line) => row.exec(line)).filter((m) => m !== null);
+                const currentRows = fresh.split("\n").map((line) => row.exec(line)).filter((m) => m !== null);
+                const editedLines = blocks[edited].split("\n");
+                const generatedIntro = oldBlocks[0].split("\n")[1];
+                if (generatedIntro?.includes("标注户型") && editedLines.includes(generatedIntro) && currentRows.length) {
+                    // Refresh the generated layout and retain the designer's individual overrides.
+                    const current = fresh.split("\n");
+                    const customLines = editedLines.filter((line) => !oldLines.has(line));
+                    for (const previous of oldRows) {
+                        if (editedLines.includes(previous[0])) continue;
+                        const replacement = currentRows.filter((m) => m[2] === previous[2]);
+                        const oldCount = oldRows.filter((m) => m[2] === previous[2]).length;
+                        const target = replacement.length === 1 && oldCount === 1 ? replacement[0] : replacement.find((m) => m[1] === previous[1]);
+                        if (!target) continue;
+                        const i = current.indexOf(target[0]);
+                        if (i < 0) continue;
+                        const j = customLines.findIndex((line) => line.startsWith(previous[1] + " " + previous[2] + "："));
+                        if (j >= 0) current[i] = customLines.splice(j, 1)[0].replace(/^F\d+/, target[1]);
+                        else current.splice(i, 1);
+                    }
+                    // Suppress unchanged template lines which the designer explicitly removed.
+                    blocks[edited] = [...current.filter((line) => !oldLines.has(line) || editedLines.includes(line)), ...customLines].join("\n");
+                    continue;
+                }
+                blocks[edited] = editedLines.flatMap((line) => {
+                    const entry = row.exec(line);
+                    if (!entry) return [line];
+                    const byName = currentRows.filter((m) => m[2] === entry[2]);
+                    const unchanged = oldLines.has(line);
+                    if (unchanged && byName.length === 0) return [];
+                    const unique = byName.length === 1 && oldRows.filter((m) => m[2] === entry[2]).length === 1 ? byName[0] : undefined;
+                    if (!unique) return [line];
+                    return [unchanged ? unique[0] : unique[1] + " " + entry[2] + "：" + entry[3]];
+                }).join("\n");
+            }
+            continue;
+        }
+        hasUneditedSection = true;
+        blocks.splice(index, oldBlocks.length, ...(next.get(section) ?? []));
+    }
+    for (let index = blocks.length - 1; index >= 0; index -= 1) {
+        const section = legacyGeneratedRoomPromptSection(blocks[index]);
+        if (!section) continue;
+        hasUneditedSection = true;
+        blocks.splice(index, 1, ...(next.get(section) ?? []));
+    }
+    if (!hasUneditedSection) return blocks.join("\n\n");
+
+    const order = [...next.keys()];
+    for (const [position, section] of order.entries()) {
+        if (prior.has(section) || blocks.some((block) => roomPromptSection(block) === section)) continue;
+        const laterSections = order.slice(position + 1);
+        const before = blocks.findIndex((block) => block === roomPromptOutput || laterSections.includes(roomPromptSection(block) ?? ""));
+        blocks.splice(before >= 0 ? before : blocks.length, 0, ...next.get(section)!);
+    }
+    return blocks.join("\n\n");
+}
+
+function roomPromptEdit(room: Room) {
+    const mode = room.useBirdseyeOnlyGeneration ? "birdseye" : room.usePlanOnlyGeneration === false ? "furniture" : "plan";
+    return room.generationPrompt ?? room.generationPrompts?.[mode];
+}
+
+function effectiveRoomPrompt(room: Room, template: string | undefined, addition?: string) {
+    return [...new Set([mergeRoomPrompt(roomPromptEdit(room), template), room.assistantGenerationPrompt?.trim(), addition?.trim()].filter(Boolean))].join("\n\n");
 }
 function roomFurnitureDimensions(item: InteriorFurnitureReference) {
     return furnitureDimensions({ widthM: item.width_m, depthM: item.depth_m, heightM: item.height_m, diameterM: item.diameter_m });
@@ -162,16 +477,21 @@ async function readInteriorAssetDataUrl(url: string, signal: AbortSignal) {
 
 function readInteriorBlobDataUrl(blob: Blob, signal: AbortSignal) {
     return new Promise<string>((resolve, reject) => {
+        signal.throwIfAborted();
         const reader = new FileReader();
+        const abort = () => reader.abort();
         reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("设计参考图片读取失败。"));
         reader.onerror = () => reject(new Error("设计参考图片读取失败。"));
         reader.onabort = () => reject(new DOMException("Aborted", "AbortError"));
-        signal.addEventListener("abort", () => reader.abort(), { once: true });
+        reader.onloadend = () => signal.removeEventListener("abort", abort);
+        signal.addEventListener("abort", abort, { once: true });
         reader.readAsDataURL(blob);
     });
 }
 
-export default function InteriorWorkflow({ theme, projectId, projectTitle, assets, assetTags, projectNodes, projectConnections, canvasSelection, getAgentContext, onInspectorContainer, loading, imageGeneration, imageModel, furnitureCatalog, imageGatewayReady, imageGatewayStatus, onCheckImageGateway, generationPreferences, importImage, readAssetContent, flushAssetPersistence, getProject, onOpenCad, onOpenCanvas, onGeneratedAsset, onUpload, headerStart, headerEnd, assetPanel, historyPanel, onExportProjectBackup, onImportProjectBackup, children }: Props) {
+export default function InteriorWorkflow({ theme, projectId, projectTitle, assets, assetTags, projectNodes, projectConnections, canvasSelection, getAgentContext, onInspectorContainer, loading, imageGeneration, imageModel, furnitureCatalog, imageGatewayReady, imageGatewayCapabilities, imageGatewayStatus, onCheckImageGateway, generationPreferences, importImage, readAssetContent, flushAssetPersistence, getProject, onOpenCad, onOpenCanvas, onGeneratedAsset, onUpload, headerStart, headerEnd, assetPanel, historyPanel, onExportProjectBackup, onImportProjectBackup, children }: Props) {
+    const imageComplexity = (model: string, value: string | undefined) => imageGatewayCapabilities.includes("image-complexity")
+        ? configuredImageComplexity(model, value) : undefined;
     const workflowScope = useMemo(() => ({ projectId }), [projectId]);
     const workflowScopeRef = useRef<typeof workflowScope | null>(workflowScope);
     workflowScopeRef.current = workflowScope;
@@ -190,6 +510,8 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const importedFurnitureRef = useRef(new Map<string, CanvasProjectAsset>());
     const [furnitureMatchPreview, setFurnitureMatchPreview] = useState<{ key: string; requirements: string; items: RoomFurnitureMatch[]; error?: string; catalogUnavailable?: boolean }>();
     const [roomGenerationPreview, setRoomGenerationPreview] = useState<RoomGenerationPreview>();
+    const attemptedRoomPreparation = useRef<string | undefined>(undefined);
+    const [birdseyeFocusEditor, setBirdseyeFocusEditor] = useState<{ projectId: string; roomId: string; assetId: string }>();
     const [storedCad, setStoredCad] = useState<{ projectId: string; drawing?: ProjectCadDrawing }>();
     const projectCadDrawing = storedCad?.projectId === projectId ? storedCad.drawing : undefined;
     const cadFloorPlanCrop = projectCadDrawing?.floorPlanCrop;
@@ -237,6 +559,11 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setRoomState(next);
     }, []);
     const [roomSuggestions, setRoomSuggestions] = useState<InteriorRoomSuggestion[]>([]);
+    const [inventoryRoomId, setInventoryRoomId] = useState<string>();
+    const [furniturePlacement, setFurniturePlacement] = useState<FurniturePlacement>();
+    const outlineRetry = useRef<{ key: string; detected: InteriorRoomSuggestion[]; cache: RoomOutlineReviewCache }>();
+    const [wholeHomeLayoutScan, setWholeHomeLayoutScan] = useState<WholeHomeLayoutScan>();
+    const [wholeHomeLayoutNotice, setWholeHomeLayoutNotice] = useState("");
     const [appliedCadRoomScanId, setAppliedCadRoomScanId] = useState<string>();
     const [cadPlanWorkspaces, setCadPlanWorkspaces] = useState<CadPlanWorkspace[]>([]);
     const [birdseyeAssetId, setBirdseyeAssetId] = useState<string>();
@@ -284,12 +611,22 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const documentDirtyRef = useRef(false);
     const documentSaveRetryRef = useRef<InteriorDesignDocument>();
     const [saveFailed, setSaveFailed] = useState(false);
+    const candidateAdoptionSave = useRef<{ projectId: string } | undefined>(undefined);
     const [working, setBusy] = useState(false);
-    const [{ message: error, kind: errorKind, resultUrl }, setWorkflowError] = useState<{ message: string; kind?: "roomDetection" | "roomLayout" | "furnitureMatching" | "roomInput" | "roomGateway" | "roomSave"; resultUrl?: string }>({ message: "" });
+    const [{ message: error, kind: errorKind, resultUrl }, setWorkflowError] = useState<{
+        message: string; kind?: "roomDetection" | "roomLayout" | "furnitureMatching" | "roomInput" | "roomGateway" | "roomSave" | "wholeHomeSave";
+        resultUrl?: string; recovery?: PendingInteriorResult;
+    }>({ message: "" });
+    const [pendingDownloads, setPendingDownloads] = useState<PendingInteriorResult[]>([]);
+    const unwrittenResultIds = useRef(new Set<string>());
+    const currentDownloads = pendingDownloads.filter((item) => item.floorPlanId === floorPlanId);
     const roomDetection = errorKind === "roomDetection";
     const furnitureMatching = errorKind === "furnitureMatching";
     const roomLayoutError = errorKind === "roomLayout";
-    const setError = useCallback((message: string, kind?: typeof errorKind, resultUrl?: string) => setWorkflowError({ message, kind, resultUrl }), []);
+    const setError = useCallback((message: string, kind?: typeof errorKind, resultUrl?: string, recovery?: PendingInteriorResult) => {
+        setWorkflowError({ message, kind, resultUrl, recovery });
+        if (recovery) setPendingDownloads((items) => [...items.filter(({ id }) => id !== recovery.id), recovery]);
+    }, []);
     const controllerRef = useRef<AbortController | null>(null);
     const [workingDetail, setWorkingDetail] = useState("");
     const busy = working || savingRefinement;
@@ -322,17 +659,33 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const getPlanEntities = (room: Room, layout = currentPlanLayout) => floorPlan?.kind === "IMAGE" && isRoomLocationValid(room.location, floorPlanId)
         ? planRoomEntities(layout, room.location.points, floorPlan.width, floorPlan.height) : [];
     const getPlanRevision = (room: Room, layout = currentPlanLayout) => room.useFloorPlanLayout ? layout?.revision : undefined;
-    const birdKey = JSON.stringify([birdseyeInputKey(floorPlanId, style), referenceAssetIds]);
+    const birdKey = wholeHomeBirdseyeKey(floorPlanId, style, referenceAssetIds, currentPlanLayout, rooms, projectCadDrawing);
     const adoptedBird = currentCandidate(birdseyeCandidates, birdseyeAssetId, birdKey, availableIds);
+    const roomBirdseyeId = adoptedBird?.assetId;
+    const hasBirdseyeDirection = Boolean(style.trim() || referenceAssetIds.some((id) => id !== floorPlanId));
+    useEffect(() => {
+        if (readyProjectId !== projectId || !adoptedBird || adoptedBird.roomLayouts) return;
+        // Legacy candidates start tracking changes from their first available room inventory.
+        const baseline = birdseyeRoomLayouts(rooms, floorPlanId);
+        setBirdseyeCandidates((items) => items.map((item) => item.assetId === adoptedBird.assetId
+            && !item.roomLayouts ? { ...item, roomLayouts: baseline } : item));
+    }, [adoptedBird, floorPlanId, projectId, readyProjectId, rooms]);
+    const changedBirdRooms = useMemo(() => adoptedBird?.roomLayouts
+        ? changedBirdseyeRooms(adoptedBird.roomLayouts, birdseyeRoomLayouts(rooms, floorPlanId)) : [], [adoptedBird, rooms, floorPlanId]);
+    const currentBirdCandidate = [...birdseyeCandidates].reverse().find((candidate) => currentCandidate([candidate], candidate.assetId, birdKey, availableIds));
     const roomKey = (room: Room, refs = referenceAssetIds, layout = currentPlanLayout,
-        cadRevision: string | null | undefined = roomCadRevision(projectCadDrawing, room, floorPlanId)) => {
+        cadRevision: string | null | undefined = roomCadRevision(projectCadDrawing, room, floorPlanId), overviewId?: string) => {
         const revision = getPlanRevision(room, layout);
-        return JSON.stringify([roomInputKey(floorPlanId, style, undefined, room), refs,
+        return JSON.stringify([roomInputKey(floorPlanId, style, overviewId, room), refs,
             ...(room.useFloorPlanLayout ? [revision ?? null] : []), ...(cadRevision ? [{ cadRevision }] : [])]);
     };
+    const roomKeyWithBirdseye = (room: Room, overviewId: string | undefined) => roomKey(room, referenceAssetIds, currentPlanLayout,
+        roomCadRevision(projectCadDrawing, room, floorPlanId), overviewId);
+    const roomCandidateKeys = (room: Room) => roomBirdseyeId
+        ? [roomKey(room), roomKeyWithBirdseye(room, roomBirdseyeId), roomBirdseyeOnlyInputKey(floorPlanId, style, roomBirdseyeId, room)] : roomKey(room);
     const roomReady = (room: Room) => Boolean(room.name.trim() && room.type.trim() && isRoomLocationValid(room.location, floorPlanId));
-    const adoptedRoom = (room: Room) => roomReady(room) ? currentCandidate(room.candidates, room.resultAssetId, roomKey(room), getAvailableIds()) : undefined;
-    const roomStatus = (room: Room) => adoptedRoom(room) ? "已采用" : !room.name.trim() || !room.type.trim() ? "待填写" : !isRoomLocationValid(room.location, floorPlanId) ? "待设置位置" : room.candidates?.some((candidate) => currentCandidate([candidate], candidate.assetId, roomKey(room), getAvailableIds())) ? "候选待采用" : "可开始生图";
+    const adoptedRoom = (room: Room) => roomReady(room) ? currentCandidate(room.candidates, room.resultAssetId, roomCandidateKeys(room), getAvailableIds()) : undefined;
+    const roomStatus = (room: Room) => adoptedRoom(room) ? "已采用" : !room.name.trim() || !room.type.trim() ? "待填写" : !isRoomLocationValid(room.location, floorPlanId) ? "待设置位置" : room.candidates?.some((candidate) => currentCandidate([candidate], candidate.assetId, roomCandidateKeys(room), getAvailableIds())) ? "候选待采用" : "可开始生图";
     const adoptedRooms = rooms.map((room) => ({ room, candidate: adoptedRoom(room) }));
     const wholeHomeKeyForRooms = (items: Room[]) => JSON.stringify([wholeHomeInputKey(floorPlanId, style, undefined, items.map((room) => adoptedRoom(room)?.assetId || "")), referenceAssetIds]);
     const wholeHomeKey = wholeHomeKeyForRooms(rooms);
@@ -340,7 +693,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const canGenerateWholeHome = Boolean(floorPlan && rooms.length && adoptedRooms.every(({ candidate }) => candidate));
     const missingDeliverables = [...(!floorPlan ? ["户型图"] : []), ...(!adoptedWholeHome ? ["全屋鸟瞰汇总"] : []), ...adoptedRooms.filter(({ candidate }) => !candidate).map(({ room }) => room.name || "未命名房间"), ...(!rooms.length ? ["房间清单"] : [])];
     const documentTitle = `${projectTitle}${workingCopyName ? ` · ${workingCopyName}` : ""}-${missingDeliverables.length ? "设计草案" : "设计文档"}`;
-    const workingState = useMemo<InteriorWorkingState>(() => ({ stage, activeRoomId, floorPlanId, style, rooms: storedRooms, birdseyeAssetId, birdseyeCandidates, wholeHomeAssetId, wholeHomeCandidates, cadPlan, cadReference, workingCopyName, sourceSnapshotId, imageSettings, referenceAssetIds, floorPlanLayouts }), [stage, activeRoomId, floorPlanId, style, storedRooms, birdseyeAssetId, birdseyeCandidates, wholeHomeAssetId, wholeHomeCandidates, cadPlan, cadReference, workingCopyName, sourceSnapshotId, imageSettings, referenceAssetIds, floorPlanLayouts]);
+    const workingState = useMemo<InteriorWorkingState>(() => ({ stage, activeRoomId, floorPlanId, style, rooms: storedRooms, wholeHomeLayoutScan, birdseyeAssetId, birdseyeCandidates, wholeHomeAssetId, wholeHomeCandidates, cadPlan, cadReference, workingCopyName, sourceSnapshotId, imageSettings, referenceAssetIds, floorPlanLayouts }), [stage, activeRoomId, floorPlanId, style, storedRooms, wholeHomeLayoutScan, birdseyeAssetId, birdseyeCandidates, wholeHomeAssetId, wholeHomeCandidates, cadPlan, cadReference, workingCopyName, sourceSnapshotId, imageSettings, referenceAssetIds, floorPlanLayouts]);
     const imageConfig = useMemo<CanvasGenerationConfig>(() => ({ ...defaultCanvasGenerationPreferences, model: imageSettings.model || imageModel, imageModel: imageSettings.model || imageModel, ...imageSettings }), [imageModel, imageSettings]);
     const perspectiveFrame = parsePixelSize(imageConfig.size) || parseAspectRatio(imageConfig.size) || { width: 1, height: 1 };
     const interiorGenerationPreferences = useMemo<CanvasGenerationPreferences>(() => ({ ...generationPreferences, models: { ...generationPreferences.models, image: generationPreferences.models.image.some((item) => item.value === imageModel) ? generationPreferences.models.image : [...generationPreferences.models.image, { value: imageModel, label: imageModel }] } }), [generationPreferences, imageModel]);
@@ -348,6 +701,37 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const workflowState = useMemo<InteriorWorkflowState>(() => ({ ...workingState, snapshots, pendingRefinement, document: documentDraft, assistantMaterials, appliedCadRoomScanId, cadPlanWorkspaces }), [workingState, snapshots, pendingRefinement, documentDraft, assistantMaterials, appliedCadRoomScanId, cadPlanWorkspaces]);
     const workflowStateRef = useRef(workflowState);
     workflowStateRef.current = workflowState;
+    const roomsForCadDrawing = (drawing: ProjectCadDrawing | undefined, planId: string) => {
+        if (drawing?.revision === projectCadDrawing?.revision && planId === floorPlanId) return roomsRef.current;
+        const boundaries = cadRoomBoundaries(drawing, planId);
+        return storedRoomsRef.current.map((room) => roomWithCadBoundary(room, boundaries.get(room.id)));
+    };
+    const latestBirdseye = (drawing: ProjectCadDrawing | undefined) => {
+        const current = workflowStateRef.current;
+        const layout = current.floorPlanLayouts?.find(({ floorPlanId }) => floorPlanId === current.floorPlanId);
+        const currentRooms = roomsForCadDrawing(drawing, current.floorPlanId);
+        const inputKey = wholeHomeBirdseyeKey(current.floorPlanId, current.style, current.referenceAssetIds ?? [], layout, currentRooms, drawing);
+        return { inputKey, adoptedId: currentCandidate(birdseyeCandidatesRef.current, current.birdseyeAssetId, inputKey, getAvailableIds())?.assetId };
+    };
+    const manualRoomConditions = (room: Room, drawing: ProjectCadDrawing | undefined) => {
+        const current = workflowStateRef.current;
+        const allRooms = roomsForCadDrawing(drawing, current.floorPlanId);
+        const layout = current.floorPlanLayouts?.find(({ floorPlanId }) => floorPlanId === current.floorPlanId);
+        const adoptedId = latestBirdseye(drawing).adoptedId;
+        const cadRevision = roomCadRevision(drawing, room, current.floorPlanId);
+        const hasGeometry = Boolean(getPlanRevision(room, layout) || cadRevision && drawing?.roomLinks?.some(({ roomId, role }) => roomId === room.id && role === "wall"));
+        const selection = selectedRoomReferences(room, adoptedId, hasGeometry, current.floorPlanId);
+        const overviewId = selection.kinds.includes("birdseye") ? adoptedId : undefined;
+        const assetIds = selection.assetIds.filter((id) => id !== current.floorPlanId && id !== adoptedId);
+        const inputKey = roomKey(room, current.referenceAssetIds ?? [], layout, cadRevision ?? null, overviewId);
+        const key = JSON.stringify([roomInputPreparationVersion, current.floorPlanId, inputKey, selection.kinds, assetIds, room.cameraReferenceAssetId, current.style, current.imageSettings?.size,
+            selection.kinds.includes("local-plan") && assetIds.length > 0 && Boolean(room.useAiFurnitureMatching),
+            selection.kinds.includes("perspective") && [room.layoutAnalysis?.perspectiveVersion, room.layoutAnalysis?.perspective?.boundaries,
+                room.layoutAnalysis?.perspective?.panelFaces,
+                room.layoutAnalysis?.openingEdits, room.furnitureNeedsReview, room.generationReferenceKinds !== undefined || room.usePerspectiveDraft === true],
+            getFloorPlanAnnotations(allRooms, current.floorPlanId)]);
+        return { kinds: selection.kinds, assetIds, overviewId, inputKey, key };
+    };
     const selectedImageId = canvasSelection.projectId === projectId && canvasSelection.nodeIds.length === 1 && canvasSelection.imageAssetIds.length === 1 ? canvasSelection.imageAssetIds[0] : undefined;
     const selectedImage = imageAssets.find((asset) => asset.assetId === selectedImageId);
     const assistantCurrentRoom = stage === 4 ? rooms.find((room) => room.id === activeRoomId) || rooms[0] : undefined;
@@ -371,8 +755,8 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         referenceAssetIds.forEach((id) => add(id, "全屋设计参考"));
         if (contextStage === 0) Object.entries(assetTags).forEach(([id, tags]) => { if (tags.length) add(id, "已标记素材"); });
         if (contextStage === 3) {
-            add(currentAdoptedBird?.assetId, "已采用全屋概念草案");
-            birdseyeCandidatesRef.current.forEach((candidate) => add(candidate.assetId, "全屋概念草案候选"));
+            add(currentAdoptedBird?.assetId, "已采用的 全屋鸟瞰");
+            birdseyeCandidatesRef.current.forEach((candidate) => add(candidate.assetId, "全屋鸟瞰候选"));
         }
         if (activeRoom) {
             add(adoptedRoom(activeRoom)?.assetId, `${activeRoom.name}已采用效果图`);
@@ -380,7 +764,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             activeRoom.referenceAssetIds.forEach((id) => add(id, `${activeRoom.name}家具参考`));
         }
         if (contextStage === 5) {
-            add(currentAdoptedBird?.assetId, "已采用全屋概念草案");
+            add(currentAdoptedBird?.assetId, "已采用的 全屋鸟瞰");
             contextRooms.forEach((room) => add(adoptedRoom(room)?.assetId, `${room.name}已采用效果图`));
             add(currentAdoptedWholeHome?.assetId, "已采用全屋鸟瞰汇总");
             wholeHomeCandidatesRef.current.forEach((candidate) => add(candidate.assetId, "全屋汇总候选"));
@@ -421,7 +805,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const locatingCadBoundary = locatingRoom && cadBoundaries.get(locatingRoom.id);
     const refinementRoom = refinementTarget?.kind === "room" ? rooms.find((room) => room.id === refinementTarget.roomId) : undefined;
     const refinementCandidates = refinementTarget?.kind === "birdseye" ? birdseyeCandidates : refinementTarget?.kind === "whole-home" ? wholeHomeCandidates : refinementRoom?.candidates || [];
-    const refinementKey = refinementTarget?.kind === "birdseye" ? birdKey : refinementTarget?.kind === "whole-home" ? wholeHomeKey : refinementRoom ? roomKey(refinementRoom) : "";
+    const refinementKey = refinementTarget?.kind === "birdseye" ? birdKey : refinementTarget?.kind === "whole-home" ? wholeHomeKey : refinementRoom ? roomCandidateKeys(refinementRoom) : "";
     const excludedRefinements = new Set([floorPlanId, ...birdseyeCandidates.map((candidate) => candidate.assetId), ...wholeHomeCandidates.map((candidate) => candidate.assetId), ...rooms.flatMap((room) => (room.candidates || []).map((candidate) => candidate.assetId))]);
     const getCadLocation = (room: Room) => {
         if (!floorPlan || !cadPlan || selectedCadReference?.planId !== cadPlan.id || room.cadSource?.planId !== cadPlan.id) return;
@@ -447,11 +831,17 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setBusy(false);
         setWorkingDetail("");
         setError("");
+        setPendingDownloads([]);
+        unwrittenResultIds.current.clear();
         setStage(0);
         setFloorPlanId("");
         setStyle("");
         setRooms([createDefaultRoom()]);
         setRoomSuggestions([]);
+        setWholeHomeLayoutScan(undefined);
+        setInventoryRoomId(undefined);
+        outlineRetry.current = undefined;
+        setWholeHomeLayoutNotice("");
         setAppliedCadRoomScanId(undefined);
         setCadPlanWorkspaces([]);
         setBirdseyeAssetId(undefined);
@@ -485,6 +875,12 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         handledSelectionRef.current = "";
         setInspector("project");
         if (!projectId) return;
+        void loadPendingInteriorResults(projectId).then((saved) => {
+            if (!active) return;
+            setPendingDownloads((items) => [...saved.filter(({ id }) => !items.some((item) => item.id === id)), ...items]);
+        }).catch(() => {
+            if (active) setError("待保存的成图记录读取失败，请重新打开项目。");
+        });
         void loadInteriorWorkflow(projectId).then((saved) => {
             if (!active) return;
             if (saved) {
@@ -493,6 +889,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 setFloorPlanId(saved.floorPlanId || "");
                 setStyle(saved.style || "");
                 setRooms(saved.rooms || []);
+                setWholeHomeLayoutScan(saved.wholeHomeLayoutScan);
                 setAppliedCadRoomScanId(saved.appliedCadRoomScanId);
                 setCadPlanWorkspaces(saved.cadPlanWorkspaces ?? []);
                 setBirdseyeAssetId(saved.birdseyeAssetId);
@@ -530,7 +927,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setAppliedCadRoomScanId(scan.id);
     }, [projectId, readyProjectId, projectCadDrawing, floorPlanId, appliedCadRoomScanId, setRooms]);
     useEffect(() => {
-        if (readyProjectId !== projectId) return;
+        if (readyProjectId !== projectId || candidateAdoptionSave.current?.projectId === projectId) return;
         let active = true;
         void saveInteriorWorkflow(projectId, workflowState).then(() => {
             if (active) setSaveFailed(false);
@@ -542,7 +939,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const goRefine = async (target: InteriorRefinementTarget, source: InteriorCandidate) => {
         const targetRoom = target.kind === "room" ? rooms.find((room) => room.id === target.roomId) : undefined;
         if (target.kind === "room" && (!targetRoom || !roomReady(targetRoom))) return;
-        const key = target.kind === "birdseye" ? birdKey : target.kind === "whole-home" ? wholeHomeKey : targetRoom ? roomKey(targetRoom) : "";
+        const key = target.kind === "birdseye" ? birdKey : target.kind === "whole-home" ? wholeHomeKey : targetRoom ? roomCandidateKeys(targetRoom) : "";
         if (busy || controllerRef.current || !currentCandidate([source], source.assetId, key, availableIds)) return;
         setRefinementSelection(undefined);
         const pending = { target, sourceAssetId: source.assetId };
@@ -585,17 +982,35 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             setError("");
         } catch (cause) { setError(cause instanceof Error ? cause.message : "精修结果加入失败，请重试。"); }
     };
+    const saveCandidateAdoption = async (target: InteriorRefinementTarget, assetId?: string) => {
+        if (busy || controllerRef.current) return;
+        const current = workflowStateRef.current;
+        const updateRooms = (items: Room[]) => items.map((room) => target.kind === "room" && room.id === target.roomId
+            ? { ...room, resultAssetId: assetId } : room);
+        const updates = target.kind === "birdseye" ? { birdseyeAssetId: assetId }
+            : target.kind === "whole-home" ? { wholeHomeAssetId: assetId } : { rooms: updateRooms(current.rooms) };
+        const save = { projectId };
+        candidateAdoptionSave.current = save;
+        try {
+            if (!await persistWorkflow({ ...current, ...updates })) return;
+            if (target.kind === "birdseye") setBirdseyeAssetId(assetId);
+            else if (target.kind === "whole-home") setWholeHomeAssetId(assetId);
+            else setRooms(updateRooms);
+        } finally {
+            if (candidateAdoptionSave.current === save) candidateAdoptionSave.current = undefined;
+        }
+    };
     const adoptBird = (candidate: InteriorCandidate) => {
         if (busy || !currentCandidate([candidate], candidate.assetId, birdKey, availableIds)) return;
-        setBirdseyeAssetId(candidate.assetId);
+        void saveCandidateAdoption({ kind: "birdseye" }, candidate.assetId);
     };
     const adoptWholeHome = (candidate: InteriorCandidate) => {
         if (busy || !canGenerateWholeHome || !currentCandidate([candidate], candidate.assetId, wholeHomeKey, availableIds)) return;
-        setWholeHomeAssetId(candidate.assetId);
+        void saveCandidateAdoption({ kind: "whole-home" }, candidate.assetId);
     };
     const adoptRoom = (room: Room, candidate: InteriorCandidate) => {
-        if (busy || !roomReady(room) || !currentCandidate([candidate], candidate.assetId, roomKey(room), availableIds)) return;
-        setRooms((items) => items.map((item) => item.id === room.id ? { ...item, resultAssetId: candidate.assetId } : item));
+        if (busy || !roomReady(room) || !currentCandidate([candidate], candidate.assetId, roomCandidateKeys(room), availableIds)) return;
+        void saveCandidateAdoption({ kind: "room", roomId: room.id }, candidate.assetId);
     };
     const workflowWithFloorPlan = (current: InteriorWorkflowState, assetId: string, drawing = projectCadDrawing): InteriorWorkflowState => {
         const variants = projectCadPlanVariants(drawing);
@@ -606,15 +1021,17 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         const workspaces = saved.filter(({ floorPlanId }) => floorPlanId !== current.floorPlanId && floorPlanId !== assetId);
         if (previousIsCad) workspaces.push({
             floorPlanId: current.floorPlanId, rooms: current.rooms, activeRoomId: current.activeRoomId,
+            wholeHomeLayoutScan: current.wholeHomeLayoutScan,
             birdseyeAssetId: current.birdseyeAssetId, wholeHomeAssetId: current.wholeHomeAssetId,
             appliedCadRoomScanId: current.appliedCadRoomScanId,
         });
         const rooms = target?.rooms ?? (previousIsCad && nextIsCad ? [] : current.rooms.map((room) => ({
             ...room, resultAssetId: undefined, location: undefined, camera: undefined, furniturePlan: undefined,
-            furniturePlanSource: undefined, layoutAnalysis: undefined, cameraReferenceAssetId: undefined,
+            furniturePlanSource: undefined, furnitureOmissions: undefined, furnitureNeedsReview: undefined, layoutAnalysis: undefined, cameraReferenceAssetId: undefined,
         })));
         return {
             ...current, floorPlanId: assetId, rooms, cadPlanWorkspaces: workspaces,
+            wholeHomeLayoutScan: target?.wholeHomeLayoutScan,
             activeRoomId: target?.activeRoomId ?? rooms[0]?.id,
             appliedCadRoomScanId: target?.appliedCadRoomScanId,
             referenceAssetIds: current.referenceAssetIds?.filter((id) => id !== assetId),
@@ -628,7 +1045,11 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setAppliedCadRoomScanId(next.appliedCadRoomScanId);
         setCadPlanWorkspaces(next.cadPlanWorkspaces ?? []);
         setRoomSuggestions([]);
-        if (roomDetection) setError("");
+        setWholeHomeLayoutScan(next.wholeHomeLayoutScan);
+        setInventoryRoomId(undefined);
+        outlineRetry.current = undefined;
+        setWholeHomeLayoutNotice("");
+        if (roomDetection || errorKind === "roomSave" || errorKind === "wholeHomeSave") setError("");
         setReferenceAssetIds(next.referenceAssetIds ?? []);
         setBirdseyeAssetId(next.birdseyeAssetId);
         setWholeHomeAssetId(next.wholeHomeAssetId);
@@ -686,54 +1107,93 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); }
         }
     };
-    const detectRooms = async (addDirectly = false) => {
+    const readRoomSuggestions = async (plan: CanvasProjectAsset, drawing: ProjectCadDrawing | undefined, signal: AbortSignal) => {
+        const sourceFloorPlanId = plan.assetId;
+        setWorkingDetail("正在准备户型识别图片…");
+        const response = await fetch(plan.url, { signal });
+        if (!response.ok) throw new Error("无法读取户型原图，请重新选择素材后重试。");
+        const original = await response.blob();
+        const cad = drawing?.registration?.floorPlanId === sourceFloorPlanId && plan.kind === "IMAGE"
+            ? await import("./cad-room-scan").then(async ({ cadRoomType, readRegisteredRoomLabels }) => ({
+                cadRoomType, labels: await readRegisteredRoomLabels(drawing, plan, signal),
+            })).catch(() => { signal.throwIfAborted(); return undefined; })
+            : undefined;
+        assertCurrentWorkflowProject(signal);
+        setWorkingDetail("正在识别户型中的房间和范围…");
+        const key = JSON.stringify([projectId, sourceFloorPlanId, drawing?.revision]);
+        const retry = outlineRetry.current?.key === key ? outlineRetry.current : undefined;
+        const detected = retry?.detected ?? await detectInteriorRooms({ imageDataUrl: await readInteriorBlobDataUrl(original, signal), cadLabels: cad?.labels }, signal);
+        const cache = retry?.cache ?? { results: new Map(), incomplete: [] };
+        outlineRetry.current = { key, detected, cache };
+        assertCurrentWorkflowProject(signal);
+        const reviewed = await reviewRoomOutlines(original, detected, signal, (done, total) =>
+            setWorkingDetail(done < total ? `已识别 ${detected.length} 个房间，正在复核轮廓 · ${done}/${total}` : "正在整理房间范围…"), cache);
+        assertCurrentWorkflowProject(signal);
+        if (!cache.incomplete.length) { outlineRetry.current = undefined; setWholeHomeLayoutNotice(""); }
+        else setWholeHomeLayoutNotice(`局部复核未完成：${cache.incomplete.join("、")}。再次识别房间可续查这些区域。`);
+        if (sourceFloorPlanId !== workflowStateRef.current.floorPlanId) throw new Error("户型图已切换，已取消旧户型的识别结果。");
+        const cadNameByRoom = new Map<number, string[]>();
+        for (const { name, point } of cad?.labels ?? []) {
+            const matching = reviewed.flatMap(({ points }, index) => points && pointInPlanPolygon(point, points) ? [index] : []);
+            if (matching.length !== 1) continue;
+            const index = matching[0];
+            cadNameByRoom.set(index, [...new Set([...(cadNameByRoom.get(index) ?? []), name])]);
+        }
+        return reviewed.map((room, index) => {
+            const names = cadNameByRoom.get(index);
+            return cad && names?.length === 1 ? { ...room, name: names[0], type: cad.cadRoomType(names[0]) } : room;
+        });
+    };
+    const detectRooms = async (addDirectly = false, ownerSignal?: AbortSignal) => {
+        ownerSignal?.throwIfAborted();
         if (!floorPlan || (!addDirectly && busy) || savingRefinement || controllerRef.current) {
             if (addDirectly) throw new Error("请先选择户型图，并等待当前操作完成。");
             return;
         }
         const sourceFloorPlanId = floorPlanId;
         const controller = new AbortController();
+        const cancel = () => controller.abort();
+        ownerSignal?.addEventListener("abort", cancel, { once: true });
         controllerRef.current = controller;
         setBusy(true); setError("");
-        setWorkingDetail("正在识别户型中的房间和范围…");
         try {
-            const imageDataUrl = await readInteriorAssetDataUrl(floorPlan.url, controller.signal);
-            const suggestions = await detectInteriorRooms({ imageDataUrl }, controller.signal);
-            assertCurrentWorkflowProject(controller.signal);
-            if (sourceFloorPlanId !== workflowStateRef.current.floorPlanId) throw new Error("户型图已切换，已取消旧户型的识别结果。");
-            const nameCounts = new Map<string, number>();
-            suggestions.forEach(({ name }) => nameCounts.set(name.trim(), (nameCounts.get(name.trim()) || 0) + 1));
-            const prepared = suggestions.map((room, index) => nameCounts.get(room.name.trim())! > 1 ? { ...room, name: `${room.name.trim()}（${room.locationHint || `空间 ${index + 1}`}）` } : room);
+            const suggestions = await readRoomSuggestions(floorPlan, projectCadDrawing, controller.signal);
             if (addDirectly) {
-                const existingNames = new Set(roomsRef.current.map((room) => room.name.trim().toLocaleLowerCase()));
-                const additions = prepared.filter((room) => !existingNames.has(room.name.trim().toLocaleLowerCase()));
+                const existing = roomsRef.current.map(({ name, location }) => ({
+                    name, points: isRoomLocationValid(location, sourceFloorPlanId) ? location.points : undefined,
+                }));
+                const additions = suggestions.filter((room) => !matchDetectedRoom(room, existing));
                 if (!additions.length) throw new Error("识别到的房间已全部存在，没有重复添加。");
                 const next = additions.map((suggestion) => createSuggestedRoom(suggestion, sourceFloorPlanId));
                 setRooms((items) => [...items, ...next]);
                 setStage(4); setActiveRoomId(next[0].id); setInspector("assistant");
                 return;
             }
-            setRoomSuggestions(prepared);
+            setRoomSuggestions(suggestions);
         } catch (cause) {
             const error = cause instanceof Error ? cause : new Error("户型房间识别失败，请重试。");
             if (!controller.signal.aborted && isCurrentWorkflowProject()) setError(error.message, "roomDetection");
             if (addDirectly) throw controller.signal.aborted ? new Error("户型识别已取消，未加入房间。") : error;
         } finally {
+            ownerSignal?.removeEventListener("abort", cancel);
             if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); }
         }
     };
     const applyRoomSuggestions = (suggestions: ReviewedRoomSuggestion[]) => {
         const next = suggestions.filter(({ updateRoomId }) => !updateRoomId).map((suggestion) => createSuggestedRoom(suggestion, floorPlanId));
-        const updates = new Map(suggestions.flatMap(({ updateRoomId, points }) => updateRoomId && points ? [[updateRoomId, points] as const] : []));
+        const updates = new Map(suggestions.flatMap(({ updateRoomId, name, points }) => updateRoomId && points ? [[updateRoomId, { name, points }] as const] : []));
         setRooms((items) => [...items.map((room): Room => {
-            const points = updates.get(room.id);
-            if (!points || cadBoundariesRef.current.has(room.id) || (room.location && (room.location.origin !== "ai" || room.location.floorPlanId !== floorPlanId))
-                || JSON.stringify(room.location?.points) === JSON.stringify(points)) return room;
+            const update = updates.get(room.id);
+            if (!update || cadBoundariesRef.current.has(room.id) || (room.location && (room.location.origin !== "ai" || room.location.floorPlanId !== floorPlanId))) return room;
+            const { points, name } = update;
+            if (room.name === name && JSON.stringify(room.location?.points) === JSON.stringify(points)) return room;
             return {
-                ...room, location: { floorPlanId, origin: "ai", points }, layoutAnalysis: undefined, resultAssetId: undefined,
-                ...(room.furniturePlanSource !== "manual" ? { furniturePlan: undefined, furniturePlanSource: undefined } : {}),
+                ...room, name, location: { floorPlanId, origin: "ai", points }, layoutAnalysis: undefined, resultAssetId: undefined,
+                camera: room.camera ?? getRoomCamera(room, floorPlanId),
+                furnitureNeedsReview: room.furniturePlanSource === "ai" ? true : undefined,
             };
         }), ...next]);
+        setWholeHomeLayoutScan({ floorPlanId, unlocatedNames: suggestions.filter((item) => !item.points).map((item) => item.name) });
         setRoomSuggestions([]);
         openSection(4, next[0]?.id ?? updates.keys().next().value, false);
     };
@@ -774,139 +1234,494 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             { ...room, ...(location ? { location } : {}) },
         ]);
     };
-    const appendGeneratedAsset = async (dataUrl: string, name: string, sourceId: string, prompt: string, signal: AbortSignal) => {
-        assertCurrentWorkflowProject(signal);
-        const file = await readInteriorResultImage(dataUrl, name, signal);
+    const importResultAsset = async (file: File, signal: AbortSignal) => {
         assertCurrentWorkflowProject(signal);
         const asset = await importImage(projectId, file, signal);
         assertCurrentWorkflowProject(signal);
-        if (asset.projectId !== projectId) throw new Error("生成图片不属于当前项目，未回填画布。");
+        if (asset.projectId !== projectId || asset.kind !== "IMAGE") throw new Error("生成素材不属于当前项目或不是图片。");
         if (!imageAssetsRef.current.some((item) => item.assetId === asset.assetId)) pendingAssetsRef.current.set(asset.assetId, asset);
-        onGeneratedAsset(asset, sourceId, prompt);
         return asset;
     };
-    const generateBirdseye = async (fromAssistant = false) => {
-        if (!imageGeneration || !floorPlan || !style.trim() || (!fromAssistant && busy) || savingRefinement || controllerRef.current) { if (fromAssistant) throw new Error("当前全屋概念草案条件不完整或工作流正忙。 "); return; } setBusy(true); setError(""); const controller = new AbortController(); controllerRef.current = controller;
-        try {
-            const prompt = `根据户型图和全屋设计方向生成一张用于室内设计推敲的全屋概念草案。${floorPlanNote}整体风格与要求：${style}。后续图片是设计师选择的全屋风格、材质或家具参考，请提取其关键特征并统一到方案中，不要照搬参考图背景。
-镜头与构图必须固定为：完整户型居中的斜俯轴测剖切鸟瞰视角，镜头从房屋上方约 35-45 度倾斜向下，能同时看到地面、墙体内侧和主要家具的立体关系，类似高质量室内建筑可视化的 dollhouse cutaway；保持整套户型完整入画，四周留少量均匀留白，不裁切房间或外墙，不要使用垂直正俯视、平面图、单个房间透视、广角变形或倾斜到看不清墙体的视角。
-空间与质感要求：严格保持户型图的外轮廓、墙线、房间相对位置、门窗和主要交通关系，不为了构图改变结构；墙体为浅暖灰或米白，地面和木作使用自然浅木色，材质边界清楚，家具比例合理；使用柔和均匀的自然光、真实但克制的阴影、干净的建筑可视化渲染质感，避免过度锐化、塑料感、厚重黑墙和杂乱装饰。输出一张完整全屋概念图，不要绘制尺寸标注或文字。它只用于确定整体风格和空间关系，不代表精确施工尺寸或家具坐标，最终方案以设计师确认的房间效果图为准。`;
-            const extraRefs = referenceAssetIds.map((id) => findAsset(id)).filter(Boolean) as CanvasProjectAsset[];
-            if (extraRefs.length !== referenceAssetIds.length) throw new Error("部分全屋参考图已不存在，请重新选择。 ");
-            const refs = [floorPlan, ...extraRefs];
-            const dataUrls = await Promise.all(refs.map((asset) => readInteriorAssetDataUrl(asset.url, controller.signal)));
-            assertCurrentWorkflowProject(controller.signal);
-            const references = refs.map((asset, index) => ({ id: asset.assetId, name: asset.name, type: asset.mimeType, dataUrl: dataUrls[index] }));
-            const baseIndex = birdseyeCandidatesRef.current.length;
-            for (let index = 0; index < imageCount; index++) {
-                const result = await imageGeneration.execute({ projectId, operation: "edit", prompt, settings: { model: imageConfig.model, quality: imageConfig.quality, size: imageConfig.size, background: imageConfig.background }, references }, controller.signal);
-                assertCurrentWorkflowProject(controller.signal);
-                const asset = await appendGeneratedAsset(result.dataUrl, `全屋概念草案-候选-${baseIndex + index + 1}.png`, floorPlan.assetId, prompt, controller.signal);
-                assertCurrentWorkflowProject(controller.signal);
-                setBirdseyeCandidates((items) => [...items, { assetId: asset.assetId, inputKey: birdKey, prompt, model: imageConfig.model, sourceAssetIds: refs.map((item) => item.assetId) }]);
-            }
-        } catch (cause) { if (!controller.signal.aborted && isCurrentWorkflowProject()) { setError(cause instanceof Error ? cause.message : "全屋概念草案生成失败"); if (fromAssistant) throw cause; } } finally { if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); } }
+    const completePendingResult = async (pending: PendingInteriorResult, signal: AbortSignal, retry = false) => {
+        assertCurrentWorkflowProject(signal);
+        const { target } = pending;
+        if (pending.floorPlanId !== workflowStateRef.current.floorPlanId) throw new Error("请切回生成这张图时使用的户型。");
+        const room = target.kind === "room" ? roomsRef.current.find(({ id }) => id === target.roomId) : undefined;
+        if (target.kind === "room" && !room) {
+            throw new Error(interiorResultUrl(pending.result)
+                ? "原房间已移除。可通过原地址查看仍可访问的成图。" : "原房间已移除，无法将成图归入候选。");
+        }
+        const candidates = target.kind === "birdseye" ? birdseyeCandidatesRef.current
+            : target.kind === "whole-home" ? wholeHomeCandidatesRef.current : room?.candidates;
+        const existing = candidates?.find(({ requestId }) => requestId === pending.id);
+        const existingAssetId = existing?.assetId ?? pending.assetId;
+        let asset = existingAssetId ? findAsset(existingAssetId) : undefined;
+        const file = asset ? undefined : await downloadPendingInteriorResult(pending, signal, retry);
+        assertCurrentWorkflowProject(signal);
+        if (file && interiorResultUrl(pending.result) && !pending.image) {
+            pending.image = file.slice(0, file.size, file.type);
+            await savePendingInteriorResult(projectId, pending);
+        }
+        for (const reference of pending.archive) {
+            if (Object.hasOwn(pending.archived, reference.id) && findAsset(pending.archived[reference.id])) continue;
+            const extension = reference.type === "image/jpeg" ? ".jpg" : reference.type === "image/webp" ? ".webp" : ".png";
+            const image = await readInteriorResultImage(reference.dataUrl, `${pending.name}-${reference.name}${extension}`, signal);
+            const archived = await importResultAsset(image, signal);
+            pending.archived[reference.id] = archived.assetId;
+            await flushAssetPersistence();
+            await savePendingInteriorResult(projectId, pending);
+        }
+        if (!asset && file) {
+            asset = await importResultAsset(file, signal);
+            pending.assetId = asset.assetId;
+        }
+        if (!asset) throw new Error("未能保存本次成图，请重试。");
+        await flushAssetPersistence();
+        await savePendingInteriorResult(projectId, pending);
+        assertCurrentWorkflowProject(signal);
+        const archivedId = (id: string) => Object.hasOwn(pending.archived, id) ? pending.archived[id] : id;
+        const generationReferences = pending.candidate.generationReferences?.map(({ assetId, label }) => ({ assetId: archivedId(assetId), label }));
+        const furnitureMatches = pending.candidate.furnitureMatches?.map((match) => match.reference
+            ? { ...match, reference: { ...match.reference, assetId: archivedId(match.reference.assetId) } } : match);
+        const candidate: InteriorCandidate = {
+            ...pending.candidate, assetId: asset.assetId, requestId: pending.id, generationReferences, furnitureMatches,
+            sourceAssetIds: [...new Set([...pending.candidate.sourceAssetIds, ...(generationReferences ?? []).map(({ assetId }) => assetId)])],
+        };
+        const append = (items: InteriorCandidate[] = []) => {
+            const previous = items.find((item) => item.assetId === candidate.assetId || item.requestId === pending.id);
+            if (!previous) return [...items, candidate];
+            return previous.assetId === candidate.assetId ? items : items.map((item) => item === previous ? candidate : item);
+        };
+        if (target.kind === "birdseye") setBirdseyeCandidates(append);
+        else if (target.kind === "whole-home") setWholeHomeCandidates(append);
+        else setRooms((items) => items.map((room) => room.id === target.roomId ? { ...room, candidates: append(room.candidates) } : room));
+        await saveInteriorWorkflow(projectId, { ...workflowStateRef.current, rooms: storedRoomsRef.current,
+            birdseyeCandidates: birdseyeCandidatesRef.current, wholeHomeCandidates: wholeHomeCandidatesRef.current });
+        assertCurrentWorkflowProject(signal);
+        onGeneratedAsset(asset, pending.sourceAssetId, candidate.prompt);
+        await removePendingInteriorResult(projectId, pending.id);
+        if (isCurrentWorkflowProject()) setPendingDownloads((items) => items.filter(({ id }) => id !== pending.id));
+        return asset;
     };
-    const generateWholeHome = async (fromAssistant = false, count = imageCount) => {
+    const lockResult = <T,>(id: string, action: () => Promise<T>, signal?: AbortSignal) => navigator.locks
+        ? navigator.locks.request(`canvas-result:${projectId}:${id}`, { signal }, action) : action();
+    const saveReceivedResult = (pending: PendingInteriorResult, signal: AbortSignal) => lockResult(pending.id, async () => {
+        assertCurrentWorkflowProject();
+        try {
+            await savePendingInteriorResult(projectId, pending);
+        } catch (cause) {
+            if (isCurrentWorkflowProject()) unwrittenResultIds.current.add(pending.id);
+            throw new Error("成图已返回，本地未能写入待保存记录。请在当前页面重试保存。", { cause });
+        }
+        await completePendingResult(pending, signal);
+    });
+    const retryGeneratedResult = async (pending: PendingInteriorResult) => {
+        if (busy || controllerRef.current || pending.floorPlanId !== workflowStateRef.current.floorPlanId) return;
+        const controller = new AbortController();
+        controllerRef.current = controller;
+        setBusy(true);
+        setWorkingDetail("正在下载并保存本次成图…");
+        let attempt = pending;
+        try {
+            const asset = await lockResult(pending.id, async () => {
+                assertCurrentWorkflowProject(controller.signal);
+                const saved = await readPendingInteriorResult(projectId, pending.id);
+                assertCurrentWorkflowProject(controller.signal);
+                if (saved) {
+                    attempt = { ...saved, assetId: pending.assetId ?? saved.assetId, image: pending.image ?? saved.image,
+                        archived: { ...saved.archived, ...pending.archived } };
+                } else {
+                    if (!unwrittenResultIds.current.has(pending.id)) {
+                        setPendingDownloads((items) => items.filter(({ id }) => id !== pending.id));
+                        return;
+                    }
+                    await savePendingInteriorResult(projectId, pending);
+                    unwrittenResultIds.current.delete(pending.id);
+                }
+                return completePendingResult(attempt, controller.signal, true);
+            }, controller.signal);
+            assertCurrentWorkflowProject(controller.signal);
+            setWorkflowError((current) => current.recovery?.id === pending.id ? { message: "" } : current);
+            return asset;
+        } catch (cause) {
+            if (!controller.signal.aborted && isCurrentWorkflowProject()) {
+                setError(cause instanceof Error ? cause.message : "本次成图仍无法保存。", pending.target.kind === "room" ? "roomSave" : "wholeHomeSave",
+                    interiorResultUrl(attempt.result), attempt);
+            }
+        } finally {
+            if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); }
+        }
+    };
+    const generateBirdseye = async (fromAssistant = false, count = imageCount, ownerSignal?: AbortSignal) => {
+        ownerSignal?.throwIfAborted();
+        if (!imageGeneration || !floorPlan || !hasBirdseyeDirection || (!fromAssistant && busy) || savingRefinement || controllerRef.current) {
+            if (fromAssistant) throw new Error("当前全屋鸟瞰生图条件不完整或工作流正忙。");
+            return;
+        }
+        setBusy(true);
+        setError("");
+        setWholeHomeLayoutNotice("");
+        setWorkingDetail("正在检查全屋布局…");
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        ownerSignal?.addEventListener("abort", cancel, { once: true });
+        controllerRef.current = controller;
+        let pending: PendingInteriorResult | undefined;
+        try {
+            const { signal } = controller;
+            const drawing = await loadProjectCadDrawing(projectId);
+            assertCurrentWorkflowProject(signal);
+            if (drawing?.revision !== projectCadDrawing?.revision) setStoredCad({ projectId, drawing });
+            await prepareWholeHomeLayout(floorPlan, drawing, signal, false);
+            setWorkingDetail("正在清理户型标注并准备鸟瞰底稿…");
+            const currentRooms = roomsForCadDrawing(drawing, floorPlanId);
+            const inputKey = wholeHomeBirdseyeKey(floorPlanId, style, referenceAssetIds, currentPlanLayout, currentRooms, drawing);
+            const planFrame = parsePixelSize(imageConfig.size) || parseAspectRatio(imageConfig.size);
+            const roomLayouts = birdseyeRoomLayouts(currentRooms, floorPlanId);
+            const scan = workflowStateRef.current.wholeHomeLayoutScan;
+            const pendingRoomIds = new Set(scan?.floorPlanId === floorPlanId ? scan.pendingRoomIds : []);
+            const { products, changes, groups, marks } = birdseyeFurnitureInputs(currentRooms, floorPlanId, floorPlan, pendingRoomIds, drawing, style);
+            const { reference: planGuide, furnitureReference } = await createBirdseyePlanGuide(floorPlan.url, planFrame, signal, marks);
+            const guides = furnitureReference ? [planGuide, furnitureReference] : [planGuide];
+            const assertBirdseyeCurrent = async (checkSignal: AbortSignal) => {
+                const latest = await loadProjectCadDrawing(projectId);
+                assertCurrentWorkflowProject(checkSignal);
+                if (latestBirdseye(latest).inputKey !== inputKey
+                    || changedBirdseyeRooms(roomLayouts, birdseyeRoomLayouts(roomsForCadDrawing(latest, floorPlanId), floorPlanId)).length) {
+                    throw new Error("全屋户型或设计条件已变化，请重新生成鸟瞰。");
+                }
+            };
+            const styleIds = referenceAssetIds.filter((id) => id !== floorPlan.assetId);
+            const extraIds = [...new Set([...styleIds, ...products.keys()])];
+            const roles = extraIds.map((id) => [
+                styleIds.includes(id) ? "全屋配色、材质和光线" : "",
+                products.has(id) ? `${products.get(id)!.join("、")}的实物款式` : "",
+            ].filter(Boolean).join("；"));
+            const [extraReferences, geometry] = await Promise.all([
+                Promise.all(extraIds.map(async (id, index) => {
+                    const asset = findAsset(id);
+                    if (!asset || asset.kind !== "IMAGE" || asset.projectId !== projectId) throw new Error(`请重新选择用于${roles[index]}的参考图。`);
+                    return { id, name: roles[index], type: asset.mimeType, dataUrl: await readInteriorAssetDataUrl(asset.url, signal) };
+                })),
+                readBirdseyeGeometry(floorPlanId, floorPlan, currentRooms, currentPlanLayout, drawing, signal),
+            ]);
+            const references = [...guides, ...extraReferences];
+            const prompt = [
+                `生成整套住宅的彩色鸟瞰图。${style.trim() ? "设计方向：" + style.trim() + "。" : ""}`,
+                birdseyeProjectionPrompt,
+                furnitureReference && birdseyeFurnitureGuidePrompt,
+                "按图1的上、下、左、右摆放家具。通道和留空处保持空出，仅按明确的设计要求补配家具。沿墙转角的柜体保留原转折，柜面平整。",
+                !geometry && groups.length ? groups.join("\n") : "",
+                ...roles.map((role, i) => `图${guides.length + i + 1}：${role}。`),
+                geometry,
+                changes.length ? `逐房家具要求：\n${changes.join("\n")}` : "",
+                "家具按对应实物图还原款式，其余沿用全屋风格。以自然光表现真实材质和构造，省略柜体交叉线、门弧、尺寸和文字。",
+            ].filter(Boolean).join("\n");
+            const baseIndex = birdseyeCandidatesRef.current.length;
+            const archived: Record<string, string> = {};
+            for (let index = 0; index < count; index++) {
+                await assertBirdseyeCurrent(signal);
+                setWorkingDetail(`正在生成正向全屋鸟瞰（${index + 1}/${count}）…`);
+                const requestId = nanoid();
+                const requestStarted = performance.now();
+                const result = await imageGeneration.execute({ projectId, requestId, operation: "edit", prompt, settings: { model: imageConfig.model, quality: imageConfig.quality, size: imageConfig.size, background: imageConfig.background,
+                    ...(imageComplexity(imageConfig.model, imageSettings.complexity) ? { complexity: imageComplexity(imageConfig.model, imageSettings.complexity) } : {}) }, references, referenceDescriptionsIncluded: true }, signal);
+                const generationMs = Math.round(performance.now() - requestStarted);
+                const name = `全屋鸟瞰-候选-${baseIndex + index + 1}`;
+                pending = {
+                    id: requestId, floorPlanId, name, target: { kind: "birdseye" }, sourceAssetId: floorPlan.assetId, result,
+                    candidate: { inputKey, prompt, generationMs, model: imageConfig.model, complexity: imageComplexity(imageConfig.model, imageSettings.complexity), roomLayouts, sourceAssetIds: [floorPlan.assetId, ...extraIds],
+                        generationReferences: references.map(({ id, name }) => ({ assetId: id, label: name })) },
+                    archive: guides, archived,
+                };
+                setWorkingDetail("正在读取并保存全屋鸟瞰…");
+                await saveReceivedResult(pending, signal);
+                pending = undefined;
+            }
+        } catch (cause) {
+            if ((!controller.signal.aborted || pending) && isCurrentWorkflowProject()) {
+                setError(cause instanceof Error ? cause.message : "全屋鸟瞰生成失败", pending ? "wholeHomeSave" : undefined, interiorResultUrl(pending?.result), pending);
+                if (fromAssistant) throw new AssistantImageStepError(cause instanceof Error ? cause.message : "全屋鸟瞰生成失败", pending);
+            }
+            if (fromAssistant) throw cause;
+        } finally {
+            ownerSignal?.removeEventListener("abort", cancel);
+            if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); }
+        }
+    };
+    const generateWholeHome = async (fromAssistant = false, count = imageCount, ownerSignal?: AbortSignal) => {
+        ownerSignal?.throwIfAborted();
         const currentRooms = roomsRef.current;
         const currentAdoptedRooms = currentRooms.map((room) => ({ room, candidate: adoptedRoom(room) }));
         if (!imageGeneration || !floorPlan || !currentRooms.length || !currentAdoptedRooms.every(({ candidate }) => candidate) || (!fromAssistant && busy) || savingRefinement || controllerRef.current) { if (fromAssistant) throw new Error("请先确认户型，并采用所有房间方案后再生成全屋汇总。"); return; }
         const inputKey = wholeHomeKeyForRooms(currentRooms);
+        const assertWholeHomeCurrent = (signal: AbortSignal) => {
+            assertCurrentWorkflowProject(signal);
+            if (workflowStateRef.current.floorPlanId !== floorPlanId || wholeHomeKeyForRooms(roomsRef.current) !== inputKey) {
+                throw new Error("户型或已采用的房间方案已变化，请切回对应方案后再保存本次结果。");
+            }
+        };
         setBusy(true); setError("");
         const controller = new AbortController(); controllerRef.current = controller;
+        const cancel = () => controller.abort();
+        ownerSignal?.addEventListener("abort", cancel, { once: true });
+        let pending: PendingInteriorResult | undefined;
         const roomResults = currentAdoptedRooms.map(({ room, candidate }) => ({ room, candidate: candidate!, asset: findAsset(candidate!.assetId) })).filter((item): item is { room: Room; candidate: InteriorCandidate; asset: CanvasProjectAsset } => Boolean(item.asset));
         try {
             if (roomResults.length !== currentRooms.length) throw new Error("部分已采用房间效果图已不可用，请重新确认后再生成全屋汇总。");
-            const extraRefs = referenceAssetIds.map((id) => findAsset(id)).filter(Boolean) as CanvasProjectAsset[];
-            if (extraRefs.length !== referenceAssetIds.length) throw new Error("部分全屋参考图已不存在，请重新选择。");
+            setWorkingDetail("正在清理户型标注并准备鸟瞰汇总底稿…");
+            const styleReferenceIds = referenceAssetIds.filter((id) => id !== floorPlan.assetId);
+            const extraRefs = styleReferenceIds.map((id) => findAsset(id)).filter(Boolean) as CanvasProjectAsset[];
+            if (extraRefs.length !== styleReferenceIds.length) throw new Error("部分全屋参考图已不存在，请重新选择。");
             const inputAssets = [floorPlan, ...roomResults.map(({ asset }) => asset), ...extraRefs];
             const useRoomOverview = roomResults.length > 1;
-            const directAssets = useRoomOverview ? [floorPlan, ...extraRefs] : inputAssets;
-            const [dataUrls, roomOverview] = await Promise.all([
-                Promise.all(directAssets.map((asset) => readInteriorAssetDataUrl(asset.url, controller.signal))),
+            const directAssets = useRoomOverview ? extraRefs : inputAssets.slice(1);
+            const scan = workflowStateRef.current.wholeHomeLayoutScan;
+            const { marks, markedRooms, changes } = birdseyeFurnitureInputs(currentRooms, floorPlanId, floorPlan,
+                new Set(scan?.floorPlanId === floorPlanId ? scan.pendingRoomIds : []), projectCadDrawing, style);
+            const [{ reference: planGuide, planRect, furnitureReference }, roomAndStyleReferences, roomOverview] = await Promise.all([
+                createBirdseyePlanGuide(floorPlan.url, parsePixelSize(imageConfig.size) || parseAspectRatio(imageConfig.size), controller.signal, marks),
+                Promise.all(directAssets.map(async (asset, index) => ({
+                    id: asset.assetId,
+                    name: !useRoomOverview && index === 0 ? `${roomResults[0].room.name}已采用效果图` : `全屋外观参考 · ${asset.name}`,
+                    type: asset.mimeType, dataUrl: await readInteriorAssetDataUrl(asset.url, controller.signal),
+                }))),
                 useRoomOverview ? createWholeHomeRoomReference(roomResults.map(({ room, asset }) => ({ name: room.name, url: asset.url })), controller.signal) : undefined,
             ]);
             assertCurrentWorkflowProject(controller.signal);
+            const guides = furnitureReference ? [planGuide, furnitureReference] : [planGuide];
+            const roomImageNumber = guides.length + 1;
             const roomPrompt = roomResults.map(({ room, candidate }, index) => `${index + 1}. ${room.name}（${room.type}）：${candidate.designVariant ? `${candidate.designVariant.name}，${candidate.designVariant.style}` : (room.designPrompt ?? room.brief) || "延续全屋风格"}`).join("；");
-            const roomReferenceInstruction = roomOverview ? "第2张是已采用效果图总览。按每格标注的序号及房间名对应各区域，保留各房间的家具和材质特点，输出一张完整的轴测剖切鸟瞰图。" : "第2张是已采用的房间效果图。";
-            const prompt = `根据户型图和已经确认的各房间室内效果图，生成全屋鸟瞰汇总展示图。第1张是户型图。${roomReferenceInstruction}各房间设计要求：${roomPrompt}。其余图片是设计师选定的全屋参考素材。全屋设计方向：${style}。${floorPlanNote}房间效果图是主要设计结果，请尽量统一材质、色彩、光线和空间关系；含家具布置图时也参考其中家具所在房间及相对布局。输出用于方案展示的全屋鸟瞰图，不作为施工图，不保证精确尺寸、家具坐标或完整 CAD 还原，不要添加参考图中的标题、尺寸文字或蓝色定位标注。`;
-            const references = directAssets.map((asset, index) => ({ id: asset.assetId, name: index === 0 ? "户型图（自动判断是否含家具布置）" : !roomOverview && index === 1 ? `${roomResults[0].room.name}已采用效果图` : `全屋参考：${asset.name}`, type: asset.mimeType, dataUrl: dataUrls[index] }));
-            if (roomOverview) references.splice(1, 0, { id: "whole-home-room-overview", name: "已采用房间效果图总览", type: "image/jpeg", dataUrl: roomOverview });
+            const roomReferenceInstruction = roomOverview
+                ? `第${roomImageNumber}张是已采用效果图总览，按每格的序号和房间名对应各区域。`
+                : `第${roomImageNumber}张是「${roomResults[0].room.name}」已采用的效果图。`;
+            const prompt = [
+                "生成一张整套住宅的彩色正向鸟瞰汇总图。",
+                birdseyeProjectionPrompt,
+                furnitureReference && birdseyeFurnitureGuidePrompt,
+                roomReferenceInstruction + "沿用已采用方案的款式、材质、色彩和光线。墙体和门窗按第1张底稿。" + (furnitureReference ? "标号家具按图2落位，逐件款式以设计师填写的说明为准。" : "家具按底稿落位。"),
+                extraRefs.length ? `从第${roomImageNumber + 1}张起仅用于参考全屋外观。` : "",
+                `全屋设计方向：${style}。各房间设计要求：${roomPrompt}。`,
+                floorPlanNote,
+                describeBirdseyeRooms(currentRooms, floorPlanId, planRect, projectCadDrawing, markedRooms),
+                changes.join("\n"),
+                "成图去除参考图中的标题、尺寸线、视线扇形和定位标注。",
+            ].filter(Boolean).join("\n\n");
+            const overviewReference = roomOverview ? { id: "whole-home-room-overview", name: "已采用房间效果图总览", type: "image/jpeg", dataUrl: roomOverview } : undefined;
+            const archivedGuides = overviewReference ? [...guides, overviewReference] : guides;
+            const references = [...archivedGuides, ...roomAndStyleReferences];
             const baseIndex = wholeHomeCandidatesRef.current.length;
-            let overviewAssetId: string | undefined;
+            const archived: Record<string, string> = {};
             for (let index = 0; index < count; index++) {
+                assertWholeHomeCurrent(controller.signal);
                 setWorkingDetail(`正在生成全屋鸟瞰汇总（${index + 1}/${count}）…`);
-                const result = await imageGeneration.execute({ projectId, operation: "edit", prompt, settings: { model: imageConfig.model, quality: imageConfig.quality, size: imageConfig.size, background: imageConfig.background }, references }, controller.signal);
-                assertCurrentWorkflowProject(controller.signal);
-                if (roomOverview && !overviewAssetId) {
-                    const file = await readInteriorResultImage(roomOverview, `全屋鸟瞰汇总-候选-${baseIndex + 1}-房间总览.jpg`, controller.signal);
-                    const overview = await importImage(projectId, file, controller.signal);
-                    assertCurrentWorkflowProject(controller.signal);
-                    if (overview.projectId !== projectId || overview.kind !== "IMAGE") throw new Error("房间效果图总览保存结果无效。");
-                    overviewAssetId = overview.assetId;
-                    if (!imageAssetsRef.current.some((item) => item.assetId === overviewAssetId)) pendingAssetsRef.current.set(overviewAssetId, overview);
-                }
-                const asset = await appendGeneratedAsset(result.dataUrl, `全屋鸟瞰汇总-候选-${baseIndex + index + 1}.png`, floorPlan.assetId, prompt, controller.signal);
-                assertCurrentWorkflowProject(controller.signal);
-                const generationReferences = references.map(({ id, name }, position) => ({ assetId: (position === 1 ? overviewAssetId : undefined) ?? id, label: name }));
-                const sourceAssetIds = [...new Set([...inputAssets.map((item) => item.assetId), ...generationReferences.map((item) => item.assetId)])];
-                setWholeHomeCandidates((items) => [...items, { assetId: asset.assetId, inputKey, prompt, model: imageConfig.model, sourceAssetIds, generationReferences }]);
+                const requestId = nanoid();
+                const requestStarted = performance.now();
+                const result = await imageGeneration.execute({ projectId, requestId, operation: "edit", prompt, settings: { model: imageConfig.model, quality: imageConfig.quality, size: imageConfig.size, background: imageConfig.background,
+                    ...(imageComplexity(imageConfig.model, imageSettings.complexity) ? { complexity: imageComplexity(imageConfig.model, imageSettings.complexity) } : {}) }, references, referenceDescriptionsIncluded: true }, controller.signal);
+                const generationMs = Math.round(performance.now() - requestStarted);
+                const name = `全屋鸟瞰汇总-候选-${baseIndex + index + 1}`;
+                pending = {
+                    id: requestId, floorPlanId, name, target: { kind: "whole-home" }, sourceAssetId: floorPlan.assetId, result,
+                    candidate: { inputKey, prompt, generationMs, model: imageConfig.model, complexity: imageComplexity(imageConfig.model, imageSettings.complexity), sourceAssetIds: inputAssets.map(({ assetId }) => assetId),
+                        generationReferences: references.map(({ id, name }) => ({ assetId: id, label: name })) },
+                    archive: archivedGuides, archived,
+                };
+                setWorkingDetail("正在读取并保存全屋鸟瞰汇总…");
+                await saveReceivedResult(pending, controller.signal);
+                pending = undefined;
             }
-        } catch (cause) { if (!controller.signal.aborted && isCurrentWorkflowProject()) { setError(cause instanceof Error ? cause.message : "全屋鸟瞰汇总生成失败"); if (fromAssistant) throw cause; } }
-        finally { if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); } }
+        } catch (cause) {
+            if ((!controller.signal.aborted || pending) && isCurrentWorkflowProject()) {
+                setError(cause instanceof Error ? cause.message : "全屋鸟瞰汇总生成失败", pending ? "wholeHomeSave" : undefined, interiorResultUrl(pending?.result), pending);
+                if (fromAssistant) throw new AssistantImageStepError(cause instanceof Error ? cause.message : "全屋鸟瞰汇总生成失败", pending);
+            }
+            if (fromAssistant) throw cause;
+        }
+        finally {
+            ownerSignal?.removeEventListener("abort", cancel);
+            if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); }
+        }
     };
-    const ensureRoomLayout = async (room: Room, signal: AbortSignal, replaceFurniturePlan = false,
-        includePerspective = room.usePlanOnlyGeneration === false && room.usePerspectiveDraft !== false,
+    const ensureRoomLayout = async (room: Room, signal: AbortSignal, replaceFurniturePlan = false, includePerspective = false,
         cadInput?: {
             revision: string;
             assertCurrent: () => Promise<void>;
-            crop?: Pick<InteriorRoomLayoutRequest, "imageDataUrl" | "points" | "camera">;
-        }) => {
+            crop?: Pick<InteriorRoomLayoutRequest, "imageDataUrl" | "imageAspect" | "points" | "camera">;
+        }, showProgress = true) => {
         if (!floorPlan || !isRoomLocationValid(room.location, floorPlanId)) throw new Error("请先在当前户型图上设置房间位置，再识别家具与机位。");
-        const preserveFurniturePlan = !replaceFurniturePlan && room.furniturePlan !== undefined;
+        const preserveFurniturePlan = !room.furnitureNeedsReview && room.furniturePlan !== undefined
+            && (!replaceFurniturePlan || (room.furniturePlanSource === "manual" && !room.furnitureOmissions));
         const preservedFurniturePlan = preserveFurniturePlan && !roomFurniturePlanValidationError(room.furniturePlan) ? room.furniturePlan : undefined;
         const camera = getRoomCamera(room, floorPlanId);
         const usableCamera = camera && (camera.origin !== "ai" || isRoomCameraAxisAligned(camera)) ? camera : undefined;
         const cachedAnalysis = usableCamera && hasCurrentRoomLayout(room, floorPlanId) ? room.layoutAnalysis : undefined;
         if (!replaceFurniturePlan && cachedAnalysis?.landmarks && room.furniturePlan
-            && (!includePerspective || cachedAnalysis.perspectiveVersion === roomPerspectiveVersion)) return room;
-        const refreshLandmarks = !replaceFurniturePlan && cachedAnalysis && room.furniturePlan;
-        setWorkingDetail(refreshLandmarks && includePerspective ? `正在读取${room.name}的透视底稿结构…`
+            && (!includePerspective || cachedAnalysis.perspectiveVersion === roomPerspectiveVersion
+                && (cachedAnalysis.perspective?.boundaries.length || cachedAnalysis.perspective?.furniture.length))) return room;
+        const refreshLandmarks = preserveFurniturePlan && !replaceFurniturePlan && cachedAnalysis && room.furniturePlan;
+        if (showProgress) setWorkingDetail(includePerspective ? `正在读取${room.name}的平面轮廓，准备透视底稿…`
             : refreshLandmarks ? `正在补充${room.name}的机位说明…` : `正在分析${room.name}的家具布局和拍摄方向…`);
-        const imageDataUrl = cadInput?.crop?.imageDataUrl
-            ?? await createRoomLocationReference(floorPlan.url, room.location, signal, room.name, [], { preservePlanDetails: true, camera: usableCamera });
+        const cadCrop = cadInput?.crop;
+        const analysisCamera = cadInput ? camera : usableCamera;
+        const reference = cadCrop ?? await createRoomLayoutAnalysisReference(floorPlan.url, room.location, signal, analysisCamera);
+        const planReference = "toPlanPoint" in reference ? reference : undefined;
+        const designDirection = roomPromptRequirements(style, room);
         const result: InteriorRoomLayoutResult = await analyzeInteriorRoomLayout({
-            imageDataUrl, roomName: room.name, roomType: room.type, points: cadInput?.crop?.points ?? room.location.points,
-            camera: cadInput?.crop?.camera ?? (cadInput ? camera : usableCamera), includePerspective,
-            ...(cadInput?.crop ? { cadCrop: true } : {}),
-            ...(preservedFurniturePlan ? { furniturePlan: preservedFurniturePlan, preserveFurniturePlan: true } : {}),
-        }, signal).catch((cause) => {
+            imageDataUrl: reference.imageDataUrl, roomName: room.name, roomType: room.type,
+            designDirection,
+            imageAspect: reference.imageAspect,
+            ...(!cadCrop && planReference?.edgeSamples?.length ? { edgeSamples: planReference.edgeSamples } : {}),
+            points: cadCrop?.points ?? room.location.points.map((point) => planReference?.toReferencePoint(point) ?? point),
+            camera: cadCrop ? cadCrop.camera : analysisCamera && planReference ? {
+                ...analysisCamera, start: planReference.toReferencePoint(analysisCamera.start), end: planReference.toReferencePoint(analysisCamera.end),
+            } : analysisCamera,
+            ...(includePerspective ? { includePerspective: true } : {}),
+            ...(cadCrop ? { cadCrop: true } : { imageScope: "room-crop" as const }),
+            ...(preservedFurniturePlan && !includePerspective ? { furniturePlan: preservedFurniturePlan.map(({ category, count, relativePosition, orientation, appearance }) =>
+                ({ category, count, relativePosition, orientation, appearance })), preserveFurniturePlan: true } : {}),
+        }, signal).then((layout) => {
+            if (!planReference) return { ...layout, structureEdges: undefined, furniturePlan: layout.furniturePlan.map(({ symbol, ...item }) => item) };
+            // Correct fresh model geometry before reconciling it with the saved
+            // inventory. Locked items are restored during reconciliation.
+            if (room.location?.origin !== "cad") layout = planReference.refineFixtures(layout, {
+                preserveStructure: Boolean(room.layoutAnalysis?.openingEdits?.length),
+                chooseCamera: includePerspective && !analysisCamera && !room.camera && !room.layoutAnalysis?.camera
+                    && room.furniturePlan === undefined && !room.furnitureOmissions?.length && !room.furnitureNeedsReview
+                    ? chooseFirstRoomCamera : undefined,
+                frame: perspectiveFrame,
+            });
+            const transform = planReference.toPlanPoint;
+            const perspective = layout.perspective;
+            return { ...layout, structureEdges: layout.structureEdges?.map((edge) => ({ ...edge, from: transform(edge.from), to: transform(edge.to) })), furniturePlan: layout.furniturePlan.map((item) => item.symbol
+                ? { ...item, symbol: { ...item.symbol, footprint: item.symbol.footprint.map(transform) } } : item), camera: analysisCamera ?? {
+                ...layout.camera, start: transform(layout.camera.start), end: transform(layout.camera.end),
+            }, ...(perspective ? { perspective: {
+                ...(perspective.panelFaces?.length ? { panelFaces: perspective.panelFaces.map(({ from, to }) =>
+                    ({ from: transform(from), to: transform(to) })) } : {}),
+                boundaries: perspective.boundaries.map((edge) => ({ ...edge, from: transform(edge.from), to: transform(edge.to) })),
+                furniture: perspective.furniture.map((item) => ({ ...item, footprint: item.footprint.map(transform) })),
+            } } : {}) };
+        }).catch((cause) => {
             signal.throwIfAborted();
-            if (!refreshLandmarks || !usableCamera) throw cause;
-            return { camera: usableCamera, furniturePlan: refreshLandmarks, space: cachedAnalysis?.space || "", landmarks: cachedAnalysis?.landmarks || {} };
+            if (includePerspective || !refreshLandmarks || !usableCamera) throw cause;
+            return { camera: usableCamera, furniturePlan: refreshLandmarks, space: cachedAnalysis?.space || "", structureEdges: cachedAnalysis?.structureEdges, landmarks: cachedAnalysis?.landmarks || {} };
         });
         await cadInput?.assertCurrent();
         assertCurrentWorkflowProject(signal);
         const latest = roomsRef.current.find((item) => item.id === room.id);
-        if (workflowStateRef.current.floorPlanId !== floorPlanId || !latest || latest.name !== room.name || latest.type !== room.type || JSON.stringify(latest.location) !== JSON.stringify(room.location)
+        if (workflowStateRef.current.floorPlanId !== floorPlanId || !latest || latest.name !== room.name || latest.type !== room.type
+            || roomPromptRequirements(workflowStateRef.current.style, latest) !== designDirection || JSON.stringify(latest.location) !== JSON.stringify(room.location)
+            || JSON.stringify(latest.layoutAnalysis?.camera) !== JSON.stringify(room.layoutAnalysis?.camera)
+            || JSON.stringify(latest.layoutAnalysis?.openingEdits) !== JSON.stringify(room.layoutAnalysis?.openingEdits)
             || JSON.stringify(latest.camera) !== JSON.stringify(room.camera) || latest.furniturePlanSource !== room.furniturePlanSource || JSON.stringify(latest.furniturePlan) !== JSON.stringify(room.furniturePlan)) {
             throw new Error("房间或户型位置已变化，已丢弃旧的家具分析，请重试。");
         }
+        const keepInventory = preserveFurniturePlan && !includePerspective;
+        const furniturePlan = keepInventory ? room.furniturePlan : reconcileFurnitureInventory(room, result.furniturePlan, preserveFurniturePlan);
+        const openingEdits = !cadCrop && sameRoomGeometry(room, floorPlanId) ? room.layoutAnalysis?.openingEdits : undefined;
+        const perspective = result.perspective && openingEdits?.length ? { ...result.perspective,
+            boundaries: applyOpeningEdits(result.perspective.boundaries, openingEdits)! } : result.perspective;
         const analysis = {
-            furniturePlan: preserveFurniturePlan ? room.furniturePlan : result.furniturePlan,
-            furniturePlanSource: preserveFurniturePlan ? room.furniturePlanSource || "ai" as const : "ai" as const,
+            furniturePlan,
+            furnitureNeedsReview: undefined,
+            furniturePlanSource: room.furniturePlanSource === "manual" ? "manual" as const : "ai" as const,
             layoutAnalysis: {
-                ...(refreshLandmarks ? cachedAnalysis : undefined),
+                ...(cachedAnalysis?.views ? { views: cachedAnalysis.views } : {}),
+                appearanceRequirements: keepInventory ? room.layoutAnalysis?.appearanceRequirements : designDirection,
                 floorPlanId, roomName: room.name, roomType: room.type, points: room.location.points, camera: result.camera,
                 ...(cadInput ? { cadRevision: cadInput.revision, camera } : {}),
-                space: refreshLandmarks ? cachedAnalysis?.space : result.space,
-                landmarks: result.landmarks,
-                perspective: includePerspective ? result.perspective : undefined,
-                perspectiveVersion: includePerspective ? result.perspectiveVersion : undefined,
+                space: openingEdits?.length ? undefined : result.space,
+                structureEdges: applyOpeningEdits(result.structureEdges, openingEdits), openingEdits,
+                landmarks: openingEdits?.length ? undefined : result.landmarks,
+                ...(includePerspective && result.perspectiveVersion === roomPerspectiveVersion
+                    ? { perspective, perspectiveVersion: result.perspectiveVersion } : {}),
             },
         };
         setRooms((items) => items.map((item) => item.id === room.id ? { ...item, ...analysis } : item));
         return { ...latest, ...analysis };
+    };
+    const prepareWholeHomeLayout = async (plan: CanvasProjectAsset, drawing: ProjectCadDrawing | undefined, signal: AbortSignal, manual: boolean) => {
+        const planId = plan.assetId;
+        const saved = workflowStateRef.current.wholeHomeLayoutScan;
+        const previousScan = saved?.floorPlanId === planId ? saved : undefined;
+        const before = roomsForCadDrawing(drawing, planId).filter(roomReady);
+        const pendingIds = new Set(previousScan?.pendingRoomIds?.filter((id) => before.some((room) => room.id === id)));
+        const refresh = manual && Boolean(previousScan && !pendingIds.size && !previousScan.unlocatedNames.length && before.length
+            && before.every((room) => hasReusableWholeHomeRoomLayout(room, planId, drawing)));
+        let firstError = "";
+        if (!previousScan || manual && previousScan.unlocatedNames.length) {
+            try {
+                const suggestions = await readRoomSuggestions(plan, drawing, signal);
+                const current = roomsForCadDrawing(drawing, planId);
+                const { rooms: merged, unlocatedNames } = mergeWholeHomeRoomLocations(storedRoomsRef.current, current, suggestions, planId);
+                setRooms(merged);
+                const scan = { floorPlanId: planId, unlocatedNames };
+                workflowStateRef.current = { ...workflowStateRef.current, rooms: merged, wholeHomeLayoutScan: scan };
+                setWholeHomeLayoutScan(scan);
+            } catch (cause) {
+                assertCurrentWorkflowProject(signal);
+                if (workflowStateRef.current.floorPlanId !== planId) throw cause;
+                firstError = cause instanceof Error ? cause.message : "未完成全屋房间识别。";
+            }
+        }
+        const targetRooms = roomsForCadDrawing(drawing, planId).filter((room) => roomReady(room)
+            && (pendingIds.has(room.id) || refresh && !firstError || !hasReusableWholeHomeRoomLayout(room, planId, drawing)));
+        const remaining = new Set(targetRooms.map((room) => room.id));
+        const saveRemaining = () => {
+            const current = workflowStateRef.current;
+            if (current.floorPlanId !== planId || current.wholeHomeLayoutScan?.floorPlanId !== planId) return;
+            const scan = { ...current.wholeHomeLayoutScan, pendingRoomIds: [...remaining] };
+            workflowStateRef.current = { ...current, wholeHomeLayoutScan: scan };
+            setWholeHomeLayoutScan(scan);
+        };
+        saveRemaining();
+        const batchSize = 3;
+        let completed = 0;
+        let failed = 0;
+        for (let index = 0; index < targetRooms.length; index += batchSize) {
+            assertCurrentWorkflowProject(signal);
+            setWorkingDetail(`正在识别各房间的结构和家具 · ${completed}/${targetRooms.length}`);
+            await Promise.all(targetRooms.slice(index, index + batchSize).map(async (room) => {
+                try {
+                    const includePerspective = !room.useFloorPlanLayout && room.location?.origin !== "cad"
+                        && roomPerspectiveEnabled(room, floorPlanId, false);
+                    const perspectiveOnly = includePerspective && needsPerspectiveOnlyRefresh(room, planId);
+                    await ensureRoomLayout(room, signal, !perspectiveOnly, includePerspective, undefined, false);
+                    remaining.delete(room.id);
+                    saveRemaining();
+                }
+                catch (cause) {
+                    failed++;
+                    firstError ||= cause instanceof Error ? cause.message : `未完成${room.name}的布局识别。`;
+                }
+                completed++;
+                if (!signal.aborted && isCurrentWorkflowProject()) {
+                    setWorkingDetail(`正在识别各房间的结构和家具 · ${completed}/${targetRooms.length}`);
+                }
+            }));
+        }
+        assertCurrentWorkflowProject(signal);
+        if (workflowStateRef.current.floorPlanId !== planId) throw new Error("户型图已切换，请重新识别。");
+        const pendingOutlines = outlineRetry.current?.cache.incomplete;
+        setWholeHomeLayoutNotice([failed ? `${failed} 个房间的布局待补识别。` : "", firstError,
+            pendingOutlines?.length ? `轮廓待复核：${pendingOutlines.join("、")}。可再次识别房间。` : ""].filter(Boolean).join(" "));
+    };
+    const identifyWholeHomeLayout = async () => {
+        if (!floorPlan || busy || controllerRef.current || savingRefinement) return;
+        const controller = new AbortController();
+        controllerRef.current = controller;
+        setBusy(true); setError(""); setWholeHomeLayoutNotice("");
+        try {
+            const drawing = await loadProjectCadDrawing(projectId);
+            assertCurrentWorkflowProject(controller.signal);
+            if (drawing?.revision !== projectCadDrawing?.revision) setStoredCad({ projectId, drawing });
+            await prepareWholeHomeLayout(floorPlan, drawing, controller.signal, true);
+        } catch (cause) {
+            if (!controller.signal.aborted && isCurrentWorkflowProject()) setError(cause instanceof Error ? cause.message : "全屋布局识别失败，请重试。", "roomLayout");
+        } finally {
+            if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); }
+        }
     };
     const identifyRoomPrompt = async (room: Room) => {
         if (busy || controllerRef.current || !roomReady(room)) return;
@@ -914,8 +1729,10 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         controllerRef.current = controller;
         setBusy(true); setError("");
         try {
-            await ensureRoomLayout(room, controller.signal, true);
+            const wantsPerspective = manualRoomConditions(room, projectCadDrawing).kinds.includes("perspective");
+            await ensureRoomLayout(room, controller.signal, true, wantsPerspective);
             setFurnitureMatchPreview(undefined);
+            attemptedRoomPreparation.current = undefined;
             setRoomGenerationPreview(undefined);
         } catch (cause) {
             if (!controller.signal.aborted && isCurrentWorkflowProject()) setError(cause instanceof Error ? cause.message : "房间布局识别失败，请重试。", "roomLayout");
@@ -923,13 +1740,14 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         finally { if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); } }
     };
     const matchRoomFurniture = async (
-        room: Room, locationReference: string, selected: InteriorFurnitureReference[],
-        pictures: Array<{ asset: CanvasProjectAsset; dataUrl: string }>, requirements: string, useAiMatching: boolean, signal: AbortSignal,
+        room: Room, locationReference: string | undefined, selected: InteriorFurnitureReference[],
+        pictures: Array<{ asset: CanvasProjectAsset; dataUrl: string }>, requirements: string, useAiMatching: boolean, signal: AbortSignal, includeCatalogMatches: boolean,
     ): Promise<{ items: RoomFurnitureMatch[]; error?: string; catalogUnavailable?: boolean }> => {
         const pictureById = new Map(pictures.map((picture) => [picture.asset.assetId, picture]));
         const selectedById = new Map(selected.map((item) => [item.assetId, item]));
         const items: RoomFurnitureMatch[] = (room.furniturePlan || []).map(({ reference, ...item }) => {
             if (reference === null) return { ...item, issue: "已设为不使用商品图" };
+            if (!reference && !item.edited && item.category === "矩形家具（用途待核）") return { ...item, issue: "按图面占地保留，品类待核" };
             if (!reference) return item;
             const name = pictureById.get(reference.assetId)?.asset.name;
             const product = selectedById.get(reference.assetId);
@@ -995,7 +1813,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             }) && matchingImages.every(({ products }) => products.every(({ slots }) => slots?.length === 1))
                 && matchingImages.length === pending.length;
             try {
-                const matches = await requestFurnitureMatches({ requirements, ...(appearanceOnly ? {} : { floorPlan: locationReference }), furniture: pending, images: matchingImages }, signal);
+                const matches = await requestFurnitureMatches({ requirements, ...(appearanceOnly || !locationReference ? {} : { floorPlan: locationReference }), furniture: pending, images: matchingImages }, signal);
                 for (const match of matches) {
                     const picture = match.id && pictureById.get(match.id);
                     if (picture && match.status === "matched") {
@@ -1013,7 +1831,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         }
 
         const missing = furniture.filter(({ slot }) => !items[slot].reference && !items[slot].issue);
-        if (!missing.length || error) return { items, error };
+        if (!missing.length || error || !includeCatalogMatches) return { items, error };
         setWorkingDetail("正在从家具库查找缺少的参考图…");
         let catalogUnavailable = false;
         try {
@@ -1074,216 +1892,92 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         }
         return { items, catalogUnavailable };
     };
-    const generateRoom = async (room: Room, fromAssistant = false, assistantPrompt?: string, execution?: { variant?: InteriorAssistantRoomVariant; signal?: AbortSignal; previewOnly?: boolean; expectedPreview?: RoomGenerationPreview }) => {
-        const previewOnly = execution?.previewOnly;
-        if ((!imageGeneration && !previewOnly) || !floorPlan || (!fromAssistant && busy) || savingRefinement || controllerRef.current) {
+    const generateRoom = async (room: Room, fromAssistant = false, assistantPrompt?: string, execution?: {
+        variant?: InteriorAssistantRoomVariant; signal?: AbortSignal; automatic?: boolean;
+        variantProducts?: ReadonlyMap<string, FurnitureCatalogItem>;
+        reviewed?: { input: RoomGenerationPreview; prompt: string };
+    }) => {
+        const reviewed = execution?.reviewed;
+        if ((!imageGeneration && (fromAssistant || reviewed)) || !floorPlan || (!fromAssistant && busy) || savingRefinement || controllerRef.current) {
             if (fromAssistant) throw new Error("当前没有可用的生图服务、户型图，或工作流正忙。");
             return;
         }
         setBusy(true);
         setError("");
-        setWorkingDetail("正在准备用于生图的户型和参考图…");
-        if (previewOnly) {
-            setRoomGenerationPreview(undefined);
-        }
+        setWorkingDetail("正在准备生图参考图…");
         const controller = new AbortController();
         controllerRef.current = controller;
         const { signal } = controller;
         let furnitureMatchFailed = false;
-        const planOnly = !fromAssistant && room.usePlanOnlyGeneration !== false;
-        const useAiMatching = !planOnly && (fromAssistant || room.useAiFurnitureMatching === true);
         let analyzingLayout = false;
         let imageStage: "生图" | "保存候选" | undefined;
         let imageRequestId: string | undefined;
         let remoteResultUrl: string | undefined;
+        let pendingResult: PendingInteriorResult | undefined;
         const abort = () => controller.abort();
         execution?.signal?.addEventListener("abort", abort, { once: true });
+        const submit = async (input: RoomGenerationPreview, prompt: string) => {
+            if (!imageGeneration) return;
+            if (input.projectId !== projectId || input.roomId !== room.id || !prompt.trim()) throw new Error("请选择当前房间并填写生图提示词。");
+            const { settings, references, count, camera, inputKey, furnitureMatches, geometryEvidence } = input;
+            const sourceId = input.birdseyeOnly ? input.birdseyeAssetId! : floorPlan.assetId;
+            const archived: Record<string, string> = {};
+            const archive = new Set(input.archiveReferenceIds);
+            const baseIndex = roomsRef.current.find(({ id }) => id === room.id)?.candidates?.length || 0;
+            for (let index = 0; index < count; index++) {
+                imageStage = undefined;
+                imageRequestId = undefined;
+                remoteResultUrl = undefined;
+                await input.assertCurrent(signal);
+                const sources = getAvailableIds();
+                if (input.sourceAssetIds.some((id) => !sources.has(id))) throw new Error("部分参考素材已不可用，请重新准备生图输入。");
+                imageStage = "生图";
+                imageRequestId = nanoid();
+                setWorkingDetail(`正在生成${room.name}${input.designVariant ? ` · ${input.designVariant.name}` : ""}效果图（${index + 1}/${count}） · 请求编号 ${imageRequestId}`);
+                const requestStarted = performance.now();
+                const result = await imageGeneration.execute({ projectId, requestId: imageRequestId, operation: references.length ? "edit" : "generate", prompt, settings,
+                    references, referenceDescriptionsIncluded: true }, signal);
+                const generationMs = Math.round(performance.now() - requestStarted);
+                imageStage = "保存候选";
+                remoteResultUrl = interiorResultUrl(result);
+                setWorkingDetail(`正在读取返回的图片并保存${room.name}候选…`);
+                const suffix = input.birdseyeOnly ? "-仅鸟瞰" : input.designVariant ? `-${input.designVariant.name}` : "";
+                const candidateName = `${room.name}${suffix}-候选-${baseIndex + index + 1}`;
+                pendingResult = {
+                    id: imageRequestId, floorPlanId, name: candidateName, target: { kind: "room", roomId: room.id }, sourceAssetId: sourceId, result,
+                    candidate: {
+                        inputKey, prompt, generationMs, model: settings.model, complexity: settings.complexity, camera, sourceAssetIds: input.sourceAssetIds,
+                        ...(input.perspectiveRenderMs !== undefined ? { perspectiveRenderMs: input.perspectiveRenderMs } : {}),
+                        ...(input.cameraReferenceAssetId ? { cameraReferenceAssetId: input.cameraReferenceAssetId } : {}),
+                        generationReferences: references.map(({ id, name }) => ({ assetId: id, label: name })),
+                        ...(input.layoutAnalysisTimedOut ? { layoutAnalysisTimedOut: true } : {}),
+                        ...(geometryEvidence ? { geometryEvidence } : {}),
+                        ...(furnitureMatches.length ? { furnitureMatches } : {}),
+                        ...(input.designVariant ? { designVariant: input.designVariant } : {}),
+                    },
+                    archive: references.filter(({ id }) => archive.has(id)), archived,
+                };
+                await saveReceivedResult(pendingResult, signal);
+                pendingResult = undefined;
+            }
+            return input.layoutAnalysisTimedOut;
+        };
+        const publish = async (input: RoomGenerationPreview, layoutRoom: Room) => {
+            const currentRoom = roomsRef.current.find(({ id }) => id === activeRoomIdRef.current) || roomsRef.current[0];
+            if (input.key && stageRef.current === 4 && currentRoom?.id === room.id) setRoomGenerationPreview(input);
+            if (!fromAssistant) return;
+            if (input.perspectiveUnavailable) throw new Error(input.perspectiveNotice || "未取得已选中的透视底稿，请重新准备参考图。");
+            return submit({ ...input, count: 1 }, input.key ? effectiveRoomPrompt(layoutRoom, input.prompt, assistantPrompt) : input.prompt);
+        };
         try {
             execution?.signal?.throwIfAborted();
+            if (reviewed) return await submit(reviewed.input, reviewed.prompt);
             if (!room.name.trim() || !room.type.trim()) throw new Error("请先填写房间名称和类型，再生成效果图。");
             if (!isRoomLocationValid(room.location, floorPlan.assetId)) throw new Error("请先在当前户型图上设置这个房间的位置，再生成效果图。");
             const variant = execution?.variant;
-            const expected = execution?.expectedPreview;
-            const planRevision = getPlanRevision(room);
-            const planEntities = planRevision ? getPlanEntities(room) : [];
-            if (room.useFloorPlanLayout && !planEntities.length) throw new Error("当前房间没有可用的 2D 布置。请完善布置，或关闭“使用 2D 平面布置生图”。");
-            const usePerspectiveDraft = !planOnly && (Boolean(planRevision) || room.usePerspectiveDraft !== false);
-            const planUnit = scaleOf(currentPlanLayout?.calibration) ?? 1;
-            const drawing = await loadProjectCadDrawing(projectId);
-            assertCurrentWorkflowProject(signal);
-            const boundaryKey = (boundaries: Map<string, RoomLocation>) => JSON.stringify([...boundaries].sort(([a], [b]) => a.localeCompare(b)));
-            const currentBoundaryKey = boundaryKey(cadRoomBoundaries(drawing, floorPlanId));
-            if (drawing?.revision !== projectCadDrawing?.revision) setStoredCad({ projectId, drawing });
-            if (boundaryKey(cadBoundariesRef.current) !== currentBoundaryKey) throw new Error("CAD 房间边界已更新，请重新核对生图输入。");
-            const cadRevision = roomCadRevision(drawing, room, floorPlanId);
-            const cadRoomLinks = cadRevision ? drawing?.roomLinks?.filter(({ roomId }) => roomId === room.id) : undefined;
-            const cadProductIds = cadFurnitureProductIds(planOnly ? undefined : cadRoomLinks);
-            const cadProducts = new Map(drawing?.furnitureProducts?.filter(({ catalogId }) => cadProductIds.has(catalogId))
-                .map((product) => [cadFurnitureReferenceId(product.catalogId), product] as const));
-            if (cadProducts.size !== cadProductIds.size) throw new Error("已绑定的 CAD 家具缺少商品图，请在 CAD 工作台重新绑定。");
-            if (expected && expected.cadRevision !== cadRevision) throw new Error("项目 CAD 图纸已更新，请重新核对生图输入。");
-            const assertCadCurrent = async () => {
-                const current = await loadProjectCadDrawing(projectId);
-                assertCurrentWorkflowProject(signal);
-                if (current?.revision !== drawing?.revision
-                    && (roomCadRevision(current, room, floorPlanId) !== cadRevision || boundaryKey(cadRoomBoundaries(current, floorPlanId)) !== currentBoundaryKey)) {
-                    setStoredCad({ projectId, drawing: current });
-                    throw new Error("项目 CAD 图纸已更新，请重新核对生图输入。");
-                }
-            };
-            let cadNotice: string | undefined;
-            if (cadRevision) setWorkingDetail(`正在读取${room.name}的 CAD 图元…`);
-            const cadStructure = drawing && cadRoomLinks?.length ? await import("./cad-room-structure")
-                .then(async ({ readCadRoomStructure }) => {
-                    try {
-                        return await readCadRoomStructure(drawing, room.id, room.location!, floorPlan, signal);
-                    } catch (cause) {
-                        signal.throwIfAborted();
-                        cadNotice = cause instanceof Error ? cause.message : "无法读取 CAD 房间结构。";
-                        const furnitureLinks = cadRoomLinks?.filter(({ role }) => role === "furniture");
-                        if (planOnly && furnitureLinks?.length) {
-                            const structureLinks = cadRoomLinks?.filter(({ role }) => role !== "furniture");
-                            if (structureLinks?.some(({ role }) => role === "wall")) {
-                                try {
-                                    return await readCadRoomStructure({ ...drawing, roomLinks: structureLinks }, room.id, room.location!, floorPlan, signal);
-                                } catch {
-                                    signal.throwIfAborted();
-                                }
-                            }
-                        }
-                        if (!furnitureLinks?.length || (!planOnly && !cadProductIds.size)) return undefined;
-                        return readCadRoomStructure({ ...drawing, roomLinks: furnitureLinks }, room.id, room.location!, floorPlan, signal).catch((error: unknown) => {
-                            signal.throwIfAborted();
-                            if (planOnly) return undefined;
-                            throw new Error(`无法使用已绑定商品的 CAD 家具，请核对图元和房间范围。${error instanceof Error ? error.message : ""}`);
-                        });
-                    }
-                }) : undefined;
-            const knownCamera = getRoomCamera(room, floorPlanId);
-            const cadLinework = planOnly && drawing && cadRevision ? await import("./cad-room-linework")
-                .then(({ readCadRoomLinework }) => readCadRoomLinework(drawing, room.location!, floorPlan, signal, knownCamera))
-                .catch((cause: unknown) => {
-                    signal.throwIfAborted();
-                    cadNotice = [cadNotice, cause instanceof Error ? cause.message : "无法读取 CAD 局部线稿。"].filter(Boolean).join(" ");
-                    return undefined;
-                }) : undefined;
-            if (planOnly && drawing && !planRevision && !cadRevision) {
-                cadNotice = drawing.floorPlanCrop && !drawing.adoptedFromRevision
-                    ? "CAD 圈选范围已保存，当前画布还未采用。请先采用 CAD 户型，或将图纸配准到当前底图。"
-                    : "当前底图缺少与项目 CAD 图纸的配准关系。";
-            }
-            const hasCadFurniture = Boolean(cadStructure?.layout.entities.some(({ kind }) => kind === "furniture"));
-            const hasCadWalls = Boolean(cadStructure?.layout.entities.some(({ kind }) => kind === "wall"));
-            const cadFurnitureOnly = hasCadFurniture && !hasCadWalls;
-            let layoutAnalysisTimedOut = expected?.layoutAnalysisTimedOut === true;
-            let layoutRecognitionNotice = expected?.layoutRecognitionNotice;
-            analyzingLayout = true;
-            const hasDesignInputs = hasCadFurniture || room.furniturePlan !== undefined || Boolean(room.designPrompt?.trim());
-            const reuseManualLayout = !fromAssistant && (planOnly || Boolean(expected)
-                || hasDesignInputs && (!usePerspectiveDraft || (hasCurrentRoomLayout(room, floorPlanId)
-                    && room.layoutAnalysis?.perspectiveVersion === roomPerspectiveVersion)));
-            let layoutRoom = layoutAnalysisTimedOut || (knownCamera && (planRevision || cadRoomLinks?.length && hasDesignInputs || reuseManualLayout)) ? room
-                : await ensureRoomLayout(room, signal, false, !planRevision && !cadRoomLinks?.length && usePerspectiveDraft && !expected?.perspectiveUnavailable).catch((cause: unknown) => {
-                assertCurrentWorkflowProject(signal);
-                if (!(cause instanceof InteriorRoomLayoutTimeout) || !knownCamera
-                    || (knownCamera.origin === "ai" && !isRoomCameraAxisAligned(knownCamera))
-                    || (room.furniturePlan && roomFurniturePlanValidationError(room.furniturePlan))) throw cause;
-                layoutAnalysisTimedOut = true;
-                return room;
-            });
-            analyzingLayout = false;
-            const camera = getRoomCamera(layoutRoom, floorPlanId);
-            if (!camera) throw new Error("没有可用的拍摄方向，请在户型图上画箭头后重试。");
-            let cadReferenceImage: string | undefined;
-            const isStaleCadAnalysis = (analyzedRoom: Room) => analyzedRoom.layoutAnalysis?.cadRevision !== undefined
-                && analyzedRoom.layoutAnalysis.cadRevision !== cadRevision;
-            const staleFurniture = layoutRoom.furniturePlanSource === "ai" && isStaleCadAnalysis(layoutRoom);
-            const missingCadFurniture = cadLinework && !hasCadFurniture && !cadLinework.furniture.length
-                && (layoutRoom.furniturePlan === undefined || staleFurniture);
-            if (missingCadFurniture && drawing?.floorPlanCrop?.sourceHandles) {
-                layoutRecognitionNotice = "本版 CAD 暂无可确认的家具条目，本次按局部线稿处理。可在 CAD 中关联家具图元后再生成。";
-            }
-            if (!expected && cadLinework && cadRevision && missingCadFurniture && !drawing?.floorPlanCrop?.sourceHandles) {
-                const croppedCamera = {
-                    ...camera,
-                    start: cadLinework.toReferencePoint(camera.start),
-                    end: cadLinework.toReferencePoint(camera.end),
-                };
-                const withinCrop = isRoomCameraValid(croppedCamera);
-                const analysisSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-                try {
-                    if (withinCrop) cadReferenceImage = cadLinework.createReference(camera);
-                    layoutRoom = await ensureRoomLayout(layoutRoom, analysisSignal, true, false, {
-                        crop: cadReferenceImage ? {
-                            imageDataUrl: cadReferenceImage,
-                            points: room.location.points.map(cadLinework.toReferencePoint),
-                            camera: croppedCamera,
-                        } : undefined,
-                        revision: cadRevision,
-                        assertCurrent: assertCadCurrent,
-                    });
-                } catch {
-                    signal.throwIfAborted();
-                    await assertCadCurrent();
-                    layoutRecognitionNotice = analysisSignal.aborted
-                        ? "家具识别超过 30 秒，本次按平面参考图生成。"
-                        : "家具识别未完成，本次按平面参考图生成。";
-                }
-            }
-            const furniturePlan = layoutRoom.furniturePlanSource === "ai" && isStaleCadAnalysis(layoutRoom) ? undefined : layoutRoom.furniturePlan;
-            const hasStructuredFurniture = Boolean(planRevision || hasCadFurniture || cadLinework?.furniture.length);
-            const flatFurniture = planOnly && !hasStructuredFurniture ? furniturePlan : undefined;
-            const flatFurnitureText = roomFurniturePlanText(flatFurniture);
-            const flatSpace = planOnly && !cadLinework && !hasCadWalls && !planRevision && hasCurrentRoomLayout(layoutRoom, floorPlanId)
-                && !isStaleCadAnalysis(layoutRoom) ? layoutRoom.layoutAnalysis?.space : undefined;
-            const landmarks = layoutAnalysisTimedOut || planRevision || cadStructure ? undefined : layoutRoom.layoutAnalysis?.landmarks;
-            const inputKey = roomKey(layoutRoom, referenceAssetIds, currentPlanLayout, cadRevision ?? null);
-            const annotations = getFloorPlanAnnotations(roomsRef.current, floorPlanId).filter(({ id }) => id !== room.id);
-            const annotationKey = JSON.stringify(annotations);
-            const assertRoomCurrent = () => {
-                assertCurrentWorkflowProject(signal);
-                const latest = roomsRef.current.find((item) => item.id === room.id);
-                const current = workflowStateRef.current;
-                const latestLayout = current.floorPlanLayouts?.find((layout) => layout.floorPlanId === current.floorPlanId);
-                if (!latest || current.floorPlanId !== floorPlanId || current.style !== style
-                    || Boolean(latest.useFloorPlanLayout) !== Boolean(room.useFloorPlanLayout)
-                    || (!fromAssistant && (latest.usePlanOnlyGeneration !== false) !== planOnly)
-                    || (!planOnly && !fromAssistant && Boolean(latest.useAiFurnitureMatching) !== useAiMatching)
-                    || (!planOnly && !planRevision && (latest.usePerspectiveDraft !== false) !== usePerspectiveDraft)
-                    || roomKey(latest, current.referenceAssetIds ?? [], latestLayout, cadRevision ?? null) !== inputKey
-                    || JSON.stringify(getFloorPlanAnnotations(roomsRef.current, floorPlanId).filter(({ id }) => id !== room.id)) !== annotationKey) {
-                    throw new Error("房间设计条件已变化，已停止后续生成，请重新发起。");
-                }
-            };
-            const selectedFurniture: InteriorFurnitureReference[] = [];
-            for (const catalogId of variant?.catalogIds || []) {
-                const item = furnitureSearchResultsForRequestRef.current.get(room.id)?.get(catalogId);
-                if (!item) throw new Error(`方案“${variant!.name}”引用了尚未为本房间检索到的家具 ${catalogId}，未开始生图。`);
-            }
-            for (const catalogId of variant?.catalogIds || []) {
-                const { reference } = await importFurnitureItem(furnitureSearchResultsForRequestRef.current.get(room.id)!.get(catalogId)!, controller.signal);
-                selectedFurniture.push(reference);
-            }
-            const lockedIds = new Set(layoutRoom.furniturePlan?.flatMap(({ reference }) => reference ? [reference.assetId] : []));
-            const projectFurniture = projectFurnitureReferences(roomsRef.current);
-            const roomReferenceIds = variant ? room.referenceAssetIds.filter((id) => lockedIds.has(id) || !room.furnitureReferences?.some((item) => item.assetId === id)) : room.referenceAssetIds;
-            const selectedIds = planOnly ? [] : [...new Set([...roomReferenceIds, ...selectedFurniture.map((item) => item.assetId)])].filter((id) => id !== floorPlan.assetId);
-            const count = fromAssistant ? 1 : imageCount;
-            if (expected && (expected.annotationKey !== annotationKey || expected.count !== count || expected.planOnly !== planOnly
-                || expected.usePerspectiveDraft !== usePerspectiveDraft || expected.planRevision !== planRevision)) {
-                throw new Error("户型标注或生图设置已变化，请重新核对生图输入。");
-            }
-            const reviewedDataById = expected ? new Map(expected.references.map(({ id, url }) => [id, url])) : undefined;
-            const locationReferenceId = `room-location-${room.id}`;
-            const floorPlanReferenceId = `room-floor-plan-${room.id}`;
-            const perspectiveReferenceId = `room-perspective-${room.id}`;
-            const layoutReferenceId = `room-layout-${room.id}`;
-            const perspective = !layoutAnalysisTimedOut && layoutRoom.layoutAnalysis?.perspectiveVersion === roomPerspectiveVersion ? layoutRoom.layoutAnalysis.perspective : undefined;
             const readProjectPicture = async (id: string) => {
                 const asset = findAsset(id);
                 if (!asset) throw new Error("部分设计参考图已不存在，请重新选择后生成。");
-                const reviewed = reviewedDataById?.get(id);
-                if (reviewed) return { asset, dataUrl: reviewed };
                 try {
                     const dataUrl = asset.url.startsWith("blob:")
                         ? await readInteriorBlobDataUrl(await readAssetContent(projectId, id, signal), signal)
@@ -1299,6 +1993,387 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     throw new Error(`无法读取参考图「${asset.name}」，请在项目素材中检查这张图片。`, { cause });
                 }
             };
+            const readAdoptedBirdseye = async (id: string) => {
+                const { asset, dataUrl } = await readProjectPicture(id);
+                const crop = roomBirdseyeCrop(room, id);
+                const source = crop ? await cropDataUrl(dataUrl, crop) : dataUrl;
+                signal.throwIfAborted();
+                const name = crop ? `已采用鸟瞰的局部 · ${room.name} · 布置与外观` : `已采用的全屋鸟瞰 · 布置与外观 · ${asset.name}`;
+                const { upload } = await readFloorPlanUpload(source, signal, 1600);
+                return { id, name, dataUrl: await readInteriorBlobDataUrl(upload, signal), type: upload.type || asset.mimeType };
+            };
+            const drawing = await loadProjectCadDrawing(projectId);
+            assertCurrentWorkflowProject(signal);
+            if (drawing?.revision !== projectCadDrawing?.revision) setStoredCad({ projectId, drawing });
+            const manual = variant ? undefined : manualRoomConditions(room, drawing);
+            const cached = roomGenerationPreview;
+            if (fromAssistant && manual && cached?.projectId === projectId && cached.roomId === room.id && cached.key === manual.key
+                && !cached.perspectiveUnavailable && cached.sourceAssetIds.every((id) => getAvailableIds().has(id))) {
+                return await publish({ ...cached, settings: { ...cached.settings, model: imageConfig.model,
+                    quality: imageConfig.quality, background: imageConfig.background, complexity: imageComplexity(imageConfig.model, imageSettings.complexity) } }, room);
+            }
+            if (manual?.kinds.includes("birdseye") && !manual.overviewId) throw new Error("请先采用全屋鸟瞰，或移除本房间选用的鸟瞰参考。");
+            const usesLocalPlan = !manual || manual.kinds.includes("local-plan");
+            const usesFullPlan = !manual || manual.kinds.includes("full-plan");
+            const usesPerspective = manual?.kinds.includes("perspective");
+            const explicitPerspective = room.generationReferenceKinds !== undefined ? room.generationReferenceKinds.includes("perspective") : room.usePerspectiveDraft === true;
+            const localPreparationOnly = execution?.automatic && !(usesPerspective && explicitPerspective);
+            const planOnly = Boolean(manual && !manual.assetIds.length);
+            const useAiMatching = Boolean(variant || usesLocalPlan && manual?.assetIds.length && room.useAiFurnitureMatching);
+            const overviewId = manual ? manual.overviewId : latestBirdseye(drawing).adoptedId;
+            const overviewCrop = roomBirdseyeCrop(room, overviewId);
+            const fullPlanReferenceId = "room-floor-plan-" + room.id;
+            const cameraHeading = (camera: RoomCamera) => {
+                const { dx, dy } = roomCameraDirection(camera, floorPlan);
+                return `沿箭头朝图纸${planDirection(dx, dy)}方平视`;
+            };
+            const prepareFullPlan = async (camera?: RoomCamera, furnitureMarks?: import("./room-location").PlanLabel[]) => {
+                const annotations = getFloorPlanAnnotations(roomsRef.current, floorPlanId).filter(({ id }) => id !== room.id);
+                const dataUrl = await createRoomLocationReference(floorPlan.url, room.location!, signal, room.name,
+                    nearbyRoomAnnotations(room.location!, annotations, floorPlan), { preservePlanDetails: true, fullPlan: true, uploadMaxSide: 1400,
+                        furnitureMarks, camera, cameraDetail: camera && { roomName: room.name, view: cameraHeading(camera) } });
+                return { id: fullPlanReferenceId, name: "完整户型", dataUrl, type: "image/jpeg" };
+            };
+            const assertManualCurrent = async (key: string, checkSignal: AbortSignal) => {
+                const latestDrawing = await loadProjectCadDrawing(projectId);
+                assertCurrentWorkflowProject(checkSignal);
+                const latest = roomsForCadDrawing(latestDrawing, workflowStateRef.current.floorPlanId).find(({ id }) => id === room.id);
+                if (!latest || manualRoomConditions(latest, latestDrawing).key !== key) {
+                    throw new Error("房间或参考图已变化，请重新准备生图输入。");
+                }
+            };
+            const recognitionCurrent = (value: Room) => hasCurrentRoomLayout(value, floorPlanId)
+                && (value.layoutAnalysis?.cadRevision === undefined || value.layoutAnalysis.cadRevision === roomCadRevision(drawing, value, floorPlanId));
+            const generationInventory = (value: Room, imageLayout: boolean) => {
+                if (value.furniturePlanSource === "ai" && (value.furnitureNeedsReview || value.layoutAnalysis && !recognitionCurrent(value))) return;
+                return generationRoomFurniture(value, floorPlan, imageLayout, variant ? undefined : roomPromptRequirements(style, value));
+            };
+            const savedMatches = (items: Room["furniturePlan"], references: { id: string; name: string }[], source: Room["furniturePlanSource"]): RoomFurnitureMatch[] =>
+                (items ?? []).map(({ reference, ...item }) => {
+                    const picture = reference && references.find(({ id }) => id === reference.assetId);
+                    return { ...item, reference: picture ? { assetId: picture.id, name: picture.name, source: "manual" } : undefined,
+                        issue: reference === null ? "已设为不使用商品图" : source === "manual" ? "采用已保存的家具布局" : "按图面识别" };
+                });
+            const structureForPrompt = (value: Room, camera: RoomCamera | undefined, marked: boolean, hasPlanImage = true,
+                hiddenWindows?: ReadonlySet<number>) =>
+                value.layoutAnalysis?.structureEdges?.length
+                    ? roomBoundaryText(value, floorPlan, getFloorPlanAnnotations(roomsRef.current, floorPlanId).filter(({ id }) => id !== value.id), marked, camera, hasPlanImage, hiddenWindows)
+                    : [hasPlanImage ? cameraSpaceText(value, camera, floorPlan, perspectiveFrame) : "",
+                        roomBoundaryText(value, floorPlan, [], marked, camera, hasPlanImage)].filter(Boolean).join("\n");
+            const markedFurnitureText = (items: Room["furniturePlan"], marks: ReturnType<typeof roomFurnitureMarks>, number: number,
+                camera: RoomCamera | undefined, matches: RoomFurnitureMatch[], frame: RoomFrame = perspectiveFrame) => [
+                roomFurnitureStyleText(items, marks, number, matches),
+                markedFurnitureRelations(items ?? [], marks, room.location!, floorPlan, camera, frame),
+            ].filter(Boolean).join("\n");
+            const makeManualPrompt = (layoutRoom: Room, recognizedFurniture: Room["furniturePlan"], references: RoomGenerationPreview["references"], camera?: RoomCamera,
+                notes?: { localId?: string; perspectiveId?: string; space?: string; furniture?: string; markedLayout?: string; matches?: RoomFurnitureMatch[]; hasCadStructure?: boolean; frame?: string; hasStructuredFurniture?: boolean; projection?: BitmapFrame }) => {
+                const localIndex = references.findIndex(({ id }) => id === notes?.localId);
+                const fullIndex = references.findIndex(({ id }) => id === fullPlanReferenceId);
+                const planIndex = localIndex >= 0 ? localIndex : fullIndex;
+                const perspectiveNumber = references.findIndex(({ id }) => id === notes?.perspectiveId) + 1;
+                const hasPerspective = perspectiveNumber > 0;
+                const birdseyeNumber = references.findIndex(({ id }) => id === overviewId) + 1;
+                const bounds = roomLocationBounds(room.location!);
+                const hasPlanImage = planIndex >= 0;
+                const fromImage = hasPlanImage && !notes?.hasStructuredFurniture && !notes?.hasCadStructure && !layoutRoom.layoutAnalysis?.cadRevision;
+                const textCamera = camera ? [
+                    roomReferenceCameraPrompt(camera, floorPlan, planIndex + 1, perspectiveNumber,
+                        birdseyeNumber ? { number: birdseyeNumber, bounds } : undefined),
+                    hasPlanImage && "只通过图上可辨认的开口呈现相邻空间，保留遮挡后方的墙段。",
+                    notes?.frame || (!fromImage && !notes?.hasStructuredFurniture && roomFurnitureInCameraText(recognizedFurniture, camera, floorPlan, perspectiveFrame, bounds)),
+                ].filter(Boolean).join("\n") : "在目标房间内从可站立的空间水平取景。";
+                const referenceNotes = references.map(({ id, name }, index) => {
+                    const bindings = notes?.matches;
+                    const bound = bindings?.filter((item) => item.reference?.assetId === id) ?? [];
+                    const items = bound.map((item) => {
+                        const { category, relativePosition } = item;
+                        if (item.planMark) return item.planMark + " " + category;
+                        const ambiguous = bindings?.some((other) => other.category === category
+                            && (other.relativePosition !== relativePosition || other.reference?.assetId !== id));
+                        return ambiguous ? category + "（" + relativePosition + "）" : category;
+                    });
+                    const role = id === room.cameraReferenceAssetId ? name + "。" + cameraAppearanceRole(localIndex >= 0 ? localIndex + 1
+                        : fullIndex >= 0 ? fullIndex + 1 : undefined, perspectiveNumber || undefined, birdseyeNumber || undefined)
+                        : id === notes?.localId ? name + "。红点和箭头标出机位与中轴。标注的墙段、开放口及家具占地优先于原符号。"
+                        : id === fullPlanReferenceId ? "完整标注户型。蓝线标出目标房间，" + (localIndex < 0
+                            ? "以蓝线内可辨的墙、门窗、开口和家具确定布局。" + (camera ? "红点和箭头标出固定站位及画面中轴。" : "")
+                            : "用全图核对相邻空间及真实开口。")
+                        : id === notes?.perspectiveId ? name + (name.includes("家具取景底稿")
+                            ? "。按眼平画幅、家具入画和遮挡渲染。底稿只表达家具，" + (hasPlanImage ? "墙体与开口按平面图还原。" : "墙体与开口保留其他已知依据。")
+                            : hasPlanImage
+                            ? "。按底稿可见的墙面转折、窗型、家具轮廓和遮挡渲染。家具高度、颜色和分件为示意，缺失处用标注户型核对。"
+                            : "。以这张眼平底稿确定构图、画幅和遮挡，家具和墙窗按下文能确认的布局与其他参考图还原。")
+                        : id === overviewId ? (overviewCrop ? "该房间的鸟瞰局部。" : "全屋鸟瞰，定位同一房间。")
+                            + (hasPlanImage ? "参考家具外形、材质和色彩。墙、开口与家具位置按户型。" : hasPerspective
+                                ? "参考家具外形、材质和色彩，空间按眼平底稿和布局说明还原。" : "依此核对墙、开口、家具位置、形状和材质。")
+                            + (hasPerspective ? "照片构图和家具遮挡按眼平底稿。" : "照片取景、画面左右和裁切按上述机位。")
+                        : items.length ? `用于${[...new Set(items)].join("、")}的实物款式。数量和位置按本房间家具清单。`
+                        : name + "。参考外观、色彩和材质，家具摆位按本房间布局。";
+                    return "第" + (index + 1) + "张 · " + role;
+                });
+                const windows = hasPerspective && fromImage ? notes?.projection?.windows : undefined;
+                const recognizedSpace = hasPlanImage && recognitionCurrent(layoutRoom) && !notes?.hasCadStructure ? structureForPrompt(layoutRoom, camera,
+                    !layoutRoom.useFloorPlanLayout && !layoutRoom.layoutAnalysis?.cadRevision, true, windows?.hidden) : undefined;
+                const space = [notes?.space, recognizedSpace].filter(Boolean).join("\n");
+                const requirements = roomPromptRequirements(style, layoutRoom);
+                return roomPromptSections({
+                    task: `生成「${room.name}」的眼平室内效果图。` + (hasPerspective ? "将眼平底稿渲染为真实室内照片，保留构图和透视。" : "保留原有门窗、墙体、开口和家具位置。家具可随固定机位被遮挡或出画。"),
+                    referenceNotes, camera: textCamera,
+                    space,
+                    furniture: notes?.markedLayout || [notes?.furniture || (camera && !hasPlanImage
+                        ? roomFurnitureCameraLayoutText(recognizedFurniture, layoutRoom, floorPlan, perspectiveFrame, camera)
+                        : camera && recognizedFurniture
+                            ? eyeLevelLayoutText(recognizedFurniture, layoutRoom, floorPlan, perspectiveFrame, camera)
+                            : hasPlanImage ? roomFurniturePlanText(recognizedFurniture) : roomFurnitureTypesText(recognizedFurniture)),
+                        roomFurnitureStyleText(recognizedFurniture, [], undefined, undefined, hasPlanImage),
+                        fromImage && recognizedFurniture?.length && "按清单保留各件家具的相对位置，风格用于款式与材质。",
+                        !notes?.hasStructuredFurniture && editedInventoryText(layoutRoom)].filter(Boolean).join("\n"),
+                    requirements, photography: roomPhotographyText(layoutRoom, requirements, Boolean(birdseyeNumber),
+                        Boolean(hasPerspective && notes?.projection?.adjacentWindowPoints?.length)
+                            || hasPlanImage && recognitionCurrent(layoutRoom) && Boolean(layoutRoom.layoutAnalysis?.structureEdges?.some((edge) => edge.kind === "window" || edge.kind === "glazing")),
+                        windows?.allHidden),
+                });
+            };
+            if (manual && !usesLocalPlan && !usesPerspective) {
+                const camera = getRoomCamera(room, floorPlanId);
+                const imageLayout = !room.useFloorPlanLayout && !room.layoutAnalysis?.cadRevision;
+                const inventory = generationInventory(room, imageLayout);
+                const marks = imageLayout && usesFullPlan ? roomFurnitureMarks(inventory, room.location, floorPlan) : [];
+                const appearancePromise = startRoomAppearanceDrafts(appearanceInputFurniture(inventory, marks),
+                    roomPromptRequirements(style, room), projectId, room.id, signal);
+                const references = (await Promise.all([
+                    usesFullPlan ? prepareFullPlan(camera, [...marks, ...(imageLayout && recognitionCurrent(room)
+                        ? roomStructureMarks(room.layoutAnalysis?.structureEdges, room.layoutAnalysis?.openingEdits, floorPlan) : [])]) : undefined,
+                    overviewId ? readAdoptedBirdseye(overviewId) : undefined,
+                    ...manual.assetIds.filter((id) => id !== room.cameraReferenceAssetId).map(async (id) => {
+                        const { asset, dataUrl } = await readProjectPicture(id);
+                        return { id, name: asset.name, dataUrl, type: asset.mimeType };
+                    }),
+                    room.cameraReferenceAssetId ? (async () => {
+                        const { asset, dataUrl } = await readProjectPicture(room.cameraReferenceAssetId!);
+                        return { id: asset.assetId, name: `历史外观参考 · ${asset.name}`, dataUrl, type: asset.mimeType };
+                    })() : undefined,
+                ])).filter((reference): reference is RoomGenerationPreview["references"][number] => Boolean(reference));
+                const structuralReferenceIds = usesFullPlan ? [fullPlanReferenceId] : [];
+                const birdseyeOnly = overviewId && references.length === 1 ? true : undefined;
+                const appearance = await appearancePromise;
+                const matches = mergeAppearanceDrafts(labelFurnitureMatches(savedMatches(inventory, references, room.furniturePlanSource), marks), appearance.matches);
+                const { warning } = appearance;
+                await assertManualCurrent(manual.key, signal);
+                return await publish({ projectId, roomId: room.id, key: manual.key, inputKey: manual.inputKey, birdseyeOnly,
+                    count: imageCount, birdseyeAssetId: overviewId, perspectiveUnavailable: false,
+                    structuralReferenceIds,
+                    settings: { model: imageConfig.model, quality: imageConfig.quality, size: imageConfig.size, background: imageConfig.background,
+                        ...(imageComplexity(imageConfig.model, imageSettings.complexity) ? { complexity: imageComplexity(imageConfig.model, imageSettings.complexity) } : {}) },
+                    prompt: makeManualPrompt(room, inventory, references, camera, { matches,
+                        markedLayout: marks.length ? markedFurnitureText(inventory, marks, 1, camera, matches, perspectiveFrame) : undefined }),
+                    matchingWarning: warning,
+                    references, furnitureMatches: matches, camera,
+                    ...(room.cameraReferenceAssetId ? { cameraReferenceAssetId: room.cameraReferenceAssetId } : {}),
+                    archiveReferenceIds: [...structuralReferenceIds, ...(overviewId ? [overviewId] : [])],
+                    sourceAssetIds: [...new Set([floorPlan.assetId, ...(overviewId ? [overviewId] : []), ...manual.assetIds, ...(room.cameraReferenceAssetId ? [room.cameraReferenceAssetId] : [])])],
+                    assertCurrent: (checkSignal) => assertManualCurrent(manual.key, checkSignal),
+                }, room);
+            }
+            const planRevision = getPlanRevision(room);
+            const planEntities = planRevision ? getPlanEntities(room) : [];
+            if (room.useFloorPlanLayout && !planEntities.length) throw new Error("当前房间没有可用的 2D 布置。请完善布置，或关闭“使用 2D 平面布置生图”。");
+            const calibratedPlanUnit = scaleOf(currentPlanLayout?.calibration);
+            const planUnit = calibratedPlanUnit ?? 1;
+            const boundaryKey = (boundaries: Map<string, RoomLocation>) => JSON.stringify([...boundaries].sort(([a], [b]) => a.localeCompare(b)));
+            const currentBoundaryKey = boundaryKey(cadRoomBoundaries(drawing, floorPlanId));
+            if (boundaryKey(cadBoundariesRef.current) !== currentBoundaryKey) throw new Error("CAD 房间边界已更新，请重新核对生图输入。");
+            const cadRevision = roomCadRevision(drawing, room, floorPlanId);
+            const cadRoomLinks = cadRevision ? drawing?.roomLinks?.filter(({ roomId }) => roomId === room.id) : undefined;
+            const hasLinkedCadWalls = Boolean(cadRoomLinks?.some(({ role }) => role === "wall"));
+            const adoptedOverviewId = latestBirdseye(drawing).adoptedId;
+            const usePerspectiveDraft = usesPerspective ?? roomPerspectiveEnabled(room, floorPlanId, Boolean(planRevision) || hasLinkedCadWalls);
+            const cadProductIds = cadFurnitureProductIds(manual ? undefined : cadRoomLinks);
+            const cadProducts = new Map(drawing?.furnitureProducts?.filter(({ catalogId }) => cadProductIds.has(catalogId))
+                .map((product) => [cadFurnitureReferenceId(product.catalogId), product] as const));
+            if (cadProducts.size !== cadProductIds.size) throw new Error("已绑定的 CAD 家具缺少商品图，请在 CAD 工作台重新绑定。");
+            const assertCadCurrent = async (signalForCheck = signal) => {
+                const current = await loadProjectCadDrawing(projectId);
+                assertCurrentWorkflowProject(signalForCheck);
+                if (latestBirdseye(current).adoptedId !== adoptedOverviewId) {
+                    if (current?.revision !== drawing?.revision) setStoredCad({ projectId, drawing: current });
+                    throw new Error("当前采用的全屋鸟瞰已变化，请重新核对生图输入。");
+                }
+                if (current?.revision !== drawing?.revision
+                    && (roomCadRevision(current, room, floorPlanId) !== cadRevision || boundaryKey(cadRoomBoundaries(current, floorPlanId)) !== currentBoundaryKey)) {
+                    setStoredCad({ projectId, drawing: current });
+                    throw new Error("项目 CAD 图纸已更新，请重新核对生图输入。");
+                }
+            };
+            let cadNotice: string | undefined;
+            if (cadRevision) setWorkingDetail(`正在读取${room.name}的 CAD 图元…`);
+            const cadStructure = drawing && cadRoomLinks?.length ? await import("./cad-room-structure")
+                .then(async ({ readCadRoomStructure }) => {
+                    const structure = await readCadRoomStructure(drawing, room.id, room.location!, floorPlan, signal).catch((cause: unknown) => {
+                        signal.throwIfAborted();
+                        cadNotice = cause instanceof Error ? cause.message : "无法读取 CAD 房间结构。";
+                        return undefined;
+                    });
+                    if (structure?.issues.length) cadNotice = structure.issues.join(" ");
+                    const furnitureIds = new Set(structure?.layout.entities.flatMap((entity) => entity.kind === "furniture" ? [entity.id] : []));
+                    if (!planOnly && cadRoomLinks.some((link) => link.role === "furniture" && link.catalogId && !furnitureIds.has(`cad-furniture-${link.handle}`))) {
+                        throw new Error(`无法使用已绑定商品的 CAD 家具，请核对图元和房间范围。${cadNotice ?? ""}`);
+                    }
+                    return structure;
+                }) : undefined;
+            const knownCamera = getRoomCamera(room, floorPlanId);
+            const hasCadFurniture = Boolean(cadStructure?.layout.entities.some(({ kind }) => kind === "furniture"));
+            const hasCadWalls = Boolean(cadStructure?.layout.entities.some(({ kind }) => kind === "wall"));
+            const useCadWallsInPerspective = hasCadWalls && !cadStructure?.unresolvedOpenings;
+            const estimatePerspective = usePerspectiveDraft && !planRevision && !useCadWallsInPerspective;
+            const hasSavedGeometry = Boolean(room.layoutAnalysis?.structureEdges?.length
+                || room.layoutAnalysis?.openingEdits?.length
+                || room.layoutAnalysis?.perspective?.boundaries.length
+                || room.layoutAnalysis?.perspective?.furniture.length);
+            const currentGeometry = recognitionCurrent(room) && hasSavedGeometry
+                && (!estimatePerspective || room.layoutAnalysis?.perspectiveVersion === roomPerspectiveVersion);
+            const needsPerspectiveAnalysis = estimatePerspective && !currentGeometry
+                && (explicitPerspective || !knownCamera || room.furniturePlan === undefined && !localPreparationOnly);
+            const cadFurnitureOnly = hasCadFurniture && !hasCadWalls;
+            let layoutAnalysisTimedOut = false;
+            let layoutRecognitionNotice: string | undefined;
+            let perspectiveNotice: string | undefined;
+            if (localPreparationOnly && (!knownCamera || useAiMatching || room.furnitureNeedsReview)) return;
+            if (localPreparationOnly && estimatePerspective && !currentGeometry && room.furniturePlan === undefined) return;
+            analyzingLayout = true;
+            const hasDesignInputs = hasCadFurniture || room.furniturePlan !== undefined || Boolean(room.designPrompt?.trim());
+            const reuseManualLayout = Boolean((manual || currentGeometry && room.furniturePlan !== undefined)
+                && (!estimatePerspective || room.layoutAnalysis?.perspectiveVersion === roomPerspectiveVersion));
+            let layoutRoom = layoutAnalysisTimedOut || (knownCamera && !needsPerspectiveAnalysis && !room.furnitureNeedsReview
+                && (planRevision || cadRoomLinks?.length && hasDesignInputs || reuseManualLayout)) ? room
+                : await ensureRoomLayout(room, signal, false, estimatePerspective).catch((cause: unknown) => {
+                assertCurrentWorkflowProject(signal);
+                const timedOut = cause instanceof InteriorRoomLayoutTimeout;
+                if (!knownCamera || (knownCamera.origin === "ai" && !isRoomCameraAxisAligned(knownCamera))
+                    || (!timedOut && !needsPerspectiveAnalysis)
+                    || (!needsPerspectiveAnalysis && room.furniturePlan && roomFurniturePlanValidationError(room.furniturePlan))) throw cause;
+                layoutAnalysisTimedOut = timedOut;
+                if (needsPerspectiveAnalysis) perspectiveNotice = cause instanceof Error ? cause.message : "暂未取得当前机位的透视线稿。";
+                return room;
+            });
+            analyzingLayout = false;
+            const camera = getRoomCamera(layoutRoom, floorPlanId);
+            if (!camera) throw new Error("没有可用的拍摄方向，请在户型图上画箭头后重试。");
+            const cadLinework = usesLocalPlan && drawing && cadRevision ? await import("./cad-room-linework")
+                .then(({ readCadRoomLinework }) => readCadRoomLinework(drawing, room.location!, floorPlan, signal, camera))
+                .catch((cause: unknown) => {
+                    signal.throwIfAborted();
+                    cadNotice = [cadNotice, cause instanceof Error ? cause.message : "无法读取 CAD 局部线稿。"].filter(Boolean).join(" ");
+                    return undefined;
+                }) : undefined;
+            const cadMeasurements = !planRevision && (cadLinework || cadStructure) ? cadRoomData(
+                cadStructure?.layout, cadRoomLinks ?? [], room.location, floorPlan,
+                cadLinework?.coordinateScale ?? cadStructure!.unit, cadLinework?.coordinateUnit ?? "mm", cadLinework,
+            ) : undefined;
+            const cadNotes = cadMeasurements ? cadRoomDataPrompt(cadMeasurements, room.location, floorPlan,
+                usesLocalPlan ? cadLinework ? "cad" : "layout" : "unmarked", camera) : undefined;
+            let cadReferenceImage: string | undefined;
+            const isStaleCadAnalysis = (analyzedRoom: Room) => analyzedRoom.layoutAnalysis?.cadRevision !== undefined
+                && analyzedRoom.layoutAnalysis.cadRevision !== cadRevision;
+            const staleFurniture = layoutRoom.furniturePlanSource === "ai" && isStaleCadAnalysis(layoutRoom);
+            const missingCadFurniture = cadLinework && !hasCadFurniture && !cadLinework.furniture.length
+                && (layoutRoom.furniturePlan === undefined || staleFurniture);
+            if (missingCadFurniture && drawing?.floorPlanCrop?.sourceHandles) {
+                layoutRecognitionNotice = "本版 CAD 暂无可确认的家具条目，本次按局部线稿处理。可在 CAD 中关联家具图元后再生成。";
+            }
+            if (manual && !estimatePerspective && cadLinework && cadRevision && missingCadFurniture && !drawing?.floorPlanCrop?.sourceHandles) {
+                if (localPreparationOnly) return;
+                const croppedCamera = {
+                    ...camera,
+                    start: cadLinework.toReferencePoint(camera.start),
+                    end: cadLinework.toReferencePoint(camera.end),
+                };
+                const withinCrop = isRoomCameraValid(croppedCamera);
+                const analysisSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+                try {
+                    if (withinCrop) cadReferenceImage = cadLinework.createReference(camera);
+                    layoutRoom = await ensureRoomLayout(layoutRoom, analysisSignal, true, false, {
+                        crop: cadReferenceImage ? {
+                            imageDataUrl: cadReferenceImage,
+                            imageAspect: cadLinework.imageAspect,
+                            points: room.location.points.map(cadLinework.toReferencePoint),
+                            camera: croppedCamera,
+                        } : undefined,
+                        revision: cadRevision,
+                        assertCurrent: assertCadCurrent,
+                    });
+                } catch {
+                    signal.throwIfAborted();
+                    await assertCadCurrent();
+                    layoutRecognitionNotice = analysisSignal.aborted
+                        ? "家具识别超过 30 秒，本次按平面参考图生成。"
+                        : "家具识别未完成，本次按平面参考图生成。";
+                }
+            }
+            const hasStructuredFurniture = Boolean(planRevision || hasCadFurniture);
+            const imageLayout = !hasStructuredFurniture && !cadLinework && !cadRevision;
+            const furniturePlan = generationInventory(layoutRoom, imageLayout);
+            const planMarks = imageLayout && (usesLocalPlan || usesFullPlan) ? roomFurnitureMarks(furniturePlan, room.location, floorPlan) : [];
+            const structureMarks = imageLayout && recognitionCurrent(layoutRoom)
+                ? roomStructureMarks(layoutRoom.layoutAnalysis?.structureEdges, layoutRoom.layoutAnalysis?.openingEdits, floorPlan) : [];
+            const roomPrompt = layoutRoom.designPrompt ?? (planOnly || planRevision || imageLayout ? layoutRoom.brief
+                : roomDesignPromptDraft(cadStructure ? { ...layoutRoom, layoutAnalysis: undefined,
+                    ...(hasCadFurniture ? { furniturePlan: undefined } : {}) } : layoutRoom));
+            const designDirection = variant
+                ? `方案：${variant.name}。风格：${variant.style}。搭配：${variant.prompt}。`
+                : style.trim() ? `全屋风格：${style}。` : "";
+            const requirements = [designDirection, roomPrompt.trim()].filter(Boolean).join("\n\n");
+            const flatFurniture = !hasStructuredFurniture ? furniturePlan : undefined;
+            const identifiedFurniture = [imageLayout && flatFurniture ? eyeLevelLayoutText(flatFurniture, layoutRoom, floorPlan, perspectiveFrame, camera) : roomFurniturePlanText(flatFurniture),
+                !hasStructuredFurniture && editedInventoryText(layoutRoom)].filter(Boolean).join("\n");
+            const flatFurnitureText = identifiedFurniture && cadLinework?.furniture.length
+                ? `以下名称用于核对同一批平面对象，轮廓重合的条目只摆放一次。\n${identifiedFurniture}`
+                : identifiedFurniture;
+            const hasPlanImage = usesLocalPlan || usesFullPlan;
+            const describeReferenceFurniture = (items: Room["furniturePlan"], layout: RoomFurnitureMatch[]) => hasPlanImage ? flatFurnitureText
+                : roomFurnitureCameraLayoutText(items, layoutRoom, floorPlan, perspectiveFrame, camera)
+                    || (items?.length ? roomFurnitureTypesText(items) : layout.map(({ category }) => category).join("\n"));
+            const manualAfterAnalysis = manual && manualRoomConditions(layoutRoom, drawing);
+            const inputKey = manualAfterAnalysis?.inputKey ?? roomKey(layoutRoom, referenceAssetIds, currentPlanLayout, cadRevision ?? null, overviewId);
+            const annotations = getFloorPlanAnnotations(roomsRef.current, floorPlanId).filter(({ id }) => id !== room.id);
+            const annotationKey = JSON.stringify(annotations);
+            const nearbyAnnotations = nearbyRoomAnnotations(room.location, annotations, floorPlan);
+            const assertRoomCurrent = (signalForCheck = signal) => {
+                assertCurrentWorkflowProject(signalForCheck);
+                const latest = roomsRef.current.find((item) => item.id === room.id);
+                const current = workflowStateRef.current;
+                const latestLayout = current.floorPlanLayouts?.find((layout) => layout.floorPlanId === current.floorPlanId);
+                if (!latest || current.floorPlanId !== floorPlanId || current.style !== style
+                    || Boolean(latest.useFloorPlanLayout) !== Boolean(room.useFloorPlanLayout)
+                    || (manualAfterAnalysis ? manualRoomConditions(latest, drawing).key !== manualAfterAnalysis.key
+                        : roomPerspectiveEnabled(latest, floorPlanId, Boolean(planRevision) || hasLinkedCadWalls) !== usePerspectiveDraft)
+                    || roomKey(latest, current.referenceAssetIds ?? [], latestLayout, cadRevision ?? null, overviewId) !== inputKey
+                    || JSON.stringify(getFloorPlanAnnotations(roomsRef.current, floorPlanId).filter(({ id }) => id !== room.id)) !== annotationKey) {
+                    throw new Error("房间设计条件已变化，已停止后续生成，请重新发起。");
+                }
+            };
+            const selectedFurniture: InteriorFurnitureReference[] = [];
+            const variantProducts = execution?.variantProducts ?? furnitureSearchResultsForRequestRef.current.get(room.id);
+            const variantItems = (variant?.catalogIds ?? []).map((catalogId) => {
+                const item = variantProducts?.get(catalogId);
+                if (!item) throw new Error(`方案“${variant!.name}”引用了尚未为本房间检索到的家具 ${catalogId}，未开始生图。`);
+                return item;
+            });
+            for (const item of variantItems) {
+                const { reference } = await importFurnitureItem(item, controller.signal);
+                selectedFurniture.push(reference);
+            }
+            const lockedIds = new Set(furniturePlan?.flatMap(({ reference }) => reference ? [reference.assetId] : []));
+            const projectFurniture = projectFurnitureReferences(roomsRef.current);
+            const roomReferenceIds = ordinaryRoomReferenceIds(
+                variant ? room.referenceAssetIds.filter((id) => lockedIds.has(id) || !room.furnitureReferences?.some((item) => item.assetId === id))
+                    : room.referenceAssetIds, room.cameraReferenceAssetId);
+            const selectedIds = ordinaryRoomReferenceIds((manual?.assetIds ?? [...new Set([...roomReferenceIds, ...selectedFurniture.map((item) => item.assetId)])])
+                .filter((id) => id !== floorPlan.assetId && id !== overviewId), room.cameraReferenceAssetId);
+            const count = fromAssistant ? 1 : imageCount;
+            const locationReferenceId = `room-location-${room.id}`;
+            const perspectiveReferenceId = `room-perspective-${room.id}`;
+            const layoutReferenceId = `room-layout-${room.id}`;
             const readPicture = async (id: string) => {
                 const product = cadProducts.get(id);
                 if (!product) return readProjectPicture(id);
@@ -1307,64 +2382,136 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 const ext = mimeType === "image/jpeg" ? "jpg" : mimeType.slice("image/".length);
                 return { asset: { assetId: id, name: `${product.catalogId}-${product.name}.${ext}`, mimeType }, dataUrl: product.imageDataUrl };
             };
-            let frameVisibility = expected?.frameVisibility;
+            let frameVisibility: RoomFrameVisibility | undefined;
             const rememberFrame = (visibility: RoomFrameVisibility) => { frameVisibility = visibility; };
+            const perspectiveEntities = planRevision ? planEntities : useCadWallsInPerspective ? cadStructure?.layout.entities : undefined;
+            const perspectiveUnit = planRevision ? calibratedPlanUnit : cadStructure?.unit;
+            const hasPerspectiveWalls = perspectiveEntities?.some(({ kind }) => kind === "wall");
+            let projected: BitmapFrame | undefined;
+            let finishGuide: ((matches: RoomFurnitureMatch[]) => string | undefined) | undefined;
+            let furnitureOnlyGuide = false;
+            let perspectiveRenderMs: number | undefined;
+            // Use the same local wall correction for the image and its description.
+            // Keep the stored room, candidate keys and adopted results untouched.
+            let guideRoom = layoutRoom;
+            if (imageLayout && estimatePerspective && layoutRoom === room && recognitionCurrent(layoutRoom) && layoutRoom.layoutAnalysis) {
+                const analysis = await checkCachedRoomWalls(floorPlan.url, room.location, layoutRoom.layoutAnalysis, signal);
+                if (analysis !== layoutRoom.layoutAnalysis) guideRoom = { ...layoutRoom, layoutAnalysis: analysis };
+            }
             const drawPerspective = async () => {
-                if (expected) return reviewedDataById?.get(perspectiveReferenceId);
                 if (!usePerspectiveDraft) return;
-                if (planRevision) {
+                setWorkingDetail(`正在绘制${room.name}的透视底稿…`);
+                if (perspectiveEntities && hasPerspectiveWalls && perspectiveUnit) {
                     const { createFloorPlanPerspectiveDraft } = await import("./floor-plan-editor/perspective");
-                    return createFloorPlanPerspectiveDraft(planEntities, planUnit, room.location!, camera, floorPlan, perspectiveFrame, signal, rememberFrame);
+                    const started = performance.now();
+                    const draft = createFloorPlanPerspectiveDraft(perspectiveEntities, perspectiveUnit, room.location!, camera, floorPlan, perspectiveFrame, signal, rememberFrame);
+                    perspectiveRenderMs = performance.now() - started;
+                    return draft;
                 }
-                if (cadStructure && hasCadWalls) {
-                    const { createFloorPlanPerspectiveDraft } = await import("./floor-plan-editor/perspective");
-                    return createFloorPlanPerspectiveDraft(cadStructure.layout.entities, cadStructure.unit, room.location!, camera, floorPlan, perspectiveFrame, signal, rememberFrame);
+                if (estimatePerspective) {
+                    const perspective = bitmapGuideGeometry(recognitionCurrent(guideRoom) ? guideRoom : { ...guideRoom, layoutAnalysis: undefined },
+                        furniturePlan, room.location!, floorPlan);
+                    const started = performance.now();
+                    const adjacent = imageLayout && recognitionCurrent(layoutRoom)
+                        ? await readAdjacentView(room.location!, camera, perspective, floorPlan, perspectiveFrame, signal, layoutRoom.layoutAnalysis?.openingEdits)
+                        : [];
+                    const surfaces = guideSurfaces(designDirection, roomPrompt);
+                    const guide = createRoomPerspectiveGuide(room.location!, camera, perspective, floorPlan, perspectiveFrame, adjacent, surfaces);
+                    if (guide) {
+                        perspectiveRenderMs = performance.now() - started;
+                        furnitureOnlyGuide = !guide.visibleStructure;
+                        if (furnitureOnlyGuide) {
+                            perspectiveNotice = hasPlanImage
+                                ? "当前机位未确认墙窗，已省略透视底稿，按标注户型图取景。"
+                                : "家具取景底稿只表示家具和机位，墙窗位置尚未确认。";
+                            // Only an attached guide may hide inventory rows, crop plan
+                            // labels, or supply framing instructions to the image model.
+                            if (hasPlanImage) return;
+                        }
+                        if (imageLayout) {
+                            const edges = recognitionCurrent(guideRoom) ? guideRoom.layoutAnalysis?.structureEdges : undefined;
+                            const first = bitmapFrame(perspective, guide, planMarks, furniturePlan ?? [], edges);
+                            projected = first;
+                            finishGuide = matches => {
+                                const styled = withMatchedFinishes(perspective, furniturePlan ?? [], planMarks, matches);
+                                if (!styled) return;
+                                const start = performance.now();
+                                let refined: ReturnType<typeof createRoomPerspectiveGuide>;
+                                try {
+                                    refined = createRoomPerspectiveGuide(room.location!, camera, styled, floorPlan, perspectiveFrame, adjacent, surfaces);
+                                } catch {
+                                    signal.throwIfAborted();
+                                    return;
+                                } finally {
+                                    perspectiveRenderMs = (perspectiveRenderMs ?? 0) + (performance.now() - start);
+                                }
+                                // All reference images and F numbers were prepared against
+                                // the first pass. Never trade a changed sightline for styling.
+                                if (!refined || refined.visibleStructure !== guide.visibleStructure
+                                    || JSON.stringify(refined.panes) !== JSON.stringify(guide.panes)
+                                    || refined.visibleFurniture.size !== guide.visibleFurniture.size
+                                    || [...guide.visibleFurniture.keys()].some(i => !refined.visibleFurniture.has(i))) return;
+                                const next = bitmapFrame(styled, refined, planMarks, furniturePlan ?? [], edges);
+                                if (next.text !== first.text) return;
+                                return refined.dataUrl;
+                            };
+                        }
+                        return guide.dataUrl;
+                    }
+                    perspectiveNotice ??= "当前机位没有可绘制的墙线或家具轮廓。请核对机位，或重新识别布局。";
+                } else if (planRevision && !calibratedPlanUnit) {
+                    perspectiveNotice = "请先在 2D 平面布置中校准户型比例。";
+                } else if (planRevision && !hasPerspectiveWalls) {
+                    perspectiveNotice = "当前房间的 2D 布置没有可用于透视底稿的墙体。";
                 }
-                if (cadRoomLinks?.length) return;
-                if (perspective) return createRoomPerspectiveDraft(floorPlan.url, room.location!, camera, perspective, perspectiveFrame, signal);
             };
             const layoutForReference = planRevision && currentPlanLayout ? { ...currentPlanLayout, entities: planEntities } : cadStructure?.layout;
-            const perspectiveTask = drawPerspective().catch(() => { signal.throwIfAborted(); return undefined; });
-            const [locationReference, floorPlanReference, pictures, perspectiveReference, layoutReference] = await Promise.all([
-                reviewedDataById?.get(locationReferenceId) ?? cadReferenceImage ?? cadLinework?.createReference(camera)
-                    ?? createRoomLocationReference(floorPlan.url, room.location, signal, room.name, [], {
-                    preservePlanDetails: true, camera, frame: perspectiveFrame, cameraDetail: { roomName: room.name, front: landmarks?.front },
-                }),
-                perspectiveTask.then((draft) => planOnly || draft && frameVisibility ? undefined
-                    : reviewedDataById?.get(floorPlanReferenceId) ?? createRoomLocationReference(floorPlan.url, room.location!, signal, room.name, annotations, {
-                        preservePlanDetails: true, fullPlan: true, camera, frame: perspectiveFrame, cameraDetail: { roomName: room.name, front: landmarks?.front },
-                    })),
+            const mergeLocalPlan = usesLocalPlan && Boolean(manual || overviewId);
+            const perspectiveTask = drawPerspective().catch((cause) => {
+                signal.throwIfAborted();
+                perspectiveNotice = cause instanceof Error ? cause.message : undefined;
+                return undefined;
+            });
+            const preferNumberedCad = cadLinework && (mergeLocalPlan || cadStructure?.unresolvedOpenings);
+            const layoutReferenceTask = usesLocalPlan && layoutForReference?.entities.length && !preferNumberedCad ? import("./floor-plan-editor/png").then(({ roomPlanReference }) =>
+                    roomPlanReference(layoutForReference, floorPlan.url, { name: room.name, location: room.location!, camera, frame: perspectiveFrame },
+                        signal, mergeLocalPlan ? 0.6 : undefined)) : Promise.resolve(undefined);
+            // Bitmap projection determines which furniture labels the model should see.
+            // CAD and unmarked full plans can still be prepared in parallel.
+            if (imageLayout && estimatePerspective) await perspectiveTask;
+            const visiblePlanMarks = framePlanMarks(planMarks, projected);
+            const planLabelsForImage = [...visiblePlanMarks, ...structureMarks];
+            const appearancePromise = startRoomAppearanceDrafts(appearanceInputFurniture(furniturePlan, visiblePlanMarks),
+                manual ? roomPromptRequirements(style, layoutRoom) : requirements, projectId, room.id, signal);
+            const readLocationReference = () => cadLinework?.createReference(camera, cadMeasurements ? cadRoomDataMarks(cadMeasurements) : [])
+                ?? createRoomLocationReference(floorPlan.url, room.location!, signal, room.name, [], {
+                    preservePlanDetails: true, uploadMaxSide: 1600, camera, cropToRoom: true, shortCameraArrow: true,
+                    furnitureMarks: usesLocalPlan ? planLabelsForImage : undefined,
+                    adjacentWindowPoints: projected?.adjacentWindowPoints, passagePoints: projected?.passagePoints,
+                    cameraDetail: { roomName: room.name, view: cameraHeading(camera) },
+                });
+            const [locationReference, floorPlanReference, pictures, perspectiveReference, layoutReference, birdseyeReference] = await Promise.all([
+                usesLocalPlan ? mergeLocalPlan ? layoutReferenceTask.then((plan) => plan ?? readLocationReference()) : readLocationReference() : undefined,
+                usesFullPlan ? prepareFullPlan(usesLocalPlan ? undefined : camera, usesLocalPlan ? undefined : planLabelsForImage) : undefined,
                 Promise.all(selectedIds.map(readProjectPicture)),
                 perspectiveTask,
-                layoutForReference?.entities.length ? reviewedDataById?.get(layoutReferenceId)
-                    ?? import("./floor-plan-editor/png").then(({ roomPlanReference }) =>
-                        roomPlanReference(layoutForReference, floorPlan.url, { name: room.name, location: room.location!, camera, frame: perspectiveFrame }, signal, planOnly))
-                    : undefined,
+                layoutReferenceTask,
+                overviewId ? readAdoptedBirdseye(overviewId) : undefined,
             ]);
             assertRoomCurrent();
-            const roomPrompt = layoutRoom.designPrompt ?? (planOnly || planRevision ? layoutRoom.brief
-                : roomDesignPromptDraft(cadStructure ? { ...layoutRoom, layoutAnalysis: undefined,
-                    ...(hasCadFurniture ? { furniturePlan: undefined } : {}) } : layoutRoom));
-            const designDirection = variant
-                ? `方案：${variant.name}。风格：${variant.style}。搭配：${variant.prompt}。`
-                : style.trim() ? `全屋风格：${style}。` : "";
-            const requirements = [designDirection, roomPrompt.trim(), assistantPrompt?.trim()].filter(Boolean).join("\n\n");
             for (const product of selectedFurniture) projectFurniture.set(product.assetId, product);
             const productReferences = selectedIds.flatMap((id) => {
                 const product = projectFurniture.get(id);
                 return product ? [product] : [];
             });
-            const matchKey = roomFurnitureMatchKey(inputKey, selectedIds, assetTags, projectFurniture, useAiMatching);
-            if (expected && expected.key !== matchKey) {
-                throw new Error("房间条件或参考图已变化，请重新核对生图输入。");
-            }
+            const matchKey = roomFurnitureMatchKey(manualAfterAnalysis?.key ?? inputKey, selectedIds, assetTags, projectFurniture, useAiMatching);
             const existingMatch = furnitureMatchPreview?.key === matchKey && furnitureMatchPreview.requirements === requirements
-                && !furnitureMatchPreview.error && (!furnitureMatchPreview.catalogUnavailable || expected)
+                && !furnitureMatchPreview.error && !furnitureMatchPreview.catalogUnavailable
                 && furnitureMatchPreview.items.every((item) => !item.reference || findAsset(item.reference.assetId))
                 ? furnitureMatchPreview : undefined;
-            const furnitureEntities = cadStructure?.layout.entities ?? planEntities;
-            const furnitureUnit = cadStructure?.unit ?? cadLinework?.unit ?? planUnit;
-            const measuredFrame = perspectiveReference && layoutReference ? frameVisibility : undefined;
+            const furnitureEntities = planRevision ? planEntities : cadStructure?.layout.entities ?? [];
+            const furnitureUnit = planRevision ? planUnit : cadStructure?.unit ?? cadLinework?.unit ?? planUnit;
+            const measuredFrame = perspectiveReference && (layoutReference || cadLinework) ? frameVisibility : undefined;
             const planLabels = planFurnitureLabels(furnitureEntities);
             const hiddenFurniture = new Set(furnitureEntities.flatMap((entity) =>
                 measuredFrame && entity.kind === "furniture" && !measuredFrame.has(entity.id) ? [planLabels.get(entity.id)!] : []));
@@ -1373,10 +2520,10 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 const direction = entity.angle * Math.PI / 180;
                 const horizontal = Math.sin(-direction), vertical = Math.cos(direction);
                 const bearing = Math.abs(horizontal) > Math.abs(vertical) ? horizontal < 0 ? "左" : "右" : vertical < 0 ? "上" : "下";
-                const product = planOnly ? undefined : entity.product;
+                const product = manual ? undefined : entity.product;
                 const category = planLabels.get(entity.id) ?? entity.name;
                 const cadProduct = product && cadProducts.get(product.assetId);
-                const asset = product && !cadProduct && findAsset(product.assetId);
+                const asset = product && !cadProduct ? findAsset(product.assetId) : undefined;
                 if (product && !cadProduct && !asset) throw new Error(`平面家具「${category}」的商品参考图已丢失，请重新绑定。`);
                 const seatView = planSeatView(entity, camera, floorPlan.width, floorPlan.height);
                 return [{ category, count: 1,
@@ -1391,87 +2538,141 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     } } : {}),
                 }];
             });
-            const directFurniture = cadLinework ? cadLinework.furniture.map(({ label, category, center, width, depth }) => ({
-                category: `${label} ${category}`,
-                count: 1,
-                relativePosition: `中心 ${planPositionMm(center, cadLinework.coordinateScale)}，${planViewPosition(center, camera, floorPlan.width, floorPlan.height)}`,
-                appearance: `图纸横纵占地约 ${Math.round(width)} × ${Math.round(depth)} ${cadLinework.coordinateUnit}`,
-                issue: "从 CAD 图元读取",
-            })) : [];
+            const directFurniture = cadMeasurements && cadRoomAllowsFurnitureCandidates(cadMeasurements)
+                ? cadMeasurements.rows.filter(({ kind, source }) => kind === "furniture" && source === "candidate")
+                    .map(({ id, name, point, size }) => ({
+                        category: `${id} ${name}`,
+                        count: 1,
+                        relativePosition: planViewPosition(point, camera, floorPlan.width, floorPlan.height),
+                        appearance: size,
+                        issue: "CAD 轮廓候选",
+                    }))
+                : [];
             const usePlanFurniture = Boolean(planRevision) || hasCadFurniture;
-            const reviewedMatch = expected && { items: expected.furnitureMatches, error: expected.matchingWarning };
-            const match = usePlanFurniture || planOnly ? { items: flatFurniture?.map((item) => ({
-                ...item, reference: undefined, issue: layoutRoom.furniturePlanSource === "manual" ? "采用已保存的家具布局" : "按图面识别",
-            })) ?? [...layoutFurniture, ...directFurniture], error: undefined }
-                : reviewedMatch ?? existingMatch ?? await matchRoomFurniture(layoutRoom, locationReference, productReferences, pictures, requirements, useAiMatching, signal);
+            const match = usePlanFurniture || planOnly ? { items: flatFurniture ? savedMatches(flatFurniture,
+                pictures.map(({ asset }) => ({ id: asset.assetId, name: asset.name })), layoutRoom.furniturePlanSource)
+                : [...layoutFurniture, ...directFurniture], error: undefined }
+                : existingMatch ?? await matchRoomFurniture({ ...layoutRoom, furniturePlan }, locationReference, productReferences, pictures, requirements, useAiMatching, signal, Boolean(variant));
             const furnitureMatches = match.items;
             assertRoomCurrent();
-            if (!planOnly && !usePlanFurniture && !reviewedMatch && !existingMatch && !variant) setFurnitureMatchPreview({ key: matchKey, requirements, ...match });
-            if (match.error && fromAssistant) {
+            if (!planOnly && !usePlanFurniture && !existingMatch && !variant) setFurnitureMatchPreview({ key: matchKey, requirements, ...match });
+            if (match.error && variant) {
                 furnitureMatchFailed = true;
                 throw new Error(match.error);
             }
 
-            const fixedFurniture = furnitureMatches.filter((item) => item.category.trim());
-            const matchingWarning = match.error || (!fromAssistant && "catalogUnavailable" in match && match.catalogUnavailable
+            const attachedMarks = usesLocalPlan && layoutReference ? [] : planMarks;
+            const labeled = labelFurnitureMatches(furnitureMatches, attachedMarks);
+            const hiddenRows = new Set(labeled.filter((item, i) => hiddenFurniture.has(item.category) || projected?.hidden.has(i)));
+            const fixedFurniture = labeled.filter((item) => item.category.trim());
+            const matchingWarning = match.error || (manual && "catalogUnavailable" in match && match.catalogUnavailable
                 ? "家具库补图未完成，已保留可用的匹配结果。" : undefined);
-            const useSelectedPictures = !fromAssistant && (!useAiMatching || Boolean(matchingWarning));
-            const shownFurniture = fixedFurniture.filter((item) => !hiddenFurniture.has(item.category));
+            const useSelectedPictures = Boolean(manual) && (!useAiMatching || Boolean(matchingWarning));
+            const shownFurniture = fixedFurniture.filter((item) => !hiddenRows.has(item));
             const visibleAssets = new Set(shownFurniture.flatMap(({ reference }) => reference ? [reference.assetId] : []));
             const visibleProducts = new Set(shownFurniture.flatMap(({ reference }) => reference?.catalogId ? [reference.catalogId] : []));
             const hiddenAssets = new Set<string>();
             const hiddenProducts = new Set<string>();
-            for (const { category, reference } of fixedFurniture) {
-                if (!reference || !hiddenFurniture.has(category)) continue;
+            for (const { reference } of hiddenRows) {
+                if (!reference) continue;
                 if (!visibleAssets.has(reference.assetId)) hiddenAssets.add(reference.assetId);
                 if (reference.catalogId && !visibleProducts.has(reference.catalogId)) hiddenProducts.add(reference.catalogId);
             }
             const isHiddenProduct = (id: string) => hiddenAssets.has(id) || hiddenProducts.has(projectFurniture.get(id)?.catalogId ?? "");
-            const evidenceFurniture = fixedFurniture.map((item) => hiddenFurniture.has(item.category)
-                ? { ...item, reference: undefined, issue: "本机位底稿中未露出" } : item);
+            const appearance = await appearancePromise;
+            const styledFurniture = { matches: mergeAppearanceDrafts(fixedFurniture, appearance.matches), warning: appearance.warning };
+            assertRoomCurrent();
+            const evidenceFurniture = styledFurniture.matches.map((item, i) => hiddenRows.has(fixedFurniture[i])
+                ? { ...item, reference: undefined, designDescription: undefined, issue: "本机位底稿中未露出" } : item);
+            const promptFurniture = guidePromptInventory(furniturePlan, attachedMarks, projected?.hidden ?? new Set()).visible;
+            const referenceFurnitureText = describeReferenceFurniture(promptFurniture, layoutFurniture);
             const furnitureIds = new Set([
                 ...shownFurniture.flatMap((item) => item.reference ? [item.reference.assetId] : []),
                 ...(useSelectedPictures || usePlanFurniture || !fixedFurniture.length ? selectedIds : selectedFurniture.map((item) => item.assetId))
                     .filter((id) => !isHiddenProduct(id) && !cadProductIds.has(projectFurniture.get(id)?.catalogId ?? "")),
             ]);
-            const fullHomeIds = planOnly ? [] : referenceAssetIds.filter((id) => !isHiddenProduct(id) && id !== floorPlan.assetId && (!selectedIds.includes(id) || furnitureIds.has(id))
-                && !cadProductIds.has(projectFurniture.get(id)?.catalogId ?? ""));
-            const referenceIds = [...new Set([...furnitureIds, ...fullHomeIds])];
+            const fullHomeIds = manual || overviewId ? [] : ordinaryRoomReferenceIds(referenceAssetIds.filter((id) => !isHiddenProduct(id)
+                && id !== floorPlan.assetId && (!selectedIds.includes(id) || furnitureIds.has(id))
+                && !cadProductIds.has(projectFurniture.get(id)?.catalogId ?? "")), room.cameraReferenceAssetId);
+            const referenceIds = ordinaryRoomReferenceIds(manual?.assetIds.filter((id) => !isHiddenProduct(id))
+                ?? [...new Set([...furnitureIds, ...fullHomeIds])], room.cameraReferenceAssetId);
             const selectedPictures = new Map(pictures.map((picture) => [picture.asset.assetId, picture]));
             const reference = await Promise.all(referenceIds.map((id) => selectedPictures.get(id) ?? readPicture(id)));
             assertRoomCurrent();
+            const localReference = locationReference ? { id: locationReferenceId,
+                name: cadLinework ? "CAD 实测线稿与机位" : visiblePlanMarks.length && usesLocalPlan ? "局部户型与机位 · 家具名称标注" : "局部户型与机位 · 布局与取景", dataUrl: locationReference } : undefined;
+            const layoutImage = layoutReference ? { id: layoutReferenceId,
+                name: mergeLocalPlan ? "局部户型与机位 · 含平面图元" : "局部平面图元与机位", dataUrl: layoutReference } : undefined;
+            const perspectiveInput = perspectiveReference ? { id: perspectiveReferenceId,
+                name: furnitureOnlyGuide ? "家具取景底稿" : estimatePerspective ? "户型透视底稿 · 墙体与家具位置" : cadStructure ? "CAD 结构透视底稿" : "2D 布置透视底稿",
+                dataUrl: finishGuide?.(evidenceFurniture) ?? perspectiveReference } : undefined;
             const structuralReferences = [
-                ...(perspectiveReference ? [{ id: perspectiveReferenceId, name: cadStructure ? "CAD 结构透视底稿" : planRevision ? "2D 布置透视底稿" : "透视底稿", dataUrl: perspectiveReference }] : []),
-                ...(layoutReference ? [{ id: layoutReferenceId, name: hasCadFurniture ? "CAD 房间与家具布置" : cadStructure ? "CAD 房间墙体与门窗" : "编辑后的 2D 平面布置", dataUrl: layoutReference }] : []),
-                ...(floorPlanReference ? [{ id: floorPlanReferenceId, name: "完整标注户型", dataUrl: floorPlanReference }] : []),
-                ...(!measuredFrame ? [{ id: locationReferenceId, name: cadLinework ? "CAD 实测线稿与机位" : "局部户型与机位", dataUrl: locationReference }] : []),
+                ...(perspectiveInput ? [perspectiveInput] : []),
+                ...(usesLocalPlan ? [layoutImage ?? localReference!] : []),
+                ...(floorPlanReference ? [{ ...floorPlanReference, name: "完整标注户型 · 相邻空间与开口" }] : []),
+                ...(!manual && layoutImage && !mergeLocalPlan && (cadLinework || !measuredFrame) && localReference ? [localReference] : []),
             ];
             const references = [
-                ...structuralReferences.map(({ id, name, dataUrl }) => ({ id, name: `${room.name} · ${name}`, type: "image/png", dataUrl })),
+                ...structuralReferences.map(({ id, name, dataUrl }) => ({ id, name: `${room.name} · ${name}`,
+                    type: dataUrl.startsWith("data:image/jpeg") ? "image/jpeg" : "image/png", dataUrl })),
+            ];
+            if (birdseyeReference) references.push(birdseyeReference);
+            references.push(
                 ...reference.map(({ asset, dataUrl }) => {
                     const categories = [...new Set(shownFurniture.flatMap((item) => item.reference?.assetId === asset.assetId ? [item.category] : []))];
                     const role = categories.length ? `${categories.join("、")}的商品外观`
                         : furnitureIds.has(asset.assetId) ? "房间外观参考，未绑定单件家具" : "风格参考，仅用于色彩、材质和光线";
                     return { id: asset.assetId, name: `${role} · ${asset.name}`, type: asset.mimeType, dataUrl };
                 }),
-            ];
+            );
+            if (room.cameraReferenceAssetId) {
+                const { asset, dataUrl } = await readProjectPicture(room.cameraReferenceAssetId);
+                references.push({ id: asset.assetId, name: `历史外观参考 · ${asset.name}`, type: asset.mimeType, dataUrl });
+            }
             const referenceNumbers = new Map<string, number>(references.map(({ id }, index) => [id, index + 1]));
+            const additionalReferenceStart = structuralReferences.length + Number(Boolean(birdseyeReference));
             const perspectiveNumber = referenceNumbers.get(perspectiveReferenceId);
             const layoutNumber = referenceNumbers.get(layoutReferenceId);
             const locationNumber = referenceNumbers.get(locationReferenceId) ?? layoutNumber;
-            const planNumber = referenceNumbers.get(floorPlanReferenceId) ?? locationNumber;
+            const planNumber = referenceNumbers.get(fullPlanReferenceId);
+            const birdseyeNumber = overviewId ? referenceNumbers.get(overviewId) : undefined;
+            const cameraReferenceNumber = room.cameraReferenceAssetId ? referenceNumbers.get(room.cameraReferenceAssetId) : undefined;
+            const cameraReferencePrompt = cameraReferenceNumber
+                ? `第${cameraReferenceNumber}张图是${cameraAppearanceRole(locationNumber ?? planNumber, perspectiveNumber, birdseyeNumber)}`
+                : "";
+            const markedPlanNumber = usesLocalPlan ? referenceNumbers.get(locationReferenceId) : planNumber;
+            const markedLayout = guideFurnitureText(furniturePlan, attachedMarks, markedPlanNumber, evidenceFurniture,
+                room.location, floorPlan, camera, perspectiveFrame, projected);
+            const styles = markedLayout ? "" : roomFurnitureStyleText(evidenceFurniture, [], undefined, undefined, hasPlanImage);
+            const roomCenter = roomLabelPoint(room.location.points);
+            const nearbyPositions = [...new Set(nearbyAnnotations.map(({ name, location }) => {
+                const center = roomLabelPoint(location.points);
+                const dx = (center.x - roomCenter.x) * floorPlan.width;
+                const dy = (center.y - roomCenter.y) * floorPlan.height;
+                const direction = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? "左侧" : "右侧") : (dy < 0 ? "上方" : "下方");
+                return `${direction}的「${name}」`;
+            }))];
+            const wholePlanPrompt = planNumber ? `第${planNumber}张是完整标注户型。蓝线标出「${room.name}」${nearbyPositions.length ? `，青色标出图纸上的近邻，例如${nearbyPositions.join("、")}` : ""}。这张图用于核对相邻空间与通行关系；${locationNumber ? "房间内墙窗和家具以局部标注图为准" : "房间边界以蓝线内原图可见的墙、门窗和开口为准"}。圈选线只表示房间位置。` : "";
+            const birdseyeLayoutPrompt = !birdseyeNumber ? "" : markedLayout ? `第${birdseyeNumber}张鸟瞰用于参考色彩和材质。`
+                : hasPlanImage ? `第${birdseyeNumber}张是${overviewCrop ? `从已采用鸟瞰框选的「${room.name}」局部。` : `同套住宅已采用的全屋鸟瞰。${birdseyeRoomArea(room.location, nearbyAnnotations)}`}把能与平面图对应的墙、开口和家具转换到眼平视角。沿用逐件家具的相对位置、朝向、形状、组内件数和材质。平面和鸟瞰可辨认的相叠家具按各自形状和位置呈现，不能合成一件。平面或明确绑定的图元与鸟瞰冲突时，实际墙线、开口和家具占地以平面依据为准。`
+                    : `第${birdseyeNumber}张是${overviewCrop ? `「${room.name}」鸟瞰局部` : `同套住宅已采用的全屋鸟瞰。${birdseyeRoomArea(room.location, nearbyAnnotations)}`}，作为本次房间空间与家具布置依据。将能辨认的墙、开口和家具关系转换到眼平视角，按可见形状与相对位置还原，不新增或合并家具。`;
+            const planViewReferencePrompt = projected?.text || (locationNumber ? `第${locationNumber}张局部户型与机位确定房间结构、家具位置和相机朝向。`
+                : planNumber ? `第${planNumber}张完整户型确定房间结构、家具位置和相机所在空间。`
+                    : perspectiveNumber ? `第${perspectiveNumber}张眼平底稿确定镜头朝向和画幅。` : "");
+            const cadPlanCheck = [planNumber && `第${planNumber}张完整户型`, locationNumber && `第${locationNumber}张局部户型`].filter(Boolean).join("和");
             const task = `生成一张${room.name}（${room.type}）的室内效果图。`;
-            const planFurniturePrompt = layoutFurniture.length ? [
+            const planFurniturePrompt = !hasPlanImage ? "" : cadNotes?.furniture || (!cadNotes && layoutFurniture.length ? [
                 "平面家具清单（每个编号一件，中心坐标以整个户型底图左上角为原点，X 向右、Y 向下，单位 mm）：",
                 ...layoutFurniture.map(({ category, relativePosition, orientation, appearance }) => `- ${category}：中心 ${relativePosition}，占地 ${appearance}，${orientation}。`),
-            ].join("\n") : "";
-            const directFurniturePrompt = cadLinework && directFurniture.length ? [
-                `局部 CAD 线稿上的 C 编号对应以下原图对象。坐标原点为户型底图左上，X 向右、Y 向下，单位为 ${cadLinework.coordinateUnit}。按每条记录保留独立对象。相叠的圆形轮廓保留各自的中心、尺寸和相叠关系。类别未标注的对象按原图轮廓处理。`,
-                ...directFurniture.map(({ category, relativePosition, appearance }) => `- ${category}，${relativePosition}，${appearance}。`),
-            ].join("\n") : "";
+            ].join("\n") : "");
             let planGeometryPrompt = "";
             let flatGeometryPrompt = "";
-            if (layoutForReference || cadLinework?.unit !== undefined) {
+            if (!hasPlanImage) {
+                planGeometryPrompt = "";
+                flatGeometryPrompt = "";
+            } else if (cadNotes) {
+                planGeometryPrompt = flatGeometryPrompt = cadNotes.space;
+            } else if (layoutForReference) {
                 const unit = furnitureUnit;
                 const { width, height } = floorPlan;
                 const bounds = roomLocationBounds(room.location);
@@ -1493,188 +2694,198 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     structure,
                 ].filter(Boolean).join("\n");
             }
-            const geometrySource = planRevision ? "平面数据来自校准后的 2D 布置。"
+            const geometrySource = !hasPlanImage ? perspectiveReference ? "本次未上传户型平面图，眼平透视底稿提供可见的空间依据。"
+                : "本次未上传户型平面图，结构按实际上传的参考图判断。"
+                : planRevision ? "平面数据来自校准后的 2D 布置。"
                 : cadFurnitureOnly ? "家具占地来自 CAD，墙体与开口按户型图片辨认。"
                 : hasCadWalls ? "墙体和已解析门窗来自本房间关联的 CAD 图元。"
                 : cadLinework ? "局部线稿直接取自配准后的 DXF，墙体、门窗和家具可结合原图符号辨认。"
                 : cadStructure ? "房间范围按 CAD 标定尺度读取，墙体、门窗和家具请结合局部户型图辨认。"
-                : "本次使用标注户型图，CAD 毫米数据未读取。";
-            const entityCounts = layoutForReference ? ["wall", "door", "window", "open", "furniture"].map((kind) =>
+                : hasPlanImage ? "本次使用标注户型图，CAD 毫米数据未读取。" : "本次未选用户型平面图。";
+            const entityCounts = hasPlanImage && layoutForReference ? ["wall", "door", "window", "open", "furniture"].map((kind) =>
                 furnitureEntities.filter((entity) => entity.kind === kind).length) : undefined;
             const planVariant = cadRevision ? activeProjectCadPlanVariant(drawing) : undefined;
-            const geometryEvidence = [planVariant ? "CAD 户型版次 · " + planVariant.name : "", geometrySource,
-                entityCounts ? `已读取 ${entityCounts[0]} 段墙、${entityCounts[1]} 个门、${entityCounts[2]} 个窗、${entityCounts[3]} 个开放口、${entityCounts[4]} 件家具。` : "",
-                perspectiveReference && imageConfig.size === "auto" ? "自动尺寸按当前方形底稿请求 1024 × 1024。" : "", planGeometryPrompt, planFurniturePrompt, directFurniturePrompt, cadLinework?.evidence,
+            const geometryEvidence = [projected?.evidence, hasPlanImage && planVariant ? "CAD 户型版次 · " + planVariant.name : "", geometrySource,
+                entityCounts?.some(Boolean) ? "从关联图元读取 " + entityCounts.flatMap((count, index) =>
+                    count ? [count + [" 段墙", " 个门", " 个窗", " 个开放口", " 件家具"][index]] : []).join("、") + "。" : "",
+                perspectiveReference && imageConfig.size === "auto" ? "自动尺寸按当前方形底稿请求 1024 × 1024。" : "", hasPlanImage ? planGeometryPrompt : "", hasPlanImage ? planFurniturePrompt : "",
                 matchingWarning ? `家具匹配未完成，沿用已有参考图。${matchingWarning}` : "",
-                perspectiveReference && !layoutReference ? "透视底稿按视觉识别结果估算。" : "",
-                perspectiveReference && layoutReference ? measuredFrame ? "入画范围按本次底稿测量，竖向尺寸采用示意值。" : "本次使用透视底稿与平面图，家具可见范围未测得。" : "",
+                furnitureOnlyGuide ? perspectiveNotice : perspectiveReference && estimatePerspective && hasPlanImage ? "户型透视底稿按图面识别的墙线、开口和家具占地绘制，高度和家具分件为示意。" : "",
+                perspectiveReference && layoutReference && !estimatePerspective && hasPlanImage ? measuredFrame
+                    ? "入画范围按本次底稿测量，竖向尺寸采用示意值。" : "本次使用透视底稿与平面图，家具可见范围未测得。" : "",
             ].filter(Boolean).join("\n\n");
-            const cadFurnitureRule = hasCadFurniture
-                ? "保留 CAD 平面中各编号家具的数量、位置和朝向。忽略未关联的家具符号。"
+            const cadFurnitureRule = hasPlanImage && hasCadFurniture
+                ? "保留 CAD 平面中各编号家具的数量、位置和朝向。其余家具按户型图上可辨认的位置处理。"
                 : "";
             const roomReferenceSet = new Set(roomReferenceIds);
-            const decorationReferences = references.slice(structuralReferences.length).flatMap(({ id }) =>
-                roomReferenceSet.has(id) ? [`第${referenceNumbers.get(id)}张`] : []);
+            const decorationReferences = reference.flatMap(({ asset }) =>
+                roomReferenceSet.has(asset.assetId) ? [`第${referenceNumbers.get(asset.assetId)}张`] : []);
             const decorationPrompt = [
                 "装饰限制适用于整张图。保持桌面、台面和柜顶整洁，墙面留白。禁止自行添加挂画、花瓶、花艺、盆栽、书、杯子、毛巾或其他摆件。忽略商品图和风格图中的陈列道具。",
                 decorationReferences.length ? `仅当设计要求明确点名某件装饰，并将 ${decorationReferences.join("、")} 中的对应房间参考图指定为该件装饰的外观时，才可加入该件。` : "本次没有可用的房间装饰参考图，以上装饰全部省略。",
             ].join("\n");
-            const finishing = "输出自然的室内摄影效果，画面里去除说明文字、框线与箭头。";
-            const withoutProduct = useSelectedPictures && !usePlanFurniture ? layoutRoom.furniturePlan?.filter((item) => item.reference === null && item.category.trim())
+            const hasWindowReference = Boolean(perspectiveNumber && projected?.adjacentWindowPoints?.length)
+                || hasPlanImage && (furnitureEntities.some((entity) => entity.kind === "window") || recognitionCurrent(layoutRoom)
+                && Boolean(layoutRoom.layoutAnalysis?.structureEdges?.some((edge) => edge.kind === "window" || edge.kind === "glazing")))
+                || Boolean(perspectiveNumber && (useCadWallsInPerspective || estimatePerspective)
+                    && (furnitureEntities.some((entity) => entity.kind === "window")
+                        || layoutRoom.layoutAnalysis?.structureEdges?.some((edge) => edge.kind === "window" || edge.kind === "glazing")));
+            const projectedWindows = perspectiveNumber ? projected?.windows : undefined;
+            const flatSpace = hasPlanImage && !cadLinework && !hasCadWalls && !planRevision && recognitionCurrent(layoutRoom)
+                ? structureForPrompt(guideRoom, camera, imageLayout, true, projectedWindows?.hidden) : undefined;
+            const finishing = "\n" + roomPhotographyText(layoutRoom, requirements, Boolean(birdseyeNumber), hasWindowReference, projectedWindows?.allHidden);
+            const withoutProduct = hasPlanImage && useSelectedPictures && !usePlanFurniture ? furniturePlan?.filter((item) => item.reference === null && item.category.trim())
                 .map((item) => [item.category, item.relativePosition].filter(Boolean).join(" · ")) : undefined;
-            const prompt = planOnly ? [
+            const prompt = manual ? makeManualPrompt(guideRoom, promptFurniture, references, camera, {
+                markedLayout,
+                localId: usesLocalPlan ? (layoutImage ?? localReference)?.id : undefined,
+                perspectiveId: perspectiveNumber ? perspectiveReferenceId : undefined,
+                space: hasPlanImage ? usesLocalPlan ? flatGeometryPrompt : (usesPerspective ? cadNotes?.space : undefined) : undefined,
+                hasCadStructure: hasPlanImage && (usesLocalPlan || usesPerspective) && hasCadWalls,
+                hasStructuredFurniture,
+                projection: projected,
+                frame: projected?.text || (measuredFrame && describeRoomFrame(furnitureEntities, furnitureUnit, camera, floorPlan, measuredFrame)),
+                furniture: usesLocalPlan && (hasStructuredFurniture || cadLinework) ? [planFurniturePrompt, flatFurnitureText].filter(Boolean).join("\n")
+                    : (usesPerspective && hasPlanImage ? cadNotes?.furniture : undefined),
+                matches: hasPlanImage ? evidenceFurniture : [],
+            }) : birdseyeNumber ? [
+                `从指定眼平机位拍摄同一个「${room.name}」，呈现已采用鸟瞰中的设计。`,
+                requirements, "\n机位与结构",
+                hasPlanImage ? planViewReferencePrompt + (locationNumber || planNumber ? "红点是相机站位，红箭头是拍摄方向。" : "") : projected?.text,
+                wholePlanPrompt,
+                perspectiveNumber ? `第${perspectiveNumber}张是同一机位的眼平透视底稿，用于对照镜头朝向和入画范围。${estimatePerspective
+                    ? hasPlanImage ? "墙窗和家具位置是图面估算，未画出的结构保留平面图和鸟瞰中的可见依据。" : "墙窗和家具位置是估算，按鸟瞰中可见的结构补足。"
+                    : hasPlanImage ? "竖向尺寸为示意，家具形状、款式与材质参考鸟瞰。" : "仅按底稿可见结构确定墙窗。"}${estimatePerspective ? "底稿中的颜色、高度和家具分件仅为示意。" : ""}` : "",
+                hasPlanImage && measuredFrame ? describeRoomFrame(furnitureEntities, furnitureUnit, camera, floorPlan, measuredFrame) : "",
+                birdseyeLayoutPrompt,
+                roomReferenceCameraPrompt(camera, floorPlan, layoutNumber ?? locationNumber ?? planNumber, perspectiveNumber,
+                    birdseyeNumber ? { number: birdseyeNumber, bounds: roomLocationBounds(room.location) } : undefined),
+                hasPlanImage ? "镜头只拍平面图可见开口露出的相邻区域。完整墙或窗仍显示为墙或窗，每侧开口分别核对。"
+                    : perspectiveNumber ? "沿透视底稿可见的开口表现相邻空间，不新增门窗。" : "沿鸟瞰中可见的开口表现相邻空间，不新增门窗。",
+                hasPlanImage ? flatGeometryPrompt : "",
+                hasPlanImage ? flatSpace : "",
+                "\n家具与款式",
+                markedLayout || planFurniturePrompt,
+                !markedLayout && referenceFurnitureText ? (hasPlanImage ? `按局部户型保留以下家具。\n${referenceFurnitureText}` : `家具类别与数量：\n${referenceFurnitureText}`) : "",
+                styles,
+                cameraReferencePrompt,
+                !planOnly ? matchedFurniturePrompt(shownFurniture, referenceNumbers, usePlanFurniture, { concise: true }) : "",
+                ...references.slice(additionalReferenceStart).map(({ id, name }) => id === room.cameraReferenceAssetId ? "" : `第${referenceNumbers.get(id)}张图：${name}。`),
+                finishing,
+            ].filter(Boolean).join("\n") : planOnly ? [
                 task,
+                requirements, "\n机位与结构",
                 layoutNumber && cadFurnitureOnly
-                    ? `第${layoutNumber}张给出已关联的 CAD 家具线条和 F 编号。按第${locationNumber}张${cadLinework ? "CAD 局部线稿" : "原户型局部"}确定墙体、门窗和开放口。两张图中同一位置的同一家具只摆放一次。`
-                    : layoutNumber ? `第${layoutNumber}张是房间平面主图。实线墙体、门窗、开放口和编号家具以这张图及下方数据为准。第${locationNumber}张${cadLinework ? "CAD 局部线稿" : "原户型局部"}用于核对周围空间及平面主图未标出的构件。`
-                        : `第${locationNumber}张是${cadLinework ? "从 DXF 绘制的局部 CAD 线稿" : "原户型局部"}。蓝线圈出本次房间，按图上能辨认的墙、门窗、开放口和家具布置生成。`,
-                `从第${layoutNumber ?? locationNumber}张的红点沿红箭头水平拍摄，保持眼平室内视角和所选站位。画面的左右以人在红点面向箭头时为准，家具允许遮挡或出画。图中其他视线符号和尺寸线仅为制图标注。`,
-                "保留图纸上可辨认的开放交界和通道。蓝色轮廓线只标出房间范围。用有明确墙体图元的线段确定墙面，边界上的空白或未确定的结构维持平面图中的空间关系。",
+                    ? `第${layoutNumber}张是含 CAD 家具图元的局部户型。按 F 编号保留家具，用底图核对墙体、门窗和开放口。叠在同一位置的同一家具只摆放一次。`
+                    : layoutNumber ? `第${layoutNumber}张是房间平面主图。实线墙体、门窗、开放口和编号家具以这张图及下方数据为准。`
+                        : locationNumber ? `第${locationNumber}张是${cadLinework ? "从 DXF 绘制的局部 CAD 线稿" : "原户型局部"}。按箭头取景，保留图上可辨认的墙、门窗、开放口和家具布置。`
+                            : "按房间布局依据保留可辨认的墙、门窗、开放口和家具布置。",
+                wholePlanPrompt,
+                perspectiveNumber ? `第${perspectiveNumber}张是同一机位的眼平透视底稿，用于核对朝向、画幅和可见范围。${hasPlanImage ? "墙窗、开口和家具按平面依据确定。" : "按底稿中可见的墙窗和家具关系呈现，不补造结构。"}${estimatePerspective ? "底稿的颜色、高度和家具分件为示意。" : ""}` : "",
+                projected?.text,
+                measuredFrame ? describeRoomFrame(furnitureEntities, furnitureUnit, camera, floorPlan, measuredFrame) : "",
+                roomReferenceCameraPrompt(camera, floorPlan, layoutNumber ?? locationNumber ?? planNumber, perspectiveNumber),
+                hasPlanImage ? "保留平面参考中可辨认的开放交界和通道。只将明确标出的墙线视为墙面，未确认的边界按图中空间关系处理。"
+                    : perspectiveNumber ? "按眼平底稿中可见的墙窗与开口还原空间，不新增结构。" : "按当前已上传参考中可辨的墙窗与开口还原空间，不新增结构。",
                 flatGeometryPrompt,
-                cadLinework?.dividerHint,
-                !hasCadWalls && !drawing?.floorPlanCrop?.sourceHandles ? cadLinework?.structureHint : "",
-                flatSpace ? `图面可辨认的空间关系。房间方位按平面图描述。\n${flatSpace}` : "",
-                planFurniturePrompt,
-                directFurniturePrompt,
-                flatFurnitureText ? `按平面图保留下列家具及其数量、位置和相对关系。\n${flatFurnitureText}` : "",
+                flatSpace ? `以下空间描述用于补充识图结果，开口和相邻区域以本次平面参考中的可见依据为准。\n${flatSpace}` : "",
+                "\n家具与款式",
+                markedLayout || planFurniturePrompt,
+                !markedLayout && referenceFurnitureText ? (hasPlanImage ? `按平面图保留下列家具及其数量、位置和相对关系。\n${referenceFurnitureText}` : `家具类别与数量：\n${referenceFurnitureText}`) : "",
+                styles,
+                cameraReferencePrompt,
                 "按图保留大件家具的种类、数量与位置。保持通道畅通。",
-                requirements ? `将下方装修要求应用于上述布局。已提供的结构、机位和家具布置优先。\n${requirements}` : "",
                 finishing,
             ].filter(Boolean).join("\n") : (measuredFrame && perspectiveNumber && layoutNumber ? [
                 task,
-                `保持第${perspectiveNumber}张的眼平机位、画幅、墙角和遮挡关系。沿底稿的画边渲染可见家具，保持镜头距离。`,
-                `按第${layoutNumber}张局部平面的房间轮廓、门窗及家具编号核对布置。红点是站位，扇形是水平取景范围。`,
+                requirements, "\n机位与结构",
+                `第${perspectiveNumber}张用于确定眼平机位、画幅和遮挡关系。沿用镜头位置、朝向和距离。`,
+                `房间轮廓、门窗、家具占地和形状以第${layoutNumber}张平面为准。红点是站位，扇形是水平取景范围。`,
+                cadLinework && locationNumber !== layoutNumber ? `第${locationNumber}张 CAD 局部图用于核对原图墙线、开口和编号家具。` : "",
+                wholePlanPrompt,
                 describeRoomFrame(furnitureEntities, furnitureUnit, camera, floorPlan, measuredFrame),
                 hiddenFurniture.size ? `本机位底稿中未露出${[...hiddenFurniture].join("、")}，维持当前遮挡或出画状态。` : "",
                 furnitureEntities.some((entity) => entity.kind === "window" && measuredFrame.has(entity.id)) ? "保留可见窗洞和窗框，玻璃保持透光。" : "",
                 "画外或遮住的家具维持原位。",
-                requirements,
+                cameraReferencePrompt,
+                cadNotes?.space,
+                "\n家具与款式",
+                cadNotes?.furniture,
                 matchedFurniturePrompt(shownFurniture, referenceNumbers, usePlanFurniture, { concise: true }),
-                ...references.slice(structuralReferences.length).flatMap(({ id, name }) => shownFurniture.some(({ reference }) => reference?.assetId === id)
+                styles,
+                ...references.slice(additionalReferenceStart).flatMap(({ id, name }) => shownFurniture.some(({ reference }) => reference?.assetId === id) || id === room.cameraReferenceAssetId
                     ? [] : [`第${referenceNumbers.get(id)}张图：${name}。`]),
             ] : [
                 task,
-                perspectiveNumber ? `第${perspectiveNumber}张透视底稿是构图主图。保持水平眼平视角、正前方开口、家具朝向和遮挡关系，保持画面左右两侧的布置和当前取景。${layoutNumber ? `以第${layoutNumber}张核对家具类型、尺寸与数量，允许家具被遮挡或出画。底稿中的家具形体和竖向高度为示意。` : "墙高和物体尺寸取合理视觉比例，底稿省略的家具按标注户型和布局要求处理。"}将示意色块渲染成真实材质及对应商品。` : "",
+                requirements, "\n机位与结构",
+                perspectiveNumber ? estimatePerspective
+                    ? `第${perspectiveNumber}张是按图面估计的眼平透视底稿，用于参考站位、朝向及画幅。${hasPlanImage ? "墙体、开口、家具数量和形状以平面图为准。" : "按底稿和其他已上传参考中可见的空间关系呈现，不补造结构。"}底稿的颜色和高度为示意。`
+                    : `第${perspectiveNumber}张透视底稿用于确定眼平机位、画幅和遮挡关系。${hasPlanImage ? "墙体、门窗、家具数量、位置和形状按平面参考。" : "按底稿中可见的墙窗、开口和家具位置还原，不新增结构。"}材质按设计要求及商品图。` : "",
                 layoutNumber ? cadStructure
-                    ? `第${layoutNumber}张是已关联图元绘制的 CAD 房间平面。${cadFurnitureOnly ? `CAD 图元提供已编号家具的占地、位置和正面。请以第${planNumber}张和第${locationNumber}张标注户型核对墙体、门窗和开口。` : "已标出的墙体和门窗以它为准，保留开口。"}红色箭头是相机方向，家具符号内的箭头是已指定的正面。`
+                    ? `第${layoutNumber}张是已关联图元绘制的 CAD 房间平面。${cadFurnitureOnly ? `CAD 图元提供已编号家具的占地、位置和正面。${cadPlanCheck ? `请以${cadPlanCheck}核对墙体、门窗和开口。` : "墙体、门窗和开口按平面图元及本图确认。"}` : "已标出的墙体和门窗以它为准，保留开口。"}红色箭头是相机方向，家具符号内的箭头是已指定的正面。`
                     : `第${layoutNumber}张是设计师编辑的房间平面图。已绘制的实线墙体、门窗、虚线开放口以及家具占地与朝向优先于原始户型及识别文字。F 编号标识单件家具，符号内的箭头指向家具正面，红色箭头是相机拍摄方向。按清单保留已摆放家具的种类和数量。` : "",
-                `第${planNumber}张是完整标注户型，蓝色轮廓标出目标房间。第${locationNumber}张是同一户型的局部放大。以红点和箭头锁定相机。${hasCadFurniture || layoutNumber && !cadStructure ? "这两张图用来核对房间边界和补充未绘制的墙体、门窗及相邻空间。" : "保留图上可辨认的家具类型、数量、位置和朝向。仅按设计师明确提出的家具改动调整，识别文字与图纸冲突时按图纸。图上没有家具布置的区域可按设计要求布置。"}商品图只参考外观、颜色和材质，忽略商品图的构图、摆放和背景。`,
-                cadRevision
-                    ? `机位以第${layoutNumber ?? planNumber}张图的红点和箭头为准。从红点沿箭头水平取景，以这个站位判定画面左右。允许家具被遮挡或出画，保持机位和朝向。`
-                    : roomCameraPrompt(camera, landmarks, layoutNumber ?? planNumber),
+                wholePlanPrompt,
+                locationNumber ? `第${locationNumber}张是${cadLinework ? "CAD 局部线稿与机位" : "目标房间局部户型与机位"}。以红点和箭头锁定相机。${hasCadFurniture || layoutNumber && !cadStructure ? "用局部图补充未绘制的墙体、门窗及相邻空间。" : "保留图上可辨认的家具类型、数量、位置、朝向与形状。识别文字与图纸冲突时按图纸，按设计师的明确要求调整家具。"}商品图只参考外观、颜色和材质。`
+                    : !hasPlanImage && !perspectiveNumber && !birdseyeNumber && layoutFurniture.length
+                        ? "家具画面左右位置按保存机位与落点换算，未附平面或透视图，空间结构仅按实际商品与风格参考判断。" : "",
+                roomReferenceCameraPrompt(camera, floorPlan, layoutNumber ?? locationNumber ?? planNumber, perspectiveNumber),
+                flatSpace,
+                projected?.text,
                 selectedCadReference ? "DXF 线稿中缺失的图元保持未知。" : "",
-                requirements,
                 planGeometryPrompt,
-                planFurniturePrompt,
-                matchedFurniturePrompt(fixedFurniture, referenceNumbers, usePlanFurniture),
-                ...references.slice(1).map(({ id, name }) => `第${referenceNumbers.get(id)}张图：${name}`),
+                "\n家具与款式",
+                markedLayout || planFurniturePrompt,
+                !hasStructuredFurniture && !markedLayout ? referenceFurnitureText : "",
+                matchedFurniturePrompt(shownFurniture, referenceNumbers, usePlanFurniture),
+                cameraReferencePrompt,
+                ...references.slice(additionalReferenceStart).map(({ id, name }) => id === room.cameraReferenceAssetId ? "" : `第${referenceNumbers.get(id)}张图：${name}`),
                 ...(!fixedFurniture.length ? productReferences.map((item) => [item.name, item.type, furnitureAppearanceDescription(item)].filter(Boolean).join(" · ")) : []),
-            ]).concat(cadFurnitureRule, withoutProduct?.length ? `以下家具按布局与设计文字处理，不套用商品参考图：${withoutProduct.join("；")}。` : "", decorationPrompt, finishing).filter(Boolean).join("\n");
+            ]).concat(styles, cadFurnitureRule, withoutProduct?.length ? `以下家具按布局与设计文字处理，不套用商品参考图：${withoutProduct.join("；")}。` : "", decorationPrompt, finishing).filter(Boolean).join("\n");
             await assertCadCurrent();
             assertRoomCurrent();
             const settings = { model: imageConfig.model, quality: imageConfig.quality,
-                size: perspectiveReference && imageConfig.size === "auto" ? "1024x1024" : imageConfig.size, background: imageConfig.background };
-            if (previewOnly) {
-                const currentRoom = roomsRef.current.find(({ id }) => id === activeRoomIdRef.current) || roomsRef.current[0];
-                if (stageRef.current !== 4 || currentRoom?.id !== room.id) return;
-                const chosenAssets = planOnly ? [...new Set(roomReferenceIds)].flatMap((id) => {
-                    const asset = findAsset(id);
-                    return asset && id !== floorPlanId ? [asset] : [];
-                }) : pictures.map(({ asset }) => asset);
-                const unmatched = chosenAssets.flatMap((asset) => {
-                    if (referenceNumbers.has(asset.assetId)) return [];
-                    const product = projectFurniture.get(asset.assetId);
-                    return [{
-                        id: asset.assetId,
-                        label: product ? `${furnitureCategory(product)} · ${product.name}（${product.catalogId}）` : asset.name,
-                        url: asset.url,
-                    }];
-                });
-                setRoomGenerationPreview({
-                    roomId: room.id, key: matchKey, annotationKey, count, planOnly, settings, prompt, unmatchedReferences: unmatched, furnitureMatches: evidenceFurniture,
-                    usePerspectiveDraft, planRevision, cadRevision, cadNotice, cadFurnitureOnly, perspectiveUnavailable: usePerspectiveDraft && !perspectiveReference, structuralReferenceCount: structuralReferences.length,
-                    ...(layoutAnalysisTimedOut ? { layoutAnalysisTimedOut: true } : {}),
-                    geometryEvidence, matchingWarning, layoutRecognitionNotice, configuredSize: imageConfig.size, frameVisibility: measuredFrame,
-                    references: references.map(({ id, name, dataUrl }) => ({ id, label: name, url: dataUrl })),
-                });
-                return;
-            }
-            if (!imageGeneration) return;
-            if (expected && (expected.prompt !== prompt || JSON.stringify(expected.settings) !== JSON.stringify(settings)
-                || expected.references.length !== references.length || references.some(({ id, name, dataUrl }, index) => {
-                    const reference = expected.references[index];
-                    return reference.id !== id || reference.label !== name || reference.url !== dataUrl;
-                }))) {
-                throw new Error("生图输入在核对后发生了变化，请重新打开“核对生图输入”。");
-            }
-            const savedReferenceIds = new Map<string, string>();
-            const structuralIds = new Set(structuralReferences.map(({ id }) => id));
-            const baseIndex = layoutRoom.candidates?.length || 0;
-            for (let index = 0; index < count; index++) {
-                imageStage = undefined;
-                imageRequestId = undefined;
-                remoteResultUrl = undefined;
-                await assertCadCurrent();
-                assertRoomCurrent();
-                const layoutNote = layoutAnalysisTimedOut ? " · 沿用已有机位" : "";
-                const perspectiveNote = usePerspectiveDraft && !perspectiveReference
-                    ? cadStructure ? " · 使用 CAD 房间平面" : planRevision ? " · 使用 2D 平面布置" : " · 本次沿用标注户型" : "";
-                imageStage = "生图";
-                imageRequestId = nanoid();
-                setWorkingDetail(`正在生成${room.name}效果图（${index + 1}/${count}）${layoutNote}${perspectiveNote} · 请求编号 ${imageRequestId}`);
-                const result = await imageGeneration.execute({ projectId, requestId: imageRequestId, operation: "edit", prompt, settings, references, referenceDescriptionsIncluded: true }, signal);
-                imageStage = "保存候选";
-                if (/^https?:\/\//i.test(result.dataUrl)) remoteResultUrl = result.dataUrl;
-                setWorkingDetail(`正在读取返回的图片并保存${room.name}候选…`);
-                await assertCadCurrent();
-                assertRoomCurrent();
-                const candidateName = `${room.name}${variant ? `-${variant.name}` : ""}-候选-${baseIndex + index + 1}`;
-                if (!savedReferenceIds.size) {
-                    for (const { id, dataUrl, name } of references) {
-                        const structural = structuralIds.has(id);
-                        if (!structural && !cadProducts.has(id)) continue;
-                        const file = await readInteriorResultImage(dataUrl, `${candidateName}-${name}${structural ? ".png" : ""}`, signal);
-                        const item = await importImage(projectId, file, signal);
-                        assertRoomCurrent();
-                        if (item.projectId !== projectId || item.kind !== "IMAGE") throw new Error("生图参考图保存结果无效。");
-                        if (!imageAssetsRef.current.some((asset) => asset.assetId === item.assetId)) pendingAssetsRef.current.set(item.assetId, item);
-                        savedReferenceIds.set(id, item.assetId);
-                    }
-                }
-                const asset = await appendGeneratedAsset(result.dataUrl, `${candidateName}.png`, floorPlan.assetId, prompt, signal);
-                assertRoomCurrent();
-                const candidate: InteriorCandidate = {
-                    assetId: asset.assetId, inputKey, prompt, model: settings.model, camera,
-                    sourceAssetIds: [...new Set([floorPlan.assetId, ...references.map(({ id }) => savedReferenceIds.get(id) ?? id)])],
-                    generationReferences: references.map(({ id, name }) => ({ assetId: savedReferenceIds.get(id) ?? id, label: name })),
-                    ...(layoutAnalysisTimedOut ? { layoutAnalysisTimedOut: true } : {}),
-                    ...(geometryEvidence ? { geometryEvidence } : {}),
-                    ...(evidenceFurniture.length ? { furnitureMatches: evidenceFurniture.map((match) => {
-                        const assetId = match.reference && savedReferenceIds.get(match.reference.assetId);
-                        return assetId && match.reference ? { ...match, reference: { ...match.reference, assetId } } : match;
-                    }) } : {}),
-                    ...(variant ? { designVariant: { name: variant.name, style: variant.style, furniture: productReferences.filter(({ assetId }) => furnitureIds.has(assetId)) } } : {}),
-                };
-                setRooms((items) => items.map((item) => item.id === room.id ? { ...item, candidates: [...(item.candidates || []), candidate] } : item));
-            }
-            return layoutAnalysisTimedOut;
+                size: perspectiveReference && imageConfig.size === "auto" ? "1024x1024" : imageConfig.size, background: imageConfig.background,
+                ...(imageComplexity(imageConfig.model, imageSettings.complexity) ? { complexity: imageComplexity(imageConfig.model, imageSettings.complexity) } : {}) };
+            const structuralReferenceIds = structuralReferences.map(({ id }) => id);
+            const archiveReferenceIds = references.filter(({ id }) => structuralReferenceIds.includes(id) || id === overviewId || cadProducts.has(id)).map(({ id }) => id);
+            const sourceAssetIds = [...new Set([floorPlan.assetId, ...(overviewId ? [overviewId] : []), ...(room.cameraReferenceAssetId ? [room.cameraReferenceAssetId] : []),
+                ...references.filter(({ id }) => !archiveReferenceIds.includes(id)).map(({ id }) => id)])];
+            const input: RoomGenerationPreview = {
+                projectId, roomId: room.id, key: manualAfterAnalysis?.key, inputKey, count, camera, settings, prompt,
+                references, structuralReferenceIds, archiveReferenceIds, sourceAssetIds, furnitureMatches: evidenceFurniture,
+                birdseyeAssetId: overviewId, perspectiveNotice, cadNotice,
+                perspectiveRenderMs: perspectiveReference ? perspectiveRenderMs : undefined,
+                perspectiveUnavailable: usePerspectiveDraft && !perspectiveReference && !furnitureOnlyGuide
+                    && (explicitPerspective || !estimatePerspective || !hasPlanImage), geometryEvidence, matchingWarning: [matchingWarning, styledFurniture.warning].filter(Boolean).join(" ") || undefined,
+                layoutRecognitionNotice, ...(layoutAnalysisTimedOut ? { layoutAnalysisTimedOut: true } : {}),
+                ...(room.cameraReferenceAssetId ? { cameraReferenceAssetId: room.cameraReferenceAssetId } : {}),
+                ...(variant ? { designVariant: { name: variant.name, style: variant.style, furniture: productReferences.filter(({ assetId }) => furnitureIds.has(assetId)) } } : {}),
+                assertCurrent: async (signalForCheck) => {
+                    if (manualAfterAnalysis) return assertManualCurrent(manualAfterAnalysis.key, signalForCheck);
+                    await assertCadCurrent(signalForCheck);
+                    assertRoomCurrent(signalForCheck);
+                },
+            };
+            return await publish(input, layoutRoom);
         } catch (cause) {
-            const detail = cause instanceof Error ? cause.message : `${room.name}生成失败`;
+            const causeMessage = cause instanceof Error ? cause.message : `${room.name}生成失败`;
+            const detail = imageStage === "生图" && /HTTP 524\b/.test(causeMessage)
+                ? "上游图片服务等待超时（HTTP 524）。可先核对本次参考图，再重试。" : causeMessage;
             const message = imageRequestId ? `${detail}（请求编号 ${imageRequestId}）` : detail;
-            if (!controller.signal.aborted && isCurrentWorkflowProject()) {
+            if ((!controller.signal.aborted || pendingResult) && isCurrentWorkflowProject()) {
                 setError(message, analyzingLayout ? "roomLayout" : furnitureMatchFailed ? "furnitureMatching"
-                    : imageStage === "生图" ? "roomGateway" : imageStage === "保存候选" ? "roomSave" : "roomInput", remoteResultUrl);
+                    : imageStage === "生图" ? "roomGateway" : imageStage === "保存候选" ? "roomSave" : "roomInput", remoteResultUrl, pendingResult);
             }
             if (fromAssistant) {
                 const stage = analyzingLayout ? "布局分析" : furnitureMatchFailed ? "家具参考图匹配" : imageStage;
-                throw stage ? new Error(`${stage}失败：${message}`) : cause;
+                throw stage ? new AssistantImageStepError(`${stage}失败：${message}`, pendingResult) : cause;
             }
         } finally {
             execution?.signal?.removeEventListener("abort", abort);
             if (controllerRef.current === controller) { controllerRef.current = null; setBusy(false); setWorkingDetail(""); }
         }
     };
-    const sections = useMemo<InteriorDocumentSection[]>(() => [{ title: "方案状态", details: missingDeliverables.length ? ["阶段草案，仅包含当前已采用内容。", `尚未完成采用：${missingDeliverables.join("、")}`] : ["当前房间清单中的方案均已采用。", "本设计文档用于方案沟通，不作为施工图或尺寸依据。"] }, { title: "户型图", imageAssetId: floorPlan?.assetId, details: [floorPlan?.name || "尚未选择", "AI 根据图中可见信息判断家具布置符号；家具符号不是建筑墙体或房间边界。", ...(selectedCadReference ? [`DXF 来源：${selectedCadReference.fileName}`, `来源图层：${selectedCadReference.layer || "全部图层"}`, `未支持的已解析图元：${selectedCadReference.skippedEntities} 个；线稿不等于完整施工图`] : [])] }, { title: "设计方向", details: [`全屋风格：${style}`, `房间数量：${rooms.length}`] }, ...(adoptedBird ? [{ title: "已采用全屋概念草案", imageAssetId: adoptedBird.assetId, workflowRef: { kind: "birdseye" as const }, details: ["用于沟通全屋色彩、材质与空间关系，不代表精确家具布局"] }] : []), ...rooms.flatMap((room) => {
+    const sections = useMemo<InteriorDocumentSection[]>(() => [{ title: "方案状态", details: missingDeliverables.length ? ["阶段草案，仅包含当前已采用内容。", `尚未完成采用：${missingDeliverables.join("、")}`] : ["当前房间清单中的方案均已采用。", "本设计文档用于方案沟通，不作为施工图或尺寸依据。"] }, { title: "户型图", imageAssetId: floorPlan?.assetId, details: [floorPlan?.name || "尚未选择", "AI 根据图中可见信息判断家具布置符号；家具符号不是建筑墙体或房间边界。", ...(selectedCadReference ? [`DXF 来源：${selectedCadReference.fileName}`, `来源图层：${selectedCadReference.layer || "全部图层"}`, `未支持的已解析图元：${selectedCadReference.skippedEntities} 个；线稿不等于完整施工图`] : [])] }, { title: "设计方向", details: [`全屋风格：${style}`, `房间数量：${rooms.length}`] }, ...(adoptedBird ? [{ title: "已采用的 全屋鸟瞰", imageAssetId: adoptedBird.assetId, workflowRef: { kind: "birdseye" as const }, details: ["为各房间提供配色、材质和家具外观参考"] }] : []), ...rooms.flatMap((room) => {
         const candidate = adoptedRoom(room);
         if (!candidate) return [];
         const furnitureDetails = candidate.designVariant
@@ -1858,21 +3069,21 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         const visualAssets = getAssistantVisualAssets(stage, includedAssets, assistantAssetRoles);
         let images = await Promise.all(visualAssets.map(async (asset) => {
             signal.throwIfAborted();
+            const identity = { assetId: asset.assetId, name: asset.name, role: [...(assistantAssetRoles.get(asset.assetId) || [])].join("、"), tags: assetTags[asset.assetId] || [] };
             const activeLocationRoom = asset.assetId === floorPlanId && assistantCurrentRoom && isRoomLocationValid(assistantCurrentRoom.location, floorPlanId) ? assistantCurrentRoom : undefined;
             if (activeLocationRoom?.location) {
                 const annotations = rooms.filter((room) => room.id !== activeLocationRoom.id && isRoomLocationValid(room.location, floorPlanId)).map((room) => ({ name: room.name, location: room.location! }));
-                return { assetId: asset.assetId, name: asset.name, role: [...(assistantAssetRoles.get(asset.assetId) || [])].join("、"), tags: assetTags[asset.assetId] || [], dataUrl: await createRoomLocationReference(asset.url, activeLocationRoom.location, signal, activeLocationRoom.name, annotations, { preservePlanDetails: true, camera: getRoomCamera(activeLocationRoom, floorPlanId) }) };
+                const dataUrl = await createRoomLocationReference(asset.url, activeLocationRoom.location, signal, activeLocationRoom.name, annotations,
+                    { preservePlanDetails: true, uploadMaxSide: 1800, camera: getRoomCamera(activeLocationRoom, floorPlanId) });
+                return { ...identity, dataUrl };
             }
-            const response = await fetch(asset.url, { signal });
-            if (!response.ok) throw new Error(`无法读取素材图片：${asset.name}`);
-            const blob = await response.blob();
-            const dataUrl = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result));
-                reader.onerror = () => reject(new Error(`无法读取素材图片：${asset.name}`));
-                reader.readAsDataURL(blob);
-            });
-            return { assetId: asset.assetId, name: asset.name, role: [...(assistantAssetRoles.get(asset.assetId) || [])].join("、"), tags: assetTags[asset.assetId] || [], dataUrl };
+            try {
+                const { upload } = await readFloorPlanUpload(asset.url, signal, asset.assetId === floorPlanId ? 1800 : 1280);
+                return { ...identity, dataUrl: await readInteriorBlobDataUrl(upload, signal) };
+            } catch (cause) {
+                signal.throwIfAborted();
+                throw new Error(`无法读取素材图片：${asset.name}`, { cause });
+            }
         }));
         assertCurrentWorkflowProject(signal);
         const furnitureSearches = (toolResults || []).filter((step) => step.operation === "search_furniture" && step.status === "applied" && Array.isArray(step.result?.furnitureItems));
@@ -1903,7 +3114,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         const request: InteriorAssistantRequest = {
             projectTitle,
             style,
-            workflowStage: stage === 3 ? "全屋概念草案" : stage === 4 ? "房间设计" : stage === 5 ? "全屋鸟瞰汇总" : "户型与全屋要求",
+            workflowStage: stage === 3 ? "全屋鸟瞰" : stage === 4 ? "房间设计" : stage === 5 ? "全屋鸟瞰汇总" : "户型与全屋要求",
             currentRoom: assistantCurrentRoom ? {
                 id: assistantCurrentRoom.id,
                 name: assistantCurrentRoom.name,
@@ -1914,17 +3125,37 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 camera: getRoomCamera(assistantCurrentRoom, floorPlanId),
                 status: roomStatus(assistantCurrentRoom),
                 locationStatus: !isRoomLocationValid(assistantCurrentRoom.location, floorPlanId) ? "待设置位置" : assistantCurrentRoom.location?.origin === "ai" ? "已定位（AI 估计，可直接使用）" : "已定位",
-                ...(assistantCurrentRoom.location ? { location: { origin: assistantCurrentRoom.location.origin, points: assistantCurrentRoom.location.points } } : {}),
+                ...(isRoomLocationValid(assistantCurrentRoom.location, floorPlanId) ? { location: { origin: assistantCurrentRoom.location.origin, points: assistantCurrentRoom.location.points } } : {}),
                 references: assistantCurrentRoom.referenceAssetIds.map((id) => ({ name: findAsset(id)?.name || id, tags: assetTags[id] || [] })),
                 furniture: (assistantCurrentRoom.furnitureReferences || []).map((item) => ({ name: item.name, category: furnitureCategory(item), variant: item.variant, dimensions: roomFurnitureDimensions(item), styleTags: item.style_tags, materialTags: item.material_tags, colorTags: item.color_tags, roomTags: item.room_tags, functionTags: item.function_tags, visualDescription: item.visual_description, assetId: item.assetId })),
                 candidates: (assistantCurrentRoom.candidates || []).map((candidate) => ({ assetId: candidate.assetId, name: findAsset(candidate.assetId)?.name || candidate.assetId })),
                 ...(adoptedRoom(assistantCurrentRoom) ? { adoptedImageName: findAsset(adoptedRoom(assistantCurrentRoom)!.assetId)?.name } : {}),
             } : undefined,
+            roomLayout: assistantCurrentRoom ? (() => {
+                const conditions = manualRoomConditions(assistantCurrentRoom, projectCadDrawing);
+                const prepared = roomGenerationPreview?.projectId === projectId && roomGenerationPreview.roomId === assistantCurrentRoom.id
+                    && roomGenerationPreview.key === conditions.key && roomGenerationPreview.sourceAssetIds.every((id) => getAvailableIds().has(id))
+                    ? roomGenerationPreview : undefined;
+                const current = hasReusableWholeHomeRoomLayout(assistantCurrentRoom, floorPlanId, projectCadDrawing);
+                return {
+                    space: current ? assistantCurrentRoom.layoutAnalysis?.space : undefined,
+                    source: current ? assistantCurrentRoom.layoutAnalysis?.cadRevision ? "CAD 局部分析" : "当前户型逐房布局" : undefined,
+                    selectedReferences: [...conditions.kinds.map((kind) => roomReferenceNames[kind]), ...conditions.assetIds.map((id) => findAsset(id)?.name ?? id)],
+                    preparedReferences: prepared?.references.map(({ name }) => name),
+                    currentPrompt: prepared || roomPromptEdit(assistantCurrentRoom) || assistantCurrentRoom.assistantGenerationPrompt
+                        ? effectiveRoomPrompt(assistantCurrentRoom, prepared?.prompt) : undefined,
+                };
+            })() : undefined,
+            wholeHomeLayout: {
+                located: floorPlanAnnotations.length,
+                analyzed: rooms.filter((room) => hasReusableWholeHomeRoomLayout(room, floorPlanId, projectCadDrawing)).length,
+                unlocatedNames: wholeHomeLayoutScan?.floorPlanId === floorPlanId ? wholeHomeLayoutScan.unlocatedNames : [],
+            },
             floorPlanAnnotations: floorPlanAnnotations.map(({ id, name, location }) => ({ roomId: id, roomName: name, origin: location.origin, points: location.points })),
             generationSettings: { model: imageConfig.model, quality: imageConfig.quality, size: imageConfig.size, count: stage === 4 ? 1 : imageCount, background: imageConfig.background || "默认" },
             floorPlanName: floorPlan?.name,
             cad: cadPlan ? { fileName: cadPlan.fileName, layer: selectedCadReference?.layer, skippedEntities: cadPlan.skippedEntities, outlines: cadPlan.outlines.map(({ layer, closed, area }) => ({ layer, closed, area })) } : undefined,
-            birdseye: { status: adoptedBird ? "全屋概念草案已采用" : birdseyeCandidates.length ? "有待确认全屋概念草案" : "暂无全屋概念草案", candidateNames: birdseyeCandidates.map((candidate) => findAsset(candidate.assetId)?.name || candidate.assetId), adoptedImageName: adoptedBird ? findAsset(adoptedBird.assetId)?.name : undefined },
+            birdseye: { status: adoptedBird ? "全屋鸟瞰已采用" : birdseyeCandidates.some((candidate) => candidate.inputKey === birdKey) ? "有 全屋鸟瞰待采用" : "暂无当前户型的 全屋鸟瞰", candidateNames: birdseyeCandidates.map((candidate) => findAsset(candidate.assetId)?.name || candidate.assetId), adoptedImageName: adoptedBird ? findAsset(adoptedBird.assetId)?.name : undefined },
             wholeHome: { status: adoptedWholeHome ? "全屋汇总已采用" : wholeHomeCandidates.length ? "有待确认全屋汇总" : canGenerateWholeHome ? "房间均已采用，可生成汇总" : "待完成房间方案", candidateNames: wholeHomeCandidates.map((candidate) => findAsset(candidate.assetId)?.name || candidate.assetId), adoptedImageName: adoptedWholeHome ? findAsset(adoptedWholeHome.assetId)?.name : undefined },
         rooms: rooms.map((room) => ({ id: room.id, name: room.name, type: room.type, brief: room.designPrompt ?? room.brief, furniturePlan: room.furniturePlan, furniturePlanSource: room.furniturePlanSource, referenceNames: room.referenceAssetIds.map((id) => findAsset(id)?.name || id), referenceTags: room.referenceAssetIds.flatMap((id) => assetTags[id] || []), furniture: (room.furnitureReferences || []).map((item) => ({ name: item.name, category: furnitureCategory(item), variant: item.variant, dimensions: roomFurnitureDimensions(item), styleTags: item.style_tags, materialTags: item.material_tags, colorTags: item.color_tags, roomTags: item.room_tags, functionTags: item.function_tags, visualDescription: item.visual_description, assetId: item.assetId })), status: roomStatus(room), candidateCount: room.candidates?.length || 0, candidates: (room.candidates || []).map((candidate) => ({ assetId: candidate.assetId, name: findAsset(candidate.assetId)?.name || candidate.assetId })), adoptedImageName: adoptedRoom(room) ? findAsset(adoptedRoom(room)!.assetId)?.name : undefined })),
             assets: includedAssets.map((asset) => ({ assetId: asset.assetId, name: asset.name, kind: asset.kind, tags: assetTags[asset.assetId] || [], role: [...(assistantAssetRoles.get(asset.assetId) || [])].join("、") || undefined })),
@@ -1951,9 +3182,13 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             toolResults,
         };
         assertCurrentWorkflowProject(signal);
-        return generateInteriorDesignAdvice(request, signal);
+        const response = await generateInteriorDesignAdvice(request, signal);
+        const analysis = response.analysis;
+        if (!analysis?.prompt) return response;
+        const roomId = analysis.promptRoomId || assistantCurrentRoom?.id;
+        return { ...response, analysis: { ...analysis, promptRoomId: rooms.some(({ id }) => id === roomId) ? roomId : undefined } };
     };
-    const applyAssistantToolCall = async (call: InteriorAssistantToolCall, attachments: InteriorAssistantAttachment[], signal: AbortSignal, onStep?: (step: InteriorAssistantToolStep) => void): Promise<InteriorAssistantToolStep[] | void> => {
+    const applyAssistantToolCall = async (call: InteriorAssistantToolCall, attachments: InteriorAssistantAttachment[], signal: AbortSignal, onStep?: (step: InteriorAssistantToolStep) => void, retrySearches?: InteriorAssistantToolResult[]): Promise<InteriorAssistantToolStep[] | void> => {
         assertCurrentWorkflowProject(signal);
         if (call.name === "interior_ops") {
             const importedAttachments = importedAssistantAttachmentsRef.current;
@@ -1978,7 +3213,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                         candidates: (room.candidates || []).map((candidate) => ({
                             assetId: candidate.assetId,
                             name: findAsset(candidate.assetId)?.name,
-                            current: Boolean(currentCandidate([candidate], candidate.assetId, roomKey(room), getAvailableIds())),
+                            current: Boolean(currentCandidate([candidate], candidate.assetId, roomCandidateKeys(room), getAvailableIds())),
                             ...(!beforeAssets.has(candidate.assetId) && candidate.furnitureMatches ? {
                                 furnitureMatches: candidate.furnitureMatches.map(({ category, reference, issue }) => ({ category, referenceName: reference?.name, referenceSource: reference?.source, issue })),
                             } : {}),
@@ -1994,7 +3229,23 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     assertCurrentWorkflowProject(signal);
                     const operationRooms = roomsRef.current;
                     if (op.type === "detect_rooms") {
-                    await detectRooms(true);
+                        await detectRooms(true, signal);
+                    } else if (op.type === "open_local_repaint") {
+                        const context = getAgentContext();
+                        const snapshot = context?.snapshot;
+                        const node = snapshot?.selectedNodeIds.length === 1 ? snapshot.nodes.find(({ id }) => id === snapshot.selectedNodeIds[0]) : undefined;
+                        if (!context || snapshot?.projectId !== projectId || !node || node.metadata?.assetId !== op.assetId) {
+                            throw new Error("请在画布上选中要修改的一张鸟瞰或房间效果图。");
+                        }
+                        const source = resolveInteriorSelection(op.assetId, { floorPlanId, rooms: operationRooms,
+                            birdseyeCandidates: birdseyeCandidatesRef.current, wholeHomeCandidates: wholeHomeCandidatesRef.current }, snapshot.nodes, snapshot.connections);
+                        const owner = source.kind === "design" && source.owners.length === 1 ? source.owners[0] : undefined;
+                        if (!owner || !owner.candidate.sourceAssetIds.includes(floorPlanId)) throw new Error("这张图缺少当前户型下可核对的候选来源。");
+                        const roomId = op.targetRoomId ?? (owner.target.kind === "room" ? owner.target.roomId : undefined);
+                        if (roomId && (!operationRooms.some((room) => room.id === roomId && roomReady(room))
+                            || owner.target.kind === "room" && owner.target.roomId !== roomId)) throw new Error("指定房间与当前图片的布局资料不匹配。");
+                        if (!context.openMaskEdit?.(node.id, { roomId, prompt: op.prompt })) throw new Error("画布选区已变化，请重新选择图片。");
+                        operationExtra = { editorOpened: true, assetId: op.assetId, roomId };
                     } else if (op.type === "select_room") {
                     const room = operationRooms.find((item) => item.id === op.roomId);
                     if (!room) throw new Error(`找不到房间“${op.roomName}”，未执行后续操作。`);
@@ -2077,51 +3328,75 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     if (!roomReady(room)) throw new Error(`${op.roomName}的名称、类型或户型位置缺失，不能归档候选。`);
                     if (!selectedImageId || !selectedImage || selectionContext?.kind !== "design" || !selectionContext.derived || selectionContext.owners.length !== 1) throw new Error("当前选中图片没有唯一的画布来源候选，不能自动归档；请从候选列表选择来源后再精修。 ");
                     const owner = selectionContext.owners[0];
-                    const sourceKey = owner.target.kind === "birdseye" ? birdKey : owner.target.kind === "whole-home" ? wholeHomeKeyForRooms(operationRooms) : roomKey(operationRooms.find((item) => item.id === owner.target.roomId) || room);
+                    const sourceKey = owner.target.kind === "birdseye" ? birdKey : owner.target.kind === "whole-home" ? wholeHomeKeyForRooms(operationRooms) : roomCandidateKeys(operationRooms.find((item) => item.id === owner.target.roomId) || room);
                     const snapshot = getProject(projectId);
                     const nodes = snapshot?.nodes || projectNodes;
                     const connections = snapshot?.connections || projectConnections;
                     if (!refinementAssetIds(owner.candidate.assetId, nodes, connections).has(selectedImageId)) throw new Error("未找到当前图片与来源候选的画布血缘关系，未归档。 ");
                     const node = nodes.find((item) => item.metadata?.assetId === selectedImageId || item.metadata?.images?.some((image: { assetId?: string; status: string }) => image.assetId === selectedImageId && image.status === "success"));
-                    const candidate = createRefinementCandidate(owner.candidate, selectedImageId, sourceKey, room.candidates || [], getAvailableIds(), { sourceAssetId: owner.candidate.assetId, nodeId: node?.id, relation: "recorded", note: "由方案助手根据当前选中画布结果归档" }, node?.metadata?.model || imageConfig.model, { candidateInputKey: roomKey(room), editMetadata: node?.metadata });
+                    const overviewId = roomBirdseyeId && (owner.target.kind === "birdseye" && owner.candidate.assetId === roomBirdseyeId
+                        || owner.candidate.sourceAssetIds.includes(roomBirdseyeId)) ? roomBirdseyeId : undefined;
+                    const candidate = createRefinementCandidate(owner.candidate, selectedImageId, sourceKey, room.candidates || [], getAvailableIds(), { sourceAssetId: owner.candidate.assetId, nodeId: node?.id, relation: "recorded", note: "由方案助手根据当前选中画布结果归档" }, node?.metadata?.model || imageConfig.model, { candidateInputKey: roomKeyWithBirdseye(room, overviewId), editMetadata: node?.metadata });
                     setRooms((items) => items.map((item) => item.id === room.id ? { ...item, candidates: [...(item.candidates || []), candidate] } : item));
                 } else if (op.type === "generate_room_variants") {
                     if (!operationRooms.some((room) => room.id === op.roomId)) throw new Error(`找不到房间“${op.roomName}”。`);
-                    const variants: Array<{ name: string; style: string; status: "applied" | "failed"; assetIds: string[]; error?: string }> = [];
-                    for (const variant of op.variants) {
+                    let variantProducts: ReadonlyMap<string, FurnitureCatalogItem> | undefined;
+                    if (retrySearches && op.variants.some(({ catalogIds }) => catalogIds.length)) {
+                        const requestedIds = new Set(op.variants.flatMap(({ catalogIds }) => catalogIds));
+                        const verifiedIds = new Set<string>();
+                        for (const { result } of retrySearches) {
+                            const search = result?.furnitureSearch as { roomId?: string } | undefined;
+                            if (search?.roomId !== op.roomId || !Array.isArray(result?.furnitureItems)) continue;
+                            for (const { catalogId } of result.furnitureItems) {
+                                if (requestedIds.has(catalogId)) verifiedIds.add(catalogId);
+                            }
+                        }
+                        const catalog = verifiedIds.size ? await furnitureCatalog.list(signal) : [];
                         assertCurrentWorkflowProject(signal);
-                        const room = roomsRef.current.find((item) => item.id === op.roomId);
-                        if (!room) throw new Error(`找不到房间“${op.roomName}”。`);
-                        const before = new Set((room.candidates || []).map((item) => item.assetId));
+                        variantProducts = new Map(catalog.filter(({ id }) => verifiedIds.has(id)).map((item) => [item.id, item]));
+                    }
+                    const variants: Array<{ name: string; style: string; status: "applied" | "failed" | "download"; assetIds: string[]; error?: string }> = [];
+                    for (const variant of op.variants) {
                         try {
-                            await generateRoom(room, true, undefined, { variant, signal });
                             assertCurrentWorkflowProject(signal);
+                            const room = roomsRef.current.find((item) => item.id === op.roomId);
+                            if (!room) throw new Error(`找不到房间“${op.roomName}”。`);
+                            const before = new Set((room.candidates || []).map((item) => item.assetId));
+                            await generateRoom(room, true, undefined, { variant, signal, variantProducts });
+                            assertCurrentWorkflowProject();
                             const assetIds = (roomsRef.current.find((item) => item.id === room.id)?.candidates || []).filter((item) => !before.has(item.assetId)).map((item) => item.assetId);
                             if (!assetIds.length) throw new Error("未生成有效候选。");
                             variants.push({ name: variant.name, style: variant.style, status: "applied", assetIds });
                         } catch (cause) {
-                            assertCurrentWorkflowProject(signal);
-                            variants.push({ name: variant.name, style: variant.style, status: "failed", assetIds: [], error: cause instanceof Error ? cause.message : "方案生成失败。" });
+                            assertCurrentWorkflowProject();
+                            const downloadAvailable = cause instanceof AssistantImageStepError && Boolean(cause.recovery);
+                            variants.push({ name: variant.name, style: variant.style, status: downloadAvailable ? "download" : "failed", assetIds: [],
+                                error: downloadAvailable ? "成图已返回，待下载并保存" : signal.aborted ? "操作已停止" : cause instanceof Error ? cause.message : "方案生成失败。" });
                         }
                     }
-                    operationExtra = { variants };
+                    const downloadCount = variants.filter((item) => item.status === "download").length;
                     const failedCount = variants.filter((item) => item.status === "failed").length;
-                    if (failedCount) {
-                        completeStep({ operation: op.type, status: "failed", result: { ...operationResult(), ...operationExtra }, error: `${variants.length - failedCount}/${variants.length} 套已完成，${failedCount} 套失败；已完成候选保留，不自动重做。` });
+                    operationExtra = {
+                        variants, ...(downloadCount ? { downloadAvailable: true } : {}),
+                        generatedCandidates: variants.flatMap(({ assetIds }) => assetIds.map((assetId) => ({ assetId, name: findAsset(assetId)?.name || assetId }))),
+                    };
+                    if (failedCount || downloadCount) {
+                        completeStep({ operation: op.type, status: "failed", result: { ...operationResult(), ...operationExtra },
+                            error: [`${variants.length - failedCount - downloadCount}/${variants.length} 套已保存`, downloadCount ? `${downloadCount} 套待下载` : "", failedCount ? `${failedCount} 套待重试` : ""].filter(Boolean).join("，") + "。" });
                         continue;
                     }
                 } else if (op.type === "generate_room") {
                     const room = operationRooms.find((item) => item.id === op.roomId);
                     if (!room) throw new Error(`找不到房间“${op.roomName}”。`);
                     const layoutTimedOut = await generateRoom(room, true, op.prompt, { signal });
-                    assertCurrentWorkflowProject(signal);
-                    const generatedCandidates = (roomsRef.current.find((item) => item.id === room.id)?.candidates || [])
-                        .filter(({ assetId }) => !beforeAssets.has(assetId))
-                        .map(({ assetId }) => ({ assetId, name: findAsset(assetId)?.name || assetId }));
+                    assertCurrentWorkflowProject();
+                    const generated = (roomsRef.current.find((item) => item.id === room.id)?.candidates || []).filter(({ assetId }) => !beforeAssets.has(assetId));
+                    const generatedCandidates = generated.map(({ assetId }) => ({ assetId, name: findAsset(assetId)?.name || assetId }));
                     if (!generatedCandidates.length) throw new Error("未保存新的房间候选。");
                     operationExtra = {
                         generatedNames: generatedCandidates.map(({ name }) => name),
                         generatedCandidates,
+                        generationInput: { prompt: generated[0].prompt, references: generated[0].generationReferences?.map(({ label }) => label) ?? [] },
                         ...(layoutTimedOut ? { layoutNote: "房间布局分析超时，已沿用标注户型、已有拍摄方向和现有设计要求生成候选。" } : {}),
                     };
                 } else if (op.type === "adopt_room_candidate") {
@@ -2129,20 +3404,31 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                     const candidate = room?.candidates?.find((item) => item.assetId === op.assetId);
                     if (!room || !candidate) throw new Error(`找不到${op.roomName}的候选图片。`);
                     if (controllerRef.current || savingRefinement) throw new Error("工作流正在处理其他操作，请稍后采用候选。");
-                    if (!roomReady(room) || !currentCandidate([candidate], candidate.assetId, roomKey(room), getAvailableIds())) throw new Error(`${op.roomName}的名称、类型或户型位置缺失，或该候选已不符合当前设计条件。`);
+                    if (!roomReady(room) || !currentCandidate([candidate], candidate.assetId, roomCandidateKeys(room), getAvailableIds())) throw new Error(`${op.roomName}的名称、类型或户型位置缺失，或该候选已不符合当前设计条件。`);
                     setRooms((items) => items.map((item) => item.id === room.id ? { ...item, resultAssetId: candidate.assetId } : item));
-                } else if (op.type === "generate_concept") {
-                    await generateBirdseye(true);
-                    assertCurrentWorkflowProject(signal);
-                    } else if (op.type === "generate_whole_home") {
-                    await generateWholeHome(true, op.count);
-                    assertCurrentWorkflowProject(signal);
-                    operationExtra = { generatedNames: wholeHomeCandidatesRef.current.filter(({ assetId }) => !beforeAssets.has(assetId)).map(({ assetId }) => findAsset(assetId)?.name || assetId) };
-                    }
-                    assertCurrentWorkflowProject(signal);
+                } else if (op.type === "generate_concept" || op.type === "generate_whole_home") {
+                    const isConcept = op.type === "generate_concept";
+                    if (isConcept) await generateBirdseye(true, op.count, signal);
+                    else await generateWholeHome(true, op.count, signal);
+                    assertCurrentWorkflowProject();
+                    const generatedCandidates = (isConcept ? birdseyeCandidatesRef : wholeHomeCandidatesRef).current
+                        .filter(({ assetId }) => !beforeAssets.has(assetId)).map(({ assetId }) => ({ assetId, name: findAsset(assetId)?.name || assetId }));
+                    operationExtra = { generatedCandidates, generatedNames: generatedCandidates.map(({ name }) => name) };
+                }
+                    assertCurrentWorkflowProject();
                     completeStep({ operation: op.type, status: "applied", result: { ...operationResult(), ...operationExtra } });
                 } catch (cause) {
-                    completeStep({ operation: op.type, status: "failed", ...(!isCurrentWorkflowProject() ? {} : { result: operationResult() }), error: cause instanceof Error ? cause.message : "操作执行失败。" });
+                    if (!isCurrentWorkflowProject()) throw cause;
+                    const birdCandidates = op.type === "generate_concept" ? birdseyeCandidatesRef.current : op.type === "generate_whole_home" ? wholeHomeCandidatesRef.current : undefined;
+                    const generatedCandidates = birdCandidates?.filter(({ assetId }) => !beforeAssets.has(assetId))
+                        .map(({ assetId }) => ({ assetId, name: findAsset(assetId)?.name || assetId }));
+                    const downloadAvailable = cause instanceof AssistantImageStepError && Boolean(cause.recovery);
+                    const remainingCount = (op.type === "generate_concept" || op.type === "generate_whole_home") && generatedCandidates
+                        ? (op.count ?? imageCount) - generatedCandidates.length - Number(downloadAvailable) : undefined;
+                    completeStep({ operation: op.type, status: "failed", result: {
+                        ...operationResult(), generatedCandidates, remainingCount,
+                        ...(downloadAvailable ? { downloadAvailable: true } : {}),
+                    }, error: cause instanceof Error ? cause.message : "操作执行失败。" });
                 }
             }
             return steps;
@@ -2209,56 +3495,109 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         return [{ operation: "document_patch", status: "applied", result: { title: nextDocument.title, sections: nextDocument.sections.map(({ title, imageAssetId }) => ({ title, imageAssetId })), saved: true } }];
     };
     const activeRoom = stage === 4 ? rooms.find((room) => room.id === activeRoomId) || rooms[0] : undefined;
-    const activeRoomPlanOnly = activeRoom?.usePlanOnlyGeneration !== false;
+    const activeBirdseyeCrop = activeRoom && roomBirdseyeCrop(activeRoom, roomBirdseyeId);
+    const focusBirdseye = activeRoom && birdseyeFocusEditor?.projectId === projectId && birdseyeFocusEditor.roomId === activeRoom.id
+        && birdseyeFocusEditor.assetId === roomBirdseyeId ? findAsset(birdseyeFocusEditor.assetId) : undefined;
     const canAdoptCadCrop = Boolean(cadFloorPlanCrop
         && (!projectCadDrawing?.adoptedFromRevision || projectCadDrawing.registration?.floorPlanId !== floorPlanId));
     const activeCadVariant = activeProjectCadPlanVariant(projectCadDrawing);
     const canRestoreCadWorkspace = Boolean(activeCadVariant?.registration && cadPlanWorkspaces.some(({ floorPlanId }) =>
         floorPlanId === activeCadVariant.registration?.floorPlanId));
-    const activeRoomCadRevision = activeRoom && roomCadRevision(projectCadDrawing, activeRoom, floorPlanId);
-    const activeRoomMatchKey = activeRoom ? roomFurnitureMatchKey(
-        roomKey(activeRoom), activeRoomPlanOnly ? [] : [...new Set(activeRoom.referenceAssetIds)].filter((id) => id !== floorPlanId),
-        assetTags, knownFurniture, !activeRoomPlanOnly && activeRoom.useAiFurnitureMatching === true,
-    ) : undefined;
-    const visibleFurnitureMatches = furnitureMatchPreview?.key === activeRoomMatchKey ? furnitureMatchPreview?.items : undefined;
-    const activeRoomPreview = activeRoom && roomGenerationPreview?.roomId === activeRoom.id ? roomGenerationPreview : undefined;
-    const staleRoomPreview = activeRoomPreview && (
-        activeRoomPreview.key !== activeRoomMatchKey
-        || activeRoomPreview.planRevision !== (activeRoom && getPlanRevision(activeRoom))
-        || activeRoomPreview.cadRevision !== activeRoomCadRevision
-        || activeRoomPreview.planOnly !== activeRoomPlanOnly
-        || activeRoomPreview.usePerspectiveDraft !== (!activeRoomPlanOnly && (Boolean(activeRoomPreview.planRevision) || activeRoom?.usePerspectiveDraft !== false))
-        || activeRoomPreview.count !== imageCount
-        || activeRoomPreview.annotationKey !== JSON.stringify(floorPlanAnnotations.filter(({ id }) => id !== activeRoomPreview.roomId))
-        || activeRoomPreview.settings.model !== imageConfig.model || activeRoomPreview.configuredSize !== imageConfig.size
-        || activeRoomPreview.settings.quality !== imageConfig.quality || activeRoomPreview.settings.background !== imageConfig.background
-        || activeRoomPreview.references.slice(activeRoomPreview.structuralReferenceCount).some(({ id }) => !findAsset(id)
-            && !projectCadDrawing?.furnitureProducts?.some(({ catalogId }) => cadFurnitureReferenceId(catalogId) === id))
-    );
+    const activeRoomConditions = activeRoom && manualRoomConditions(activeRoom, projectCadDrawing);
+    const activeRoomPreview = activeRoom && roomGenerationPreview?.projectId === projectId && roomGenerationPreview.roomId === activeRoom.id ? roomGenerationPreview : undefined;
+    const appearanceWarning = activeRoom && floorPlan && appearanceReferenceWarning(activeRoom, floorPlanId, floorPlan);
+    const preparedRoom = activeRoomPreview && activeRoomConditions?.key === activeRoomPreview.key
+        && activeRoomPreview.sourceAssetIds.every((id) => availableIds.has(id)) ? activeRoomPreview : undefined;
     const hasRoomLayout = Boolean(activeRoom && getPlanEntities(activeRoom).length);
-    const canReviewRoomInput = Boolean(activeRoom && !busy && floorPlan && roomReady(activeRoom) && (!activeRoom.useFloorPlanLayout || hasRoomLayout));
-    const roomFurnitureOptions = activeRoom?.referenceAssetIds.flatMap((assetId) => {
-        const asset = findAsset(assetId);
-        const product = knownFurniture.get(assetId);
-        return asset && assetId !== floorPlanId ? [{ value: assetId, label: product ? [furnitureCategory(product), product.name, product.catalogId].filter(Boolean).join(" · ") : asset.name }] : [];
-    }) || [];
+    const wantsPerspective = activeRoomConditions?.kinds.includes("perspective") === true;
+    const needsRoomGeometry = wantsPerspective || activeRoomConditions?.kinds.includes("local-plan");
+    const missingBirdseye = Boolean(activeRoomConditions?.kinds.includes("birdseye") && !activeRoomConditions.overviewId);
+    const missingRoomReferenceIds = [...new Set([...(activeRoomConditions?.assetIds ?? []), activeRoom?.cameraReferenceAssetId].filter((id): id is string => id !== undefined && !availableIds.has(id)))];
+    const missingRoomLayout = Boolean(needsRoomGeometry && activeRoom?.useFloorPlanLayout && !hasRoomLayout);
+    const missingRoomCamera = Boolean(needsRoomGeometry && activeRoom && !getRoomCamera(activeRoom, floorPlanId));
+    const needsAiFurnitureMatching = Boolean(activeRoomConditions?.kinds.includes("local-plan")
+        && activeRoomConditions.assetIds.length && activeRoom?.useAiFurnitureMatching);
+    const canPrepareRoomInput = Boolean(projectId && readyProjectId === projectId && !loading && activeRoom && floorPlan && roomReady(activeRoom)
+        && !missingBirdseye && !missingRoomLayout && !missingRoomReferenceIds.length);
+    const editedRoomPrompt = activeRoom && roomPromptEdit(activeRoom);
+    const draftFurniture = () => {
+        if (!activeRoom) return;
+        const inventory = activeRoom.furniturePlan;
+        if (floorPlan && activeRoom.location && !activeRoom.useFloorPlanLayout && !activeRoom.layoutAnalysis?.cadRevision) {
+            const items = generationRoomFurniture(activeRoom, floorPlan, true, roomPromptRequirements(style, activeRoom)) ?? [];
+            if (activeRoomConditions?.kinds.some((kind) => kind === "local-plan" || kind === "full-plan")) {
+                const marks = roomFurnitureMarks(items, activeRoom.location, floorPlan);
+                if (marks.length) return [roomFurnitureStyleText(items, marks),
+                    markedFurnitureRelations(items, marks, activeRoom.location, floorPlan, getRoomCamera(activeRoom, floorPlanId), perspectiveFrame)].filter(Boolean).join("\n");
+            }
+            const camera = getRoomCamera(activeRoom, floorPlanId);
+            const hasPlanReference = activeRoomConditions?.kinds.some((kind) => kind === "local-plan" || kind === "full-plan");
+            return [hasPlanReference ? eyeLevelLayoutText(items, activeRoom, floorPlan, perspectiveFrame, camera)
+                : roomFurnitureCameraLayoutText(items, activeRoom, floorPlan, perspectiveFrame, camera),
+                roomFurnitureStyleText(items, [], undefined, undefined, Boolean(activeRoomConditions?.kinds.some((kind) => kind === "local-plan" || kind === "full-plan")))].filter(Boolean).join("\n");
+        }
+        const hasPlanReference = activeRoomConditions?.kinds.some((kind) => kind === "local-plan" || kind === "full-plan");
+        return [hasPlanReference ? roomFurniturePlanText(inventory) : roomFurnitureTypesText(inventory)
+            + (floorPlan && activeRoom && getRoomCamera(activeRoom, floorPlanId)
+                ? "\n" + roomFurnitureCameraLayoutText(inventory, activeRoom, floorPlan, perspectiveFrame, getRoomCamera(activeRoom, floorPlanId))
+                : ""),
+            roomFurnitureStyleText(inventory, [], undefined, undefined, Boolean(hasPlanReference))].filter(Boolean).join("\n");
+    };
+    const layoutDraft = activeRoom && hasCurrentRoomLayout(activeRoom, floorPlanId) ? roomPromptSections({
+        task: `生成「${activeRoom.name}」的眼平室内效果图。`, referenceNotes: [],
+        camera: activeRoomConditions?.kinds.some((kind) => kind === "local-plan" || kind === "full-plan")
+            ? "从目标房间的拍摄机位水平取景，保留平面参考中可见墙体与开口。"
+            : activeRoomConditions?.kinds.includes("perspective") ? "以眼平透视底稿锁定机位、方向和画幅。"
+                : activeRoomConditions?.kinds.includes("birdseye") ? "依照鸟瞰参考的方向，从已保存机位眼平水平取景。"
+                    : "按已保存机位眼平水平取景，家具位置以画面方位描述。",
+        space: floorPlan && activeRoomConditions?.kinds.some((kind) => kind === "local-plan" || kind === "full-plan") ? (activeRoom.layoutAnalysis?.structureEdges?.length
+            ? roomBoundaryText(activeRoom, floorPlan, getFloorPlanAnnotations(rooms, floorPlanId).filter(({ id }) => id !== activeRoom.id),
+                false, getRoomCamera(activeRoom, floorPlanId))
+            : [cameraSpaceText(activeRoom, getRoomCamera(activeRoom, floorPlanId), floorPlan, perspectiveFrame),
+                roomBoundaryText(activeRoom, floorPlan, [], false, getRoomCamera(activeRoom, floorPlanId))].filter(Boolean).join("\n")) : undefined,
+        furniture: draftFurniture(),
+        requirements: roomPromptRequirements(style, activeRoom),
+        photography: roomPhotographyText(activeRoom, roomPromptRequirements(style, activeRoom), Boolean(activeRoomConditions?.overviewId),
+            Boolean(activeRoom.layoutAnalysis?.structureEdges?.some((edge) => edge.kind === "window" || edge.kind === "glazing"))),
+    }) : undefined;
+    const visibleRoomPrompt = activeRoom ? effectiveRoomPrompt(activeRoom, preparedRoom?.prompt ?? (!editedRoomPrompt ? layoutDraft : undefined)) : "";
+    const explicitDraft = activeRoom?.generationReferenceKinds?.includes("perspective") ?? activeRoom?.usePerspectiveDraft === true;
+    const canAutoPrepareRoomInput = canPrepareRoomInput && (wantsPerspective && explicitDraft || !missingRoomCamera && !needsAiFurnitureMatching);
+    const roomPreparationKey = canAutoPrepareRoomInput && activeRoomConditions ? JSON.stringify([projectId, activeRoomConditions.key]) : undefined;
+    const autoPrepareRoomRef = useRef<() => void>(() => {});
+    autoPrepareRoomRef.current = () => {
+        if (!activeRoom || !canAutoPrepareRoomInput || preparedRoom || savingRefinement || controllerRef.current) return;
+        void generateRoom(activeRoom, false, undefined, { automatic: true });
+    };
+    useEffect(() => {
+        if (!roomPreparationKey) { attemptedRoomPreparation.current = undefined; return; }
+        if (busy || savingRefinement || preparedRoom || attemptedRoomPreparation.current === roomPreparationKey) return;
+        const timer = setTimeout(() => {
+            attemptedRoomPreparation.current = roomPreparationKey;
+            autoPrepareRoomRef.current();
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [busy, preparedRoom, roomPreparationKey, savingRefinement]);
     const showingBird = stage === 3;
     const showingWholeHome = stage === 5;
     const ready = Boolean(projectId) && readyProjectId === projectId && !loading;
     const selectedTarget: InteriorRefinementTarget = showingBird || (!showingWholeHome && !activeRoom) ? { kind: "birdseye" } : showingWholeHome ? { kind: "whole-home" } : { kind: "room", roomId: activeRoom!.id };
     const selectedCandidates = selectedTarget.kind === "birdseye" ? birdseyeCandidates : selectedTarget.kind === "whole-home" ? wholeHomeCandidates : activeRoom?.candidates || [];
-    const selectedKey = selectedTarget.kind === "birdseye" ? birdKey : selectedTarget.kind === "whole-home" ? wholeHomeKey : activeRoom ? roomKey(activeRoom) : "";
+    const selectedKey = selectedTarget.kind === "birdseye" ? birdKey : selectedTarget.kind === "whole-home" ? wholeHomeKey : activeRoom ? roomCandidateKeys(activeRoom) : "";
     const selectedAdopted = selectedTarget.kind === "birdseye" ? adoptedBird : selectedTarget.kind === "whole-home" ? adoptedWholeHome : activeRoom ? adoptedRoom(activeRoom) : undefined;
-    const selectedTitle = selectedTarget.kind === "birdseye" ? "全屋概念草案" : selectedTarget.kind === "whole-home" ? "全屋鸟瞰汇总" : activeRoom?.name || "房间";
+    const selectedTitle = selectedTarget.kind === "birdseye" ? "全屋鸟瞰" : selectedTarget.kind === "whole-home" ? "全屋鸟瞰汇总" : activeRoom?.name || "房间";
     const openSection = (nextStage: number, roomId?: string, focus = true) => {
+        setInventoryRoomId(undefined);
+        attemptedRoomPreparation.current = undefined;
         setRoomGenerationPreview(undefined);
+        setBirdseyeFocusEditor(undefined);
         setStage(nextStage);
         setActiveRoomId(roomId);
         setInspector("project");
         setRightPanelRequest((request) => request + 1);
         if (!focus) return;
         const room = rooms.find((item) => item.id === roomId);
-        const candidate = nextStage === 3 ? adoptedBird || [...birdseyeCandidates].reverse().find((item) => currentCandidate([item], item.assetId, birdKey, availableIds)) : nextStage === 5 ? adoptedWholeHome || [...wholeHomeCandidates].reverse().find((item) => currentCandidate([item], item.assetId, wholeHomeKey, availableIds)) : room ? adoptedRoom(room) || [...(room.candidates || [])].reverse().find((item) => currentCandidate([item], item.assetId, roomKey(room), availableIds)) : undefined;
+        const candidate = nextStage === 3 ? adoptedBird || currentBirdCandidate : nextStage === 5 ? adoptedWholeHome || [...wholeHomeCandidates].reverse().find((item) => currentCandidate([item], item.assetId, wholeHomeKey, availableIds)) : room ? adoptedRoom(room) || [...(room.candidates || [])].reverse().find((item) => currentCandidate([item], item.assetId, roomCandidateKeys(room), availableIds)) : undefined;
         const asset = candidate ? findAsset(candidate.assetId) : nextStage === 0 ? floorPlan : undefined;
         if (asset) onOpenCanvas(asset);
     };
@@ -2272,7 +3611,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         if (owner.target.kind === "birdseye") return Boolean(currentCandidate([owner.candidate], owner.candidate.assetId, birdKey, availableIds));
         if (owner.target.kind === "whole-home") return Boolean(canGenerateWholeHome && currentCandidate([owner.candidate], owner.candidate.assetId, wholeHomeKey, availableIds));
         const room = rooms.find((item) => owner.target.kind === "room" && item.id === owner.target.roomId);
-        return Boolean(room && roomReady(room) && currentCandidate([owner.candidate], owner.candidate.assetId, roomKey(room), availableIds));
+        return Boolean(room && roomReady(room) && currentCandidate([owner.candidate], owner.candidate.assetId, roomCandidateKeys(room), availableIds));
     };
     const ownerAdopted = (owner: InteriorSelectionOwner) => ownerReady(owner) && (owner.target.kind === "birdseye" ? birdseyeAssetId === owner.candidate.assetId : owner.target.kind === "whole-home" ? wholeHomeAssetId === owner.candidate.assetId : rooms.some((room) => owner.target.kind === "room" && room.id === owner.target.roomId && room.resultAssetId === owner.candidate.assetId));
     const adoptOwner = (owner: InteriorSelectionOwner) => {
@@ -2294,7 +3633,8 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             const cameraChanged = JSON.stringify(room.camera) !== JSON.stringify(camera);
             if (!locationChanged && !cameraChanged) return room;
             return {
-                ...room, location: linked ? room.location : location, camera, resultAssetId: undefined, layoutAnalysis: undefined,
+                ...room, location: linked ? room.location : location, camera, resultAssetId: undefined,
+                layoutAnalysis: locationChanged ? undefined : layoutAfterCameraChange(room, floorPlanId, camera),
                 ...(locationChanged && room.furniturePlanSource !== "manual" ? { furniturePlan: undefined, furniturePlanSource: undefined } : {}),
             };
         }));
@@ -2323,10 +3663,11 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         setFloorPlanLayouts((items) => [...items.filter((item) => item.floorPlanId !== layout.floorPlanId), layout]);
         return true;
     };
-    const updateRoomReferenceAssetIds = (roomId: string, ids: string[]) => {
+    const updateRoomReferenceAssetIds = (roomId: string, ids: string[], kinds: RoomReferenceKind[]) => {
         const nextIds = [...new Set(ids)];
         setRooms((items) => items.map((room) => room.id === roomId ? {
             ...room,
+            generationReferenceKinds: kinds,
             referenceAssetIds: nextIds,
             furniturePlan: room.furniturePlan?.map((item) => {
                 if (!item.reference || nextIds.includes(item.reference.assetId)) return item;
@@ -2334,16 +3675,6 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
                 return layout;
             }),
             furnitureReferences: room.furnitureReferences?.filter((item) => nextIds.includes(item.assetId)),
-        } : room));
-    };
-    const bindRoomFurnitureReference = (roomId: string, index: number, value: string) => {
-        const asset = value === "auto" || value === "none" ? undefined : findAsset(value);
-        if (value !== "auto" && value !== "none" && (!asset || value === floorPlanId)) return;
-        const reference = asset ? { assetId: asset.assetId } : value === "none" ? null : undefined;
-        setRooms((items) => items.map((room) => room.id === roomId && room.furniturePlan ? {
-            ...room,
-            referenceAssetIds: asset && !room.referenceAssetIds.includes(asset.assetId) ? [...room.referenceAssetIds, asset.assetId] : room.referenceAssetIds,
-            furniturePlan: room.furniturePlan.map((item, itemIndex) => itemIndex === index ? { ...item, reference } : item),
         } : room));
     };
     const addRoomReferenceAssetId = (roomId: string, assetId: string) => {
@@ -2386,7 +3717,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         };
         return { asset, reference };
     };
-    const addFurnitureReference = async (room: Room, item: FurnitureCatalogItem) => {
+    const addFurnitureReference = async (room: Room, item: FurnitureCatalogItem, kinds?: RoomReferenceKind[]) => {
         if (busy || room.furnitureReferences?.some((reference) => reference.catalogId === item.id)) return false;
         const controller = new AbortController();
         controllerRef.current = controller;
@@ -2396,6 +3727,7 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             if (!roomsRef.current.some((current) => current.id === room.id)) throw new Error("目标房间已移除，图片已导入项目素材库。");
             setRooms((items) => items.map((current) => current.id === room.id ? {
                 ...current,
+                ...(kinds ? { generationReferenceKinds: kinds } : {}),
                 referenceAssetIds: current.referenceAssetIds.includes(asset.assetId) ? current.referenceAssetIds : [...current.referenceAssetIds, asset.assetId],
                 furnitureReferences: [...(current.furnitureReferences || []), furnitureReference],
             } : current));
@@ -2430,19 +3762,30 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
         {ready && error ? <Alert type="error" showIcon
             message={roomDetection ? "户型房间识别失败" : roomLayoutError ? "房间布局识别失败" : furnitureMatching ? "家具参考图匹配失败"
                 : errorKind === "roomInput" ? "准备房间生图输入失败" : errorKind === "roomGateway" ? "房间生图请求未完成"
-                : errorKind === "roomSave" ? "网关已返回结果，保存房间候选失败" : error}
+                : errorKind === "roomSave" ? "网关已返回结果，保存房间候选失败" : errorKind === "wholeHomeSave" ? "已生成，成图下载或保存失败" : error}
             description={roomDetection ? <div>
                 <p>{error}</p>
                 <p className="mt-1">也可在房间面板手动设置范围和拍摄方向。</p>
                 <Button className="mt-1" type="text" size="small" disabled={busy || !floorPlan} onClick={() => void detectRooms()}>重试房间识别</Button>
             </div> : roomLayoutError ? <p className="break-words">{error}</p> : furnitureMatching ? <div className="break-words">
                 <p>{error}</p>
-                <p className="mt-1">可在房间侧栏直接使用已选参考图生图。在「房间设置」中可指定图片对应的家具。</p>
+                <p className="mt-1">可在「房间资料」中指定图片对应的家具。</p>
             </div> : errorKind === "roomGateway" ? <><p>{error}</p><p>{imageGatewayStatus}</p></>
-                : errorKind === "roomSave" && resultUrl ? <><p>{error}</p><a href={resultUrl} target="_blank" rel="noopener noreferrer">打开本次返回的成图</a></>
+                : (errorKind === "roomSave" || errorKind === "wholeHomeSave") && resultUrl ? <>
+                    <p>{error}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <a href={resultUrl} target="_blank" rel="noopener noreferrer">打开本次成图</a>
+                    </div>
+                </>
                 : errorKind ? error : imageGatewayStatus}
             action={errorKind && errorKind !== "roomGateway" ? undefined : <Button type="text" size="small" onClick={onCheckImageGateway}>{imageGatewayReady ? "重新检查" : "检查生图网关"}</Button>}
             closable onClose={() => setError("")} /> : null}
+        {ready && inspector !== "assistant" && currentDownloads.length > 0 ? <Alert type="warning" showIcon message={`${currentDownloads.length} 张成图待保存`}
+            action={currentDownloads.length === 1
+                ? <Button type="text" size="small" disabled={busy} onClick={() => void retryGeneratedResult(currentDownloads[0])}>重试下载并保存</Button>
+                : <Dropdown disabled={busy} trigger={["click"]} menu={{ items: currentDownloads.map((item) => ({ key: item.id, label: item.name, onClick: () => void retryGeneratedResult(item) })) }}>
+                    <Button type="text" size="small" disabled={busy}>重试下载并保存</Button>
+                </Dropdown>} /> : null}
         {saveFailed ? <Alert type="error" showIcon message="当前工作稿尚未保存" description="请检查浏览器存储空间，重试成功前不要关闭页面。" action={<Button type="text" disabled={busy} onClick={() => void retryWorkflowSave()}>重试保存</Button>} /> : null}
         {pendingRefinement ? <Alert type="info" message="有待归入的精修结果" action={<div className="flex flex-wrap"><Button type="text" size="small" disabled={busy} onClick={() => openRefinement(pendingRefinement.target, { sourceId: pendingRefinement.sourceAssetId, resultId: selectedImage && !excludedRefinements.has(selectedImage.assetId) ? selectedImage.assetId : undefined })}>选择结果</Button><Button type="text" size="small" disabled={busy} onClick={() => setPendingRefinement(undefined)}>结束精修</Button></div>} /> : null}
         {busy ? <p className="text-xs" role="status">{workingDetail || "正在处理，请稍候…"}</p> : null}
@@ -2451,7 +3794,59 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const generationSettings = () => <div className="mt-4 border-t pt-3" style={{ borderColor: theme.toolbar.border }}>
         <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[11px] font-medium">生图设置</span><CanvasModelPicker preferences={interiorGenerationPreferences} value={imageConfig.model} capability="image" onChange={(model) => setImageSettings((current) => ({ ...current, model }))} onMissingConfig={() => setError("当前没有可用的图片模型，请检查本地生图网关配置。")} className="h-7 min-w-0 max-w-[190px] rounded-md px-2 text-[11px]" /></div>
         <ImageSettingsPanel config={imageConfig} onConfigChange={updateImageSetting} theme={theme} showTitle={false} className="w-full space-y-3 px-0 py-0" maxCount={15} quickCount={4} />
+        {imageComplexity(imageConfig.model, "low") && <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+            <span>图像规划复杂度</span>
+            <Select size="small" className="w-32" value={imageComplexity(imageConfig.model, imageSettings.complexity) ?? "default"} onChange={(value: string) =>
+                setImageSettings((current) => ({ ...current, complexity: value === "default" ? undefined : imageComplexity(imageConfig.model, value) }))}
+                options={[{ value: "default", label: "模型默认" }, { value: "low", label: "低" }, { value: "medium", label: "中" }, { value: "high", label: "高" }]} />
+        </div>}
     </div>;
+    const locatedRooms = rooms.filter(roomReady);
+    const inventoryRoom = locatedRooms.find((item) => item.id === inventoryRoomId);
+    const inventoryImages = imageAssets.filter((asset) => asset.projectId === projectId && !excludedRefinements.has(asset.assetId)).map((asset) => {
+        const product = knownFurniture.get(asset.assetId);
+        return { value: asset.assetId, label: product ? [furnitureCategory(product), product.name, product.catalogId].filter(Boolean).join(" · ") : asset.name };
+    });
+    const saveFurniture: RoomFurnitureEditorProps["onSave"] = (source, rows) => {
+                const latest = roomsRef.current.find((item) => item.id === source.id);
+                if (busy || controllerRef.current || !isCurrentWorkflowProject() || source.location?.floorPlanId !== workflowStateRef.current.floorPlanId
+                    || !latest || latest.furniturePlan !== source.furniturePlan || JSON.stringify(latest.location) !== JSON.stringify(source.location)
+                    || rows.some((row) => !roomsRef.current.some((item) => item.id === row.roomId && roomReady(item)))) {
+                    return "房间数据已变化，请关闭清单后重新打开。";
+                }
+                if (rows.some(({ original, item }) => item.reference && item.reference.assetId !== original?.reference?.assetId
+                    && findAsset(item.reference.assetId)?.projectId !== projectId)) return "实物图已移除，请重新选择。";
+                setRooms((items) => applyFurnitureEdits(items, source, rows));
+                setInventoryRoomId(undefined);
+                setFurnitureMatchPreview(undefined);
+                setRoomGenerationPreview(undefined);
+                attemptedRoomPreparation.current = undefined;
+    };
+    const inventoryEditor = ready && inventoryRoom && floorPlan?.kind === "IMAGE" ? <RoomFurnitureEditor key={`${projectId}:${floorPlanId}:${inventoryRoom.id}`}
+        room={inventoryRoom} planImage={floorPlan} rooms={locatedRooms} images={inventoryImages} onPickPosition={setFurniturePlacement} disabled={busy}
+        onCancel={() => setInventoryRoomId(undefined)} onSave={saveFurniture} /> : null;
+    const saveOpening = (source: Room, edit: OpeningEdit) => {
+        const latest = roomsRef.current.find((room) => room.id === source.id);
+        const layout = source.layoutAnalysis;
+        if (!layout || latest?.layoutAnalysis !== layout || controllerRef.current || !hasCurrentRoomLayout(source, floorPlanId)) return "房间布局已变化，请重新打开标注。";
+        setRooms((items) => items.map((item) => item.id === source.id ? { ...item, resultAssetId: undefined, layoutAnalysis: { ...layout,
+            openingEdits: [...(layout.openingEdits ?? []), edit], structureEdges: applyOpeningEdits(layout.structureEdges, [edit], "manual"),
+            space: undefined, landmarks: {}, perspective: layout.perspective && { ...layout.perspective,
+                boundaries: applyOpeningEdits(layout.perspective.boundaries, [edit], "manual")! },
+        } } : item));
+        setRoomGenerationPreview(undefined);
+        attemptedRoomPreparation.current = undefined;
+    };
+    const birdLayoutNotice = changedBirdRooms.length ? <p role="status" className="mt-1 text-xs" style={{ color: theme.node.muted }}>
+        与已采用鸟瞰的布局记录相比，以下房间有变动：{changedBirdRooms.join("、")}。鸟瞰可继续作为外观参考。
+    </p> : null;
+    const scannedRooms = locatedRooms.filter((room) => !wholeHomeLayoutScan?.pendingRoomIds?.includes(room.id)
+        && hasReusableWholeHomeRoomLayout(room, floorPlanId, projectCadDrawing));
+    const scannedRoomIds = new Set(scannedRooms.map(({ id }) => id));
+    const scannedCurrentPlan = wholeHomeLayoutScan?.floorPlanId === floorPlanId;
+    const unlocatedRoomNames = scannedCurrentPlan ? wholeHomeLayoutScan?.unlocatedNames ?? [] : [];
+    const layoutActionLabel = !scannedCurrentPlan ? "识别全屋布局"
+        : unlocatedRoomNames.length > 0 || scannedRooms.length < locatedRooms.length ? "补识别全屋布局" : "重新识别全屋布局";
     const projectSettings = <>
         <h2 className="text-[13px] font-semibold">户型与全屋要求</h2>
         <div className="mt-3 flex items-center gap-2.5">
@@ -2469,109 +3864,254 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
             <Button type="text" size="small" disabled={busy || !floorPlan} onClick={() => setPlanEditor({})}>2D 平面布置</Button>
         </div>
         <label className="mt-3 block text-[11px] font-medium">全屋设计方向<Input.TextArea className="mt-1.5" aria-label="全屋设计方向" disabled={busy} value={style} autoSize={{ minRows: 2, maxRows: 5 }} placeholder="风格、材质、色彩与全屋要求" onChange={(event) => setStyle(event.target.value)} /></label>
+        <section className="mt-2" aria-label="全屋房间与家具">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <span className="text-[11px]" style={{ color: theme.node.muted }}>
+                    {locatedRooms.length ? `已定位 ${locatedRooms.length} 间 · 布局已读取 ${scannedRooms.length} 间` : "生成鸟瞰前自动读取房间与家具"}
+                </span>
+                <Button type="text" size="small" disabled={busy || !floorPlan} onClick={() => void identifyWholeHomeLayout()}>{layoutActionLabel}</Button>
+            </div>
+            {floorPlan?.kind === "IMAGE" && locatedRooms.length > 0 && <BirdseyeFurniturePreview key={projectId + floorPlanId}
+                floorPlan={floorPlan} rooms={rooms} scan={wholeHomeLayoutScan} drawing={projectCadDrawing} size={imageConfig.size} style={style}
+                images={inventoryImages} disabled={busy} onSave={saveFurniture} onSaveOpening={saveOpening} />}
+            {locatedRooms.length ? <details className="mt-1 text-[11px]" onToggle={(event) => { if (!event.currentTarget.open) setInventoryRoomId(undefined); }}>
+                <summary className="cursor-pointer" style={{ color: theme.node.muted }}>查看逐房清单</summary>
+                <ul className="mt-1 space-y-1">
+                    {locatedRooms.map((room) => <li key={room.id}>
+                        <Button type="link" size="small" className="px-0" disabled={busy} onClick={() => openSection(4, room.id, false)}>{room.name}</Button>
+                        <Button type="text" size="small" disabled={busy} aria-label={`编辑${room.name}家具清单`} aria-expanded={inventoryRoomId === room.id} onClick={() => setInventoryRoomId(inventoryRoomId === room.id ? undefined : room.id)}>{inventoryRoomId === room.id ? "收起" : "编辑"}</Button>
+                        <span style={{ color: theme.node.muted }}>
+                            {" · "}{scannedRoomIds.has(room.id) || room.furniturePlanSource === "manual"
+                                ? furnitureSummary(room.furniturePlan ?? []) || (room.furniturePlanSource === "manual" ? "清单已清空" : "图面暂无可列家具")
+                                : "布局待读取"}
+                        </span>
+                        {inventoryRoomId === room.id && inventoryEditor}
+                    </li>)}
+                </ul>
+            </details> : null}
+            {unlocatedRoomNames.length ? <p className="mt-1 text-[11px]" style={{ color: theme.node.muted }}>范围待定位 · {unlocatedRoomNames.join("、")}</p> : null}
+            {wholeHomeLayoutNotice ? <p className="mt-1 text-[11px]" role="status" style={{ color: theme.node.muted }}>{wholeHomeLayoutNotice}</p> : null}
+        </section>
         <InteriorReferenceImages key={`references-${projectId}`} label="全屋参考素材" theme={theme} assets={imageAssets} excludedIds={excludedRefinements} value={referenceAssetIds} disabled={busy} onChange={setReferenceAssetIds} onUpload={onUpload} />
         {generationSettings()}
         <div className="mt-4 space-y-2 border-t pt-3" style={{ borderColor: theme.toolbar.border }}>
-            <p className="text-[11px]" style={{ color: theme.node.muted }}>{!floorPlan ? "请先选择户型图。" : !style.trim() ? "请先填写全屋设计方向。" : "先生成一张全屋概念草案，用来确定整体风格和空间关系；它不锁定家具布局。"}</p>
-            <Button type="primary" block disabled={busy || !imageGeneration || !floorPlan || !style.trim()} icon={<Sparkles className="size-4" />} onClick={() => void generateBirdseye()}>生成全屋概念草案</Button>
+            <p className="text-[11px]" style={{ color: theme.node.muted }}>{!floorPlan ? "请先选择户型图。" : !hasBirdseyeDirection ? "请填写全屋设计方向或选择风格参考图。" : adoptedBird ? "已采用的鸟瞰可在房间参考图中选用。" : "按原户型朝向生成正向彩色鸟瞰。核对墙窗、开口和家具位置后，可采用为房间效果图的外观参考。"}</p>
+            {birdLayoutNotice}
+            <Button type="primary" block disabled={busy || !imageGeneration || !floorPlan || !hasBirdseyeDirection} icon={<Sparkles className="size-4" />} onClick={() => void generateBirdseye()}>生成正向全屋鸟瞰</Button>
         </div>
         <div className="mt-3 flex flex-wrap gap-1 border-t pt-3" style={{ borderColor: theme.toolbar.border }}>
             <Button type="text" size="small" disabled={busy || !readyProjectId} onClick={() => void onExportProjectBackup(workflowStateRef.current)}>导出项目备份</Button>
             <Button type="text" size="small" disabled={busy || !readyProjectId} onClick={() => backupInputRef.current?.click()}>导入项目备份</Button>
         </div>
     </>;
+    const chooseRoomReferences = (ids: string[]) => {
+        if (!activeRoom) return;
+        const kinds = roomReferenceKinds.filter((kind) => ids.includes(roomReferenceOptionId(kind)));
+        const assets = ids.filter((id) => !roomReferenceKinds.some((kind) => roomReferenceOptionId(kind) === id));
+        updateRoomReferenceAssetIds(activeRoom.id, assets, kinds);
+    };
+    const roomReferenceChoices = activeRoom && floorPlan ? roomReferenceKinds.map((kind) => {
+        const ids = kind === "local-plan" ? ["room-location-", "room-layout-"].map((prefix) => prefix + activeRoom.id)
+            : kind === "full-plan" ? ["room-floor-plan-" + activeRoom.id] : kind === "perspective" ? ["room-perspective-" + activeRoom.id] : [roomBirdseyeId];
+        const preview = preparedRoom?.references.find(({ id }) => ids.includes(id));
+        const overview = roomBirdseyeId && findAsset(roomBirdseyeId);
+        return { assetId: roomReferenceOptionId(kind),
+            name: kind === "birdseye" && activeBirdseyeCrop ? "鸟瞰局部" : roomReferenceNames[kind],
+            url: preview?.dataUrl ?? (kind === "full-plan" ? floorPlan.url : kind === "birdseye" && overview ? overview.url : undefined),
+            description: kind === "birdseye" && !overview ? currentBirdCandidate ? "采用一张鸟瞰后可用" : "生成并采用鸟瞰后可用"
+                : kind === "perspective" && !preview ? "应用后自动生成" : undefined,
+        };
+    }) : [];
+    const roomReferenceValues = [...(activeRoomConditions?.kinds ?? []).map(roomReferenceOptionId), ...(activeRoomConditions?.assetIds ?? [])];
+    const inputReady = Boolean(preparedRoom && !preparedRoom.perspectiveUnavailable);
+    const openBirdseyeReferenceSource = () => {
+        openSection(currentBirdCandidate ? 3 : 0, undefined, false);
+        if (currentBirdCandidate) setCandidatesOpen(true);
+    };
+    const roomReferenceStatus = (() => {
+        if (!activeRoom) return;
+        const removeReferenceKind = (kind: RoomReferenceKind) =>
+            chooseRoomReferences(roomReferenceValues.filter((id) => id !== roomReferenceOptionId(kind)));
+        const setCamera = { label: "设置机位", run: () => openLocationEditor(activeRoom.id, "camera") };
+        const openPlan = { label: "打开 2D 平面布置", run: () => setPlanEditor({ roomId: activeRoom.id }) };
+        if (!floorPlan) return {
+            message: "请先选择户型图。",
+            actions: [{ label: "去选户型", run: () => openSection(0, undefined, false) }],
+        };
+        if (!activeRoom.name.trim() || !activeRoom.type.trim()) return { message: "请填写上方的房间名称和类型。" };
+        if (!isRoomLocationValid(activeRoom.location, floorPlanId)) return {
+            message: "请先在户型图上圈出房间范围。",
+            actions: [{ label: "圈定房间", run: () => openLocationEditor(activeRoom.id, "polygon") }],
+        };
+        if (missingBirdseye) return {
+            message: currentBirdCandidate ? "已选鸟瞰参考，请先从候选中采用一张。" : "已选鸟瞰参考，当前设计还没有可采用的鸟瞰。",
+            actions: [
+                { label: currentBirdCandidate ? "查看鸟瞰候选" : "去生成鸟瞰", run: openBirdseyeReferenceSource },
+                { label: "移除鸟瞰参考", run: () => removeReferenceKind("birdseye") },
+            ],
+        };
+        if (missingRoomReferenceIds.length) return {
+            message: `有 ${missingRoomReferenceIds.length} 张已选参考图不可用。`,
+            actions: [{ label: "移除失效参考图", run: () => {
+                if (activeRoom.cameraReferenceAssetId && missingRoomReferenceIds.includes(activeRoom.cameraReferenceAssetId)) updateRoom({ cameraReferenceAssetId: undefined });
+                chooseRoomReferences(roomReferenceValues.filter((id) => !missingRoomReferenceIds.includes(id)));
+            } }],
+        };
+        if (missingRoomLayout) return {
+            message: "已启用 2D 平面布置，但当前房间内还没有可用图元。",
+            actions: [openPlan],
+        };
+        if (preparedRoom?.perspectiveUnavailable) {
+            const canUsePlan = activeRoom.useFloorPlanLayout && (!scaleOf(currentPlanLayout?.calibration)
+                || !getPlanEntities(activeRoom).some(({ kind }) => kind === "wall"));
+            return {
+                message: preparedRoom.perspectiveNotice || "当前机位没有生成透视底稿。",
+                actions: [canUsePlan ? openPlan : setCamera, { label: "移除透视底稿", run: () => removeReferenceKind("perspective") }],
+            };
+        }
+        if (preparedRoom) return preparedRoom.references.length ? undefined : { message: "已准备文字提示词，本次不附参考图。" };
+        if (busy) return;
+        if (missingRoomCamera) return { message: "还没有机位。可在户型上画箭头，也可由 AI 选机位后准备参考图。", actions: [setCamera] };
+        if (needsAiFurnitureMatching) return { message: "已开启 AI 家具匹配。点击下方按钮开始匹配并准备参考图。" };
+        return { message: roomReferenceValues.length ? "所选参考图准备后将在此显示。"
+            : activeRoom.cameraReferenceAssetId ? "已选同房间历史成图，准备后会与当前布局参考一同发送。" : "当前未选参考图，可用文字提示词生图。" };
+    })();
     const roomSettings = activeRoom ? <>
-        <div className="flex items-center justify-between gap-2"><h2 className="text-[13px] font-semibold">房间设计</h2><Popconfirm title={`删除“${activeRoom.name || "未命名房间"}”？`} description="移除房间及其候选记录，保留画布图片和历史方案记录。" okText="删除房间" cancelText="取消" onConfirm={() => { setRooms((items) => items.filter((room) => room.id !== activeRoom.id)); openSection(0); }}><Button type="text" size="small" danger disabled={busy} icon={<Trash2 className="size-3.5" />} aria-label="删除当前房间" /></Popconfirm></div>
-        <div className="mt-2 flex flex-wrap items-center gap-1">
-            <Button type="text" size="small" disabled={busy || !floorPlan} icon={<MapPin className="size-3.5" />} onClick={() => openLocationEditor(activeRoom.id)}>房间范围和拍摄方向</Button>
-            <Button type="text" size="small" title="打开 2D 平面编辑器" disabled={busy || !floorPlan} icon={<Layers className="size-3.5" />} onClick={() => setPlanEditor({ roomId: activeRoom.id })}>2D 平面布置</Button>
+        <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[13px] font-semibold">房间资料</h2>
+            <Popconfirm title={"删除“" + (activeRoom.name || "未命名房间") + "”？"} description="移除房间及其候选记录，画布图片和历史方案记录保留。" okText="删除房间" cancelText="取消" onConfirm={() => { setRooms((items) => items.filter((room) => room.id !== activeRoom.id)); openSection(0); }}>
+                <Button type="text" size="small" danger disabled={busy} aria-label="删除房间" icon={<Trash2 size={14} />} />
+            </Popconfirm>
         </div>
-        {cadBoundaries.has(activeRoom.id) ? <p className="text-xs" style={{ color: theme.node.muted }}>正在使用 CAD 房间边界。</p> : null}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
-            <label htmlFor="room-design-prompt" className="text-[11px] font-medium">生图提示词</label>
-            <Button type="text" size="small" title="重新读取户型并更新家具布局。仅更换参考图时可直接核对生图输入。" disabled={busy || !roomReady(activeRoom)} onClick={() => void identifyRoomPrompt(activeRoom)}>{activeRoom.layoutAnalysis ? "重新识别布局" : "AI 识别布局"}</Button>
-        </div>
-        <Input.TextArea
-            id="room-design-prompt"
-            className="mt-1"
-            disabled={busy}
-            value={activeRoom.designPrompt ?? roomDesignPromptDraft(activeRoom)}
-            autoSize={{ minRows: 4, maxRows: 8 }}
-            placeholder="AI 识别后会填入空间和家具布局，也可直接填写设计要求"
-            onChange={(event) => updateRoom({ designPrompt: event.target.value })}
-        />
-        {activeRoom.designPrompt !== undefined && activeRoom.furniturePlan ? <Button type="text" size="small" disabled={busy} onClick={() => updateRoom({ designPrompt: undefined })}>使用 AI 识别稿</Button> : null}
-        <InteriorReferenceImages key={`references-${projectId}-${activeRoom.id}`} label="家具参考图" theme={theme} assets={imageAssets} excludedIds={excludedRefinements} value={activeRoom.referenceAssetIds} disabled={busy} onChange={(value) => updateRoomReferenceAssetIds(activeRoom.id, value)} onUpload={onUpload} />
-        <CanvasFurnitureLibrary theme={theme} catalog={furnitureCatalog} disabled={busy} selectedIds={(activeRoom.furnitureReferences || []).map((item) => item.catalogId)} destinationLabel="当前房间" onAdd={(item) => addFurnitureReference(activeRoom, item)} />
-        <details key={activeRoom.id} className="mt-3 border-t pt-2 text-[11px]" style={{ borderColor: theme.toolbar.border }}>
-            <summary className="cursor-pointer">房间设置</summary>
-            {!activeRoomPlanOnly ? <Checkbox className="mt-2" disabled={busy} checked={activeRoom.useAiFurnitureMatching === true}
-                onChange={(event) => updateRoom({ useAiFurnitureMatching: event.target.checked })}>手动生图时用 AI 匹配家具并从家具库补图</Checkbox> : null}
+        <div className="pb-2 text-[11px]">
             <div className="mt-2 grid grid-cols-2 gap-2">
                 <label className="min-w-0">房间名称<Input size="small" className="mt-1" disabled={busy} value={activeRoom.name} onChange={(event) => updateRoom({ name: event.target.value })} /></label>
-                <label className="min-w-0">房间类型<Select size="small" aria-label="房间类型" className="mt-1 w-full" value={activeRoom.type} disabled={busy} options={["客厅", "卧室", "餐厨", "书房", "卫生间", "阳台", "玄关", "其他"].map((value) => ({ value, label: value }))} onChange={(value) => updateRoom({ type: value })} /></label>
+                <label className="min-w-0">房间类型<Select size="small" aria-label="房间类型" className="mt-1 w-full" disabled={busy} value={activeRoom.type} options={["客厅", "卧室", "餐厨", "书房", "卫生间", "阳台", "玄关", "其他"].map((value) => ({ value, label: value }))} onChange={(value) => updateRoom({ type: value })} /></label>
             </div>
-            {activeRoom.furniturePlan?.some((item) => item.category.trim()) && (roomFurnitureOptions.length || visibleFurnitureMatches?.some((item) => item.reference)) ? <div className="mt-3 space-y-1">
-                <p className="font-medium">家具参考图绑定</p>
-                {activeRoom.furniturePlan.map((item, index) => {
-                    const match = visibleFurnitureMatches?.[index]?.reference;
-                    const supplement = match?.source === "catalog" && findAsset(match.assetId) && !activeRoom.referenceAssetIds.includes(match.assetId) ? match : undefined;
-                    return item.category.trim() ? <label key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-2">
-                    <span className="min-w-0 break-words" title={item.relativePosition}>{item.category}</span>
-                    <Select
-                        size="small"
-                        aria-label={`${item.category}参考图 ${index + 1}`}
-                        disabled={busy}
-                        value={item.reference === null ? "none" : item.reference?.assetId ?? "auto"}
-                        options={[
-                            { value: "auto", label: activeRoom.useAiFurnitureMatching ? "自动匹配" : "按品类匹配" },
-                            { value: "none", label: "不用商品图" },
-                            ...roomFurnitureOptions,
-                            ...(supplement ? [{ value: supplement.assetId, label: `家具库补图 · ${supplement.name}` }] : []),
-                        ]}
-                        onChange={(value) => bindRoomFurnitureReference(activeRoom.id, index, value)}
-                    />
-                    </label> : null;
+            {hasRoomLayout || activeRoom.useFloorPlanLayout ? <Checkbox className="mt-2" disabled={busy}
+                checked={Boolean(activeRoom.useFloorPlanLayout)} onChange={(event) => updateRoom({ useFloorPlanLayout: event.target.checked })}>局部户型采用 2D 布置</Checkbox> : null}
+            {activeRoomConditions?.kinds.includes("local-plan") && activeRoomConditions.assetIds.length ? <Checkbox className="mt-2 block" disabled={busy}
+                checked={Boolean(activeRoom.useAiFurnitureMatching)} onChange={(event) => updateRoom({ useAiFurnitureMatching: event.target.checked })}>AI 匹配已选家具图</Checkbox> : null}
+        </div>
+        <div className="mt-1 flex flex-wrap gap-x-1">
+            <Button type="text" size="small" disabled={busy || !floorPlan} icon={<MapPin size={14} />} onClick={() => openLocationEditor(activeRoom.id)}>房间范围与机位</Button>
+            <Button type="text" size="small" disabled={busy || !roomReady(activeRoom)} aria-expanded={inventoryRoomId === activeRoom.id} onClick={() => setInventoryRoomId(inventoryRoomId === activeRoom.id ? undefined : activeRoom.id)}>家具清单</Button>
+            <Button type="text" size="small" disabled={busy || !floorPlan} icon={<Layers size={14} />} onClick={() => setPlanEditor({ roomId: activeRoom.id })}>2D 平面布置</Button>
+        </div>
+        {inventoryRoomId === activeRoom.id && inventoryEditor}
+        <div className="mt-2 flex items-center justify-between gap-2">
+            <label htmlFor="room-design-prompt" className="text-xs font-medium">生图提示词</label>
+            <Button type="text" size="small" disabled={busy || !roomReady(activeRoom)} onClick={() => void identifyRoomPrompt(activeRoom)}>{activeRoom.layoutAnalysis ? "重新识别布局" : "AI 识别布局"}</Button>
+        </div>
+        <Input.TextArea id="room-design-prompt" className="mt-1" disabled={busy} value={visibleRoomPrompt} autoSize={{ minRows: 5, maxRows: 10 }}
+            placeholder="参考图准备后可编辑完整提示词"
+            onChange={(event) => updateRoom({ generationPrompt: { text: event.target.value, template: preparedRoom?.prompt ?? editedRoomPrompt?.template ?? layoutDraft ?? "" }, generationPrompts: undefined, assistantGenerationPrompt: undefined })} />
+        {activeRoom.assistantGenerationPrompt || editedRoomPrompt ? <div className="mt-1 flex items-center justify-between gap-1">
+            <p className="text-xs" style={{ color: theme.node.muted }}>{activeRoom.assistantGenerationPrompt ? "已加入助手建议，请核对提示词。" : "已保留手动修改，请核对图号与布局。"}</p>
+            <Button type="text" size="small" disabled={busy} onClick={() => updateRoom({ generationPrompt: undefined, generationPrompts: undefined, assistantGenerationPrompt: undefined })}>恢复默认</Button>
+        </div> : null}
+        <section className="mt-3" aria-label="生图参考图">
+            {activeRoomConditions?.kinds.includes("birdseye") && birdLayoutNotice}
+            <p className="text-xs font-medium">参考图 · {preparedRoom?.references.length ?? roomReferenceValues.length + Number(Boolean(activeRoom.cameraReferenceAssetId))} 张
+                {preparedRoom?.perspectiveRenderMs !== undefined ? <span className="whitespace-nowrap font-normal" style={{ color: theme.node.muted }}> · {perspectiveRenderLabel(preparedRoom.perspectiveRenderMs)}</span> : null}
+            </p>
+            {preparedRoom?.references.length ? <ol className="mt-2 grid grid-cols-3 gap-2" aria-label="实际发送顺序">
+                {preparedRoom.references.map(({ id, name, dataUrl }, index) => {
+                    const isBird = id === preparedRoom.birdseyeAssetId;
+                    const kind = isBird ? "birdseye" : id.startsWith("room-floor-plan-") ? "full-plan" : id.startsWith("room-perspective-") ? "perspective"
+                        : preparedRoom.structuralReferenceIds.includes(id) ? "local-plan" : undefined;
+                    const optionId = kind ? roomReferenceOptionId(kind) : id;
+                    const label = isBird && activeBirdseyeCrop ? "鸟瞰局部" : kind ? roomReferenceNames[kind] : name;
+                    return <li key={id} className="relative min-w-0" title={name}>
+                        <Image src={dataUrl} alt={name} width="100%" classNames={{ image: "aspect-square rounded border object-contain" }} styles={{ image: { borderColor: theme.toolbar.border } }} />
+                        <Button type="text" size="small" className="!absolute right-0 top-0 !rounded-full" style={{ background: theme.toolbar.panel }} disabled={busy}
+                            aria-label={"移除参考图 " + label} icon={<X size={12} />} onClick={() => id === activeRoom.cameraReferenceAssetId
+                                ? updateRoom({ cameraReferenceAssetId: undefined })
+                                : chooseRoomReferences(roomReferenceValues.filter((value) => value !== optionId))} />
+                        <p className="mt-1 truncate text-xs" style={{ color: theme.node.muted }}>{index + 1} · {label}</p>
+                    </li>;
                 })}
+            </ol> : null}
+            {roomReferenceStatus ? <div className="mt-2 text-xs" style={{ color: theme.node.muted }}>
+                <p id="room-reference-status" role="status" className="break-words">{roomReferenceStatus.message}</p>
+                {roomReferenceStatus.actions?.length ? <div className="flex flex-wrap gap-x-1">
+                    {roomReferenceStatus.actions.map(({ label, run }) => <Button key={label} type="link" size="small" className="!px-0" disabled={busy} onClick={run}>{label}</Button>)}
+                </div> : null}
             </div> : null}
-        </details>
+            <div className="mt-2 flex items-center gap-1">
+                <InteriorReferenceImages key={activeRoom.id} label="生图参考图" theme={theme} assets={imageAssets.filter(({ assetId }) => assetId !== floorPlanId && assetId !== roomBirdseyeId)}
+                    excludedIds={excludedRefinements} value={roomReferenceValues} disabled={busy} onChange={chooseRoomReferences} onUpload={onUpload} extraChoices={roomReferenceChoices} showSelection={false} />
+                <CanvasFurnitureLibrary theme={theme} catalog={furnitureCatalog} disabled={busy} selectedIds={(activeRoom.furnitureReferences || []).map((item) => item.catalogId)} destinationLabel="当前房间"
+                    triggerClassName="shrink-0" onAdd={(item) => addFurnitureReference(activeRoom, item, activeRoomConditions?.kinds)} />
+            </div>
+            <label className="mt-2 block text-xs">同房间外观参考
+                <Select className="mt-1 w-full" size="small" aria-label="同房间外观参考"
+                    value={activeRoom.cameraReferenceAssetId}
+                    allowClear placeholder="不使用历史候选图"
+                    disabled={busy}
+                    options={(activeRoom.candidates || []).filter((candidate) => availableIds.has(candidate.assetId)
+                        && candidate.sourceAssetIds.every((id) => availableIds.has(id)))
+                        .map((candidate) => {
+                            const asset = findAsset(candidate.assetId);
+                            const direction = candidate.camera && floorPlan ? roomCameraDirection(candidate.camera, floorPlan) : undefined;
+                            const view = direction ? planDirection(direction.dx, direction.dy) : "";
+                            return { value: candidate.assetId, label: `${asset?.name || "房间候选"} · ${view ? `朝图纸${view}方` : "机位未记录"}${candidate.assetId === activeRoom.resultAssetId ? " · 当前采用" : ""}` };
+                        })}
+                    onChange={(value) => updateRoom({ cameraReferenceAssetId: value || undefined })} />
+            </label>
+            {appearanceWarning ? <Alert className="mt-2" type="warning" showIcon message={appearanceWarning}
+                action={<Button size="small" type="text" disabled={busy} onClick={() => updateRoom({ cameraReferenceAssetId: undefined })}>移除参考</Button>} /> : null}
+            {roomBirdseyeId && activeRoomConditions?.kinds.includes("birdseye") ? <div className="flex flex-wrap gap-1">
+                <Button type="text" size="small" disabled={busy} onClick={() => setBirdseyeFocusEditor({ projectId, roomId: activeRoom.id, assetId: roomBirdseyeId })}>{activeBirdseyeCrop ? "调整鸟瞰裁切" : "裁切鸟瞰房间"}</Button>
+                {activeBirdseyeCrop ? <Button type="text" size="small" disabled={busy} onClick={() => updateRoom({ birdseyeFocus: undefined })}>使用整张鸟瞰</Button> : null}
+            </div> : null}
+            {preparedRoom ? [preparedRoom.layoutAnalysisTimedOut && "布局识别超时，沿用已有机位。", preparedRoom.layoutRecognitionNotice, preparedRoom.matchingWarning,
+                preparedRoom.cadNotice, !preparedRoom.perspectiveUnavailable && preparedRoom.perspectiveNotice].filter(Boolean).map((notice) =>
+                    <p key={String(notice)} className="mt-1 break-words text-xs" style={{ color: theme.node.muted }}>{notice}</p>) : null}
+        </section>
         {generationSettings()}
+        {inputReady && !visibleRoomPrompt.trim() ? <p className="mt-2 text-xs" style={{ color: theme.node.muted }}>请填写生图提示词后提交。</p> : null}
+        <Button className="mt-3" type="primary" block
+            disabled={busy || !canPrepareRoomInput || (inputReady && (!imageGeneration || !visibleRoomPrompt.trim()))}
+            aria-describedby={roomReferenceStatus ? "room-reference-status" : undefined}
+            icon={inputReady ? <Sparkles className="size-4" /> : undefined}
+            onClick={() => void generateRoom(activeRoom, false, undefined, preparedRoom && inputReady ? { reviewed: {
+                input: { ...preparedRoom, count: imageCount, settings: { model: imageConfig.model, quality: imageConfig.quality,
+                    size: preparedRoom.settings.size, background: imageConfig.background,
+                    ...(imageComplexity(imageConfig.model, imageSettings.complexity) ? { complexity: imageComplexity(imageConfig.model, imageSettings.complexity) } : {}) } },
+                prompt: visibleRoomPrompt,
+            } } : undefined)}>
+            {inputReady ? `生成房间效果图 · ${imageCount} 张` : preparedRoom?.perspectiveUnavailable ? "重试透视底稿"
+                : canPrepareRoomInput && missingRoomCamera ? "自动选机位并准备"
+                    : canPrepareRoomInput && needsAiFurnitureMatching ? "匹配家具并准备" : "准备生图输入"}
+        </Button>
     </> : null;
     const candidateControls = selectedTarget ? <div className="mt-5 space-y-3">
         {selectedAdopted && findAsset(selectedAdopted.assetId) ? <div><p className="mb-2 text-xs" style={{ color: theme.node.muted }}>当前采用</p><button type="button" className="block w-full" aria-label={`在画布中选择${selectedTitle}采用图`} onClick={() => onOpenCanvas(findAsset(selectedAdopted.assetId)!)}><img src={findAsset(selectedAdopted.assetId)!.url} alt={`${selectedTitle}采用图`} className="max-h-40 w-full object-contain" /></button></div> : null}
         {showingBird ? <>
-            <p className="text-xs" style={{ color: theme.node.muted }}>{!floorPlan ? "请先选择户型图。" : !style.trim() ? "请先填写全屋设计方向。" : "生成全屋概念草案，用于确认整体风格和空间关系。"}</p>
-            <Button type="primary" block disabled={busy || !imageGeneration || !floorPlan || !style.trim()} icon={<Sparkles className="size-4" />} onClick={() => void generateBirdseye()}>生成全屋概念草案</Button>
+            {birdLayoutNotice}
+            <Button type="primary" block disabled={busy || !imageGeneration || !floorPlan || !hasBirdseyeDirection} icon={<Sparkles className="size-4" />} onClick={() => void generateBirdseye()}>生成正向全屋鸟瞰</Button>
             {generationSettings()}
         </> : showingWholeHome ? <>
             <div className="space-y-1 text-xs" style={{ color: theme.node.muted }}>
                 {!floorPlan ? <p>请先选择户型图。</p> : !rooms.length ? <p>请先添加房间。</p> : canGenerateWholeHome ? <p>使用已采用的房间效果图生成全屋鸟瞰汇总。</p> : <>
-                    {rooms.filter((room) => !["已采用", "候选待采用"].includes(roomStatus(room))).map((room) => <p key={room.id}>{room.name || "未命名房间"} · 缺少有效效果图</p>)}
-                    {rooms.filter((room) => roomStatus(room) === "候选待采用").map((room) => <p key={room.id}>{room.name || "未命名房间"} · 候选待采用</p>)}
+                <ul className="space-y-1">
+                    {adoptedRooms.filter(({ candidate }) => !candidate).map(({ room }) => <li key={room.id} className="flex flex-wrap items-center gap-x-2">
+                        <Button type="link" size="small" className="!h-auto !px-0" disabled={busy}
+                            onClick={() => {
+                                openSection(4, room.id, false);
+                                if (roomStatus(room) === "候选待采用") setCandidatesOpen(true);
+                            }}>{room.name || "未命名房间"}</Button>
+                        <span>{roomStatus(room)}</span>
+                    </li>)}
+                </ul>
                 </>}
             </div>
             <Button type="primary" block disabled={busy || !imageGeneration || !canGenerateWholeHome} icon={<Sparkles className="size-4" />} onClick={() => void generateWholeHome()}>生成全屋鸟瞰汇总</Button>
             {generationSettings()}
-        </> : activeRoom ? <div className="space-y-2">
-            <Checkbox className="block" disabled={busy} checked={activeRoomPlanOnly}
-                onChange={(event) => updateRoom({ usePlanOnlyGeneration: event.target.checked })}>仅用平面图和数据</Checkbox>
-            {activeRoomPlanOnly ? <p className="text-xs" style={{ color: theme.node.muted }}>本次只提交平面图、机位和文字。已选商品图和透视底稿暂不参与。</p> : null}
-            {hasRoomLayout || activeRoom.useFloorPlanLayout ? <Checkbox className="block" disabled={busy || !hasRoomLayout && !activeRoom.useFloorPlanLayout}
-                checked={Boolean(activeRoom.useFloorPlanLayout)} onChange={(event) => updateRoom({ useFloorPlanLayout: event.target.checked })}>使用 2D 平面布置生图</Checkbox> : null}
-            {activeRoom.useFloorPlanLayout && !hasRoomLayout ? <p className="text-xs" style={{ color: theme.node.muted }}>当前房间没有可用的平面布置，请打开编辑器补充布局。</p> : null}
-            {!activeRoomPlanOnly && !activeRoom.useFloorPlanLayout ? <Checkbox disabled={busy} checked={activeRoom.usePerspectiveDraft !== false} onChange={(event) => updateRoom({ usePerspectiveDraft: event.target.checked })}>使用透视底稿</Checkbox> : null}
-            {activeRoomCadRevision ? <p className="text-xs" style={{ color: theme.node.muted }}>当前户型已配准，可在「核对生图输入」中查看实际提交的 CAD 数据。</p> : null}
-            {activeRoomPlanOnly && !activeRoom.useFloorPlanLayout && projectCadDrawing && !activeRoomCadRevision
-                ? <div className="text-xs" style={{ color: theme.node.muted }}>
-                    <p>{canAdoptCadCrop ? "CAD 圈选已保存，当前房间仍在旧底图上。采用后按新底图设置房间范围与机位。" : "当前户型缺少 CAD 配准。可在 CAD 平面编辑中配准当前户型。"}</p>
-                    {canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => void useProjectCadFloorPlan()}>采用已圈选 CAD 户型</Button>
-                        : <Button type="text" size="small" disabled={busy} onClick={(event) => onOpenCad(event.currentTarget)}>打开 CAD 平面编辑</Button>}
-                </div> : null}
-            <Button type="primary" block disabled={!canReviewRoomInput || !imageGeneration} icon={<Sparkles className="size-4" />} onClick={() => void generateRoom(activeRoom)}>生成房间效果图 · {imageCount} 张</Button>
-            <div className="flex justify-end"><Button type="text" size="small" icon={<Eye className="size-3.5" />} disabled={!canReviewRoomInput} onClick={() => void generateRoom(activeRoom, false, undefined, { previewOnly: true })}>核对生图输入</Button></div>
-        </div> : null}
+        </> : null}
         {!imageGeneration ? <p className="text-xs" style={{ color: theme.node.muted }}>尚未配置图片生成服务。</p> : null}
-        <div className="flex flex-wrap"><Button type="text" disabled={!selectedCandidates.length} onClick={() => setCandidatesOpen(true)}>查看 / 对比候选（{selectedCandidates.length}）</Button><Button type="text" disabled={busy || !selectedCandidates.some((candidate) => currentCandidate([candidate], candidate.assetId, selectedKey, availableIds))} onClick={() => openRefinement(selectedTarget, { resultId: selectedImage && !excludedRefinements.has(selectedImage.assetId) ? selectedImage.assetId : undefined })}>归入画布精修结果</Button></div>
+        {selectedCandidates.length ? <div className="flex flex-wrap"><Button type="text" onClick={() => setCandidatesOpen(true)}>查看 / 对比候选（{selectedCandidates.length}）</Button>{selectedTarget.kind !== "room" ? <Button type="text" disabled={busy || !selectedCandidates.some((candidate) => currentCandidate([candidate], candidate.assetId, selectedKey, availableIds))} onClick={() => openRefinement(selectedTarget, { resultId: selectedImage && !excludedRefinements.has(selectedImage.assetId) ? selectedImage.assetId : undefined })}>归入画布精修结果</Button> : null}</div> : null}
     </div> : null;
     const selectionDetails = selectedImage && selectionContext ? <div className="max-h-[40%] shrink-0 overflow-y-auto border-b px-4 py-3 text-xs" style={{ borderColor: theme.toolbar.border }}>
         <p className="truncate font-medium" title={selectedImage.name}>{selectedImage.name}</p>
@@ -2600,84 +4140,73 @@ export default function InteriorWorkflow({ theme, projectId, projectTitle, asset
     const rightPanel = <>
         <div className="canvas-workflow-tabs flex shrink-0 gap-4 border-b px-3" style={{ borderColor: theme.toolbar.border }}>{([['project', '项目设计'], ['object', '对象属性'], ['assistant', 'AI 助手']] as const).map(([value, label]) => <button key={value} type="button" className="relative h-9 text-[13px] font-medium" style={{ color: inspector === value ? theme.node.text : theme.node.muted }} aria-pressed={inspector === value} onClick={() => setInspector(value)}>{label}{inspector === value ? <span className="absolute inset-x-0 bottom-0 h-0.5" style={{ background: theme.node.activeStroke }} /> : null}</button>)}</div>
         <div className="shrink-0 space-y-2 px-4 pt-3">{notices}</div>
-        {inspector === "project" && ready ? <div className="canvas-workflow-panel min-h-0 flex-1 overflow-y-auto px-3 py-3">{showingBird ? <><h2 className="text-[13px] font-semibold">全屋概念草案</h2><p className="mt-1 text-[11px]" style={{ color: theme.node.muted }}>{style || "尚未填写设计方向"}</p><p className="mt-2 text-[11px]" style={{ color: theme.node.muted }}>这是用于确定整体风格和空间关系的可选概念图，不代表精确家具布局。</p><Button type="text" size="small" className="mt-1" onClick={() => openSection(0)}>编辑户型与全屋要求</Button></> : showingWholeHome ? <><h2 className="text-[13px] font-semibold">全屋鸟瞰汇总</h2><p className="mt-1 text-[11px]" style={{ color: theme.node.muted }}>房间效果图是主要设计结果，户型图用于参考空间关系；汇总图用于展示，不作为施工图或精确家具布局依据。</p><Button type="text" size="small" className="mt-1" onClick={() => openSection(0)}>编辑户型与全屋要求</Button></> : activeRoom ? roomSettings : projectSettings}{candidateControls}</div> : null}
+        {inspector === "project" && ready ? <div className="canvas-workflow-panel min-h-0 flex-1 overflow-y-auto px-3 py-3">{showingBird ? <><h2 className="text-[13px] font-semibold">全屋鸟瞰</h2><p className="mt-1 text-[11px]" style={{ color: theme.node.muted }}>{style || "尚未填写设计方向"}</p><p className="mt-2 text-[11px]" style={{ color: theme.node.muted }}>核对墙、门窗、开口和家具位置后，采用这张鸟瞰作为房间外观参考。</p><Button type="text" size="small" className="mt-1" onClick={() => openSection(0)}>编辑户型与全屋要求</Button></> : showingWholeHome ? <><h2 className="text-[13px] font-semibold">全屋鸟瞰汇总</h2><p className="mt-1 text-[11px]" style={{ color: theme.node.muted }}>按原户型结构和朝向汇总全屋，沿用各房间已采用的家具款式和材质。</p><Button type="text" size="small" className="mt-1" onClick={() => openSection(0)}>编辑户型与全屋要求</Button></> : activeRoom ? roomSettings : projectSettings}{candidateControls}</div> : null}
         {inspector === "object" && ready ? selectionDetails : null}
-        {ready ? <div className={`min-h-0 flex-1 ${inspector === "assistant" ? "flex" : "hidden"}`}><InteriorDesignAssistant key={projectId} theme={theme} projectId={projectId} ready={ready} imageCount={assistantVisualAssets.length} contextLabel={`${stage === 3 ? "全屋概念草案" : stage === 4 ? `房间设计 · ${assistantCurrentRoom?.name || "未选择房间"}` : stage === 5 ? "全屋鸟瞰汇总" : "户型与全屋要求"}${assistantCurrentRoom ? ` · ${isRoomLocationValid(assistantCurrentRoom.location, floorPlanId) ? assistantCurrentRoom.location.origin === "ai" ? "AI 定位" : "已定位" : "待设置位置"}` : ""}`} savedMaterials={assistantMaterials} onMaterialsChange={saveAssistantMaterials} onSend={sendAssistantMessage} onApplyToolCall={applyAssistantToolCall} /></div> : null}
+        {ready ? <div className={`min-h-0 flex-1 ${inspector === "assistant" ? "flex" : "hidden"}`}>
+            <InteriorDesignAssistant key={projectId} theme={theme} projectId={projectId} floorPlanId={floorPlanId} ready={ready}
+                contextImages={assistantVisualAssets.map(({ assetId, name }) => ({ assetId, name, role: [...(assistantAssetRoles.get(assetId) ?? [])].join("、") }))}
+                contextLabel={stage === 3 ? "全屋鸟瞰" : stage === 5 ? "全屋鸟瞰汇总" : assistantCurrentRoom
+                    ? `${assistantCurrentRoom.name} · ${isRoomLocationValid(assistantCurrentRoom.location, floorPlanId) ? "已定位" : "待设置位置"}` : "户型与全屋要求"}
+                selectedImageName={selectedImage?.name} roomNames={new Map(rooms.filter(roomReady).map(({ id, name }) => [id, name]))}
+                workingDetail={workingDetail} savedMaterials={assistantMaterials} onMaterialsChange={saveAssistantMaterials}
+                downloads={currentDownloads.map(({ id, name }) => ({ id, name }))}
+                onRetryDownload={!busy ? async (id) => {
+                    const pending = currentDownloads.find((item) => item.id === id);
+                    if (!pending) return [];
+                    const asset = await retryGeneratedResult(pending);
+                    return asset && isCurrentWorkflowProject() ? [{ assetId: asset.assetId, name: asset.name }] : [];
+                } : undefined}
+                onOpenAsset={(assetId) => { const asset = findAsset(assetId); if (asset) onOpenCanvas(asset); }}
+                onApplyPrompt={(roomId, prompt) => {
+                    if (busy || controllerRef.current || !roomsRef.current.some((room) => room.id === roomId && roomReady(room))) return;
+                    setRooms((items) => items.map((room) => room.id === roomId ? { ...room, assistantGenerationPrompt: prompt.trim() } : room));
+                    if (stageRef.current !== 4 || activeRoomIdRef.current !== roomId) openSection(4, roomId, false);
+                    else setInspector("project");
+                }}
+                onSend={sendAssistantMessage} onApplyToolCall={applyAssistantToolCall} />
+        </div> : null}
         <div ref={onInspectorContainer} className={`min-h-0 flex-1 flex-col ${inspector === "object" && ready ? "flex" : "hidden"}`} />
     </>;
     return <>
+        {activeRoom && focusBirdseye ? <CanvasNodeCropDialog
+            open
+            dataUrl={focusBirdseye.url}
+            title={`框选鸟瞰中的「${activeRoom.name}」`}
+            confirmLabel="用此范围作为参考"
+            initialCrop={activeBirdseyeCrop}
+            onClose={() => setBirdseyeFocusEditor(undefined)}
+            onConfirm={(rect) => {
+                if (busy) return;
+                updateRoom({ birdseyeFocus: { assetId: focusBirdseye.assetId, rect } });
+                setRoomGenerationPreview(undefined);
+                setBirdseyeFocusEditor(undefined);
+            }}
+        /> : null}
         <input ref={backupInputRef} type="file" accept=".json,application/json" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void onImportProjectBackup(file); }} />
         <CanvasWorkbenchLayout theme={theme} headerStart={headerStart} headerEnd={<>{headerEnd}<Button type="text" size="small" disabled={!ready} icon={<ClipboardList className="size-3.5" />} onClick={() => setHistoryOpen(true)}>任务与版本</Button></>} leftPanel={leftPanel} rightPanel={rightPanel} leftPanelWidth={248} rightPanelWidth={304} defaultRightCollapsed={false} rightPanelRequest={rightPanelRequest}>
             {children}
-            {floorPlan?.kind === "IMAGE" ? <FloorPlanPreview frame={perspectiveFrame} key={floorPlan.assetId} floorPlan={floorPlan} annotations={floorPlanAnnotations} activeRoomId={assistantCurrentRoom?.id} camera={previewCamera} theme={theme} busy={busy} getCamera={getPreviewCamera} onEditRoom={openLocationEditor} /> : null}
+            {floorPlan?.kind === "IMAGE" ? <FloorPlanPreview frame={perspectiveFrame} key={floorPlan.assetId} floorPlan={floorPlan} placement={furniturePlacement} annotations={floorPlanAnnotations} activeRoomId={assistantCurrentRoom?.id} camera={previewCamera} theme={theme} busy={busy} getCamera={getPreviewCamera} onEditRoom={openLocationEditor} /> : null}
         </CanvasWorkbenchLayout>
         <Modal className="canvas-demo-modal canvas-overlay-modal" open={historyOpen} title={<span className="canvas-demo-modal__title"><ClipboardList className="size-4" />生成任务与版本记录</span>} footer={null} width="min(640px, 94vw)" onCancel={() => setHistoryOpen(false)}><div className="canvas-demo-history flex max-h-[70vh] flex-col overflow-y-auto">{historyPanel}</div></Modal>
         <Modal className="canvas-demo-modal canvas-overlay-modal" open={cadOpen} title={<span className="canvas-demo-modal__title"><MapIcon className="size-4" />户型线稿与房间边界</span>} footer={null} width="min(960px, 94vw)" onCancel={() => setCadOpen(false)} closable={!busy} maskClosable={!busy} keyboard={!busy}>
             <DxfFloorPlanPanel key={projectId} theme={theme} plan={cadPlan} onChange={changeCadPlan} busy={busy} onAdopt={adoptCadFloorPlan} adoptedLayer={selectedCadReference?.planId === cadPlan?.id ? selectedCadReference?.layer || "" : undefined} addedCandidateIds={cadPlan ? rooms.flatMap((room) => room.cadSource?.planId === cadPlan.id && room.cadSource.candidateId ? [room.cadSource.candidateId] : []) : []} onAddRoom={addCadRoom} />
         </Modal>
         <Modal className="canvas-demo-modal canvas-overlay-modal" open={candidatesOpen && Boolean(selectedTarget)} title={<span className="canvas-demo-modal__title"><Sparkles className="size-4" />{selectedTitle} · 候选方案</span>} footer={null} width="min(960px, 94vw)" onCancel={() => setCandidatesOpen(false)}>
-            <InteriorCandidateList key={selectedTarget.kind === "birdseye" ? "birdseye" : selectedTarget.kind === "whole-home" ? "whole-home" : activeRoom?.id} candidates={selectedCandidates} assets={imageAssets} inputKey={selectedKey} adoptedId={selectedTarget.kind === "birdseye" ? birdseyeAssetId : selectedTarget.kind === "whole-home" ? wholeHomeAssetId : activeRoom?.resultAssetId} busy={busy} theme={theme} onAdopt={(candidate) => selectedTarget.kind === "birdseye" ? adoptBird(candidate) : selectedTarget.kind === "whole-home" ? adoptWholeHome(candidate) : activeRoom && adoptRoom(activeRoom, candidate)} onRefine={(candidate) => void goRefine(selectedTarget, candidate)} onUnadopt={() => { if (selectedTarget.kind === "birdseye") setBirdseyeAssetId(undefined); else if (selectedTarget.kind === "whole-home") setWholeHomeAssetId(undefined); else updateRoom({ resultAssetId: undefined }); }} removalReason={(id) => candidateRemovalReason(workflowState, id)} onRemove={(id) => removeCandidate(selectedTarget, id)} />
+            <InteriorCandidateList key={selectedTarget.kind === "birdseye" ? "birdseye" : selectedTarget.kind === "whole-home" ? "whole-home" : activeRoom?.id} candidates={selectedCandidates} assets={imageAssets} inputKey={selectedKey} adoptedId={selectedTarget.kind === "birdseye" ? birdseyeAssetId : selectedTarget.kind === "whole-home" ? wholeHomeAssetId : activeRoom?.resultAssetId} busy={busy} theme={theme} onAdopt={(candidate) => selectedTarget.kind === "birdseye" ? adoptBird(candidate) : selectedTarget.kind === "whole-home" ? adoptWholeHome(candidate) : activeRoom && adoptRoom(activeRoom, candidate)} onRefine={(candidate) => void goRefine(selectedTarget, candidate)} onUnadopt={() => void saveCandidateAdoption(selectedTarget)} removalReason={(id) => candidateRemovalReason(workflowState, id)} onRemove={(id) => removeCandidate(selectedTarget, id)} />
         </Modal>
-        {ready && activeRoom && activeRoomPreview ? <Modal
-            className="canvas-demo-modal canvas-overlay-modal"
-            open
-            title={<span className="canvas-demo-modal__title"><Eye className="size-4" />{activeRoom.name} · 核对生图输入</span>}
-            width="min(760px, 94vw)"
-            onCancel={() => setRoomGenerationPreview(undefined)}
-            footer={<div className="flex flex-wrap justify-end gap-2">
-                <Button type="text" onClick={() => setRoomGenerationPreview(undefined)}>关闭</Button>
-                <Button type="primary" disabled={!canReviewRoomInput || !imageGeneration || Boolean(staleRoomPreview)} onClick={() => {
-                    setRoomGenerationPreview(undefined);
-                    void generateRoom(activeRoom, false, undefined, { expectedPreview: activeRoomPreview });
-                }}>用此输入生图</Button>
-            </div>}
-        >
-            {staleRoomPreview ? <Alert type="warning" showIcon message="房间条件、设置或素材已变化，请重新核对。" /> : null}
-            {activeRoomPreview.layoutAnalysisTimedOut ? <Alert type="info" showIcon message="房间布局分析超时，将沿用已有机位。" /> : null}
-            {activeRoomPreview.layoutRecognitionNotice ? <Alert type="info" showIcon message={activeRoomPreview.layoutRecognitionNotice} /> : null}
-            {activeRoomPreview.matchingWarning ? <Alert type="warning" showIcon message="家具匹配未完成，已沿用可用参考图，可继续生图。" description={activeRoomPreview.matchingWarning} /> : null}
-            {activeRoomPreview.cadNotice ? <Alert type="warning" showIcon message={activeRoomPreview.cadRevision ? "部分 CAD 数据未能读取" : "当前请求使用户型图片"}
-                description={activeRoomPreview.cadNotice}
-                action={!activeRoomPreview.cadRevision && canAdoptCadCrop ? <Button type="text" size="small" disabled={busy} onClick={() => {
-                    setRoomGenerationPreview(undefined);
-                    void useProjectCadFloorPlan();
-                }}>采用已圈选 CAD 户型</Button> : undefined} />
-                : activeRoomPreview.perspectiveUnavailable ? <Alert type="info" showIcon message={activeRoomPreview.cadFurnitureOnly
-                    ? "当前房间仅关联 CAD 家具。将使用 CAD 家具平面和标注户型；关联墙体后可绘制透视底稿。"
-                    : activeRoomPreview.cadRevision
-                    ? "本次未能绘制透视底稿，将使用 CAD 房间平面和机位图。"
-                    : activeRoomPreview.planRevision ? "本次未能绘制透视底稿，将使用编辑后的 2D 平面布置和机位图。"
-                        : "本次未能绘制透视底稿，将沿用标注户型和机位图。"} /> : null}
-            <p className="mt-2 break-words text-xs" style={{ color: theme.node.muted }}>
-                模型 {activeRoomPreview.settings.model || "未选择"} · 尺寸 {activeRoomPreview.settings.size || "默认"} · 质量 {activeRoomPreview.settings.quality || "默认"} · 背景 {activeRoomPreview.settings.background || "默认"} · 张数 {activeRoomPreview.count}
-            </p>
-            <InteriorGenerationEvidence
-                geometryEvidence={activeRoomPreview.geometryEvidence}
-                references={activeRoomPreview.references}
-                furnitureMatches={activeRoomPreview.furnitureMatches}
-                prompt={activeRoomPreview.prompt}
-                theme={theme}
-            />
-            {activeRoomPreview.unmatchedReferences.length ? <section className="mt-4 text-xs" aria-label="未发送的已选家具图">
-                <p className="font-medium">未发送的已选家具图</p>
-                <ul className="mt-2 space-y-1">
-                    {activeRoomPreview.unmatchedReferences.map(({ id, label, url }) => <li key={id} className="flex items-center gap-2">
-                        <img src={url} alt="" loading="lazy" className="size-8 shrink-0 rounded object-contain" />
-                        <span className="min-w-0 break-words" style={{ color: theme.node.muted }}>{label}</span>
-                    </li>)}
-                </ul>
-            </section> : null}
-        </Modal> : null}
         <Modal className="canvas-demo-modal canvas-overlay-modal" open={documentOpen} title={<span className="canvas-demo-modal__title"><FileText className="size-4" />设计文档</span>} footer={null} width="min(1100px, 94vw)" onCancel={() => setDocumentOpen(false)} closable={!busy} maskClosable={!busy} keyboard={!busy}>
             {error ? <Alert className="mt-4" type="error" showIcon message={error} /> : null}
             {missingImages ? <Alert className="mt-4" type="error" message="部分文档图片已不可用，无法完整导出。" /> : null}
             {missingDeliverables.length ? <Alert className="mt-4" type="warning" showIcon message={`当前方案仍有待确认内容：${missingDeliverables.join("、")}`} description="文档可以先保存为阶段草稿，确认采用后会继续补充图片。" /> : null}
             <InteriorDocumentEditor theme={theme} document={documentContent} assets={imageAssets} busy={busy} missingImages={missingImages} imageUpdates={documentImageUpdates} onChange={(next) => { documentDirtyRef.current = true; setDocumentDraft(next); }} onGenerate={() => void generateDocument()} onSave={() => void saveDocumentDraft()} onPrint={() => window.print()} onExport={() => void exportDocument()} onExportDocx={() => void exportDocumentDocx()} />
         </Modal>
-        {roomSuggestions.length && floorPlan ? <InteriorRoomDetectionDialog theme={theme} floorPlan={floorPlan} suggestions={roomSuggestions} existingRooms={rooms.map(({ id, name, location }) => ({ id, name, canUpdate: !location || (location.origin === "ai" && location.floorPlanId === floorPlanId) }))} onCancel={() => setRoomSuggestions([])} onConfirm={applyRoomSuggestions} /> : null}
+        {roomSuggestions.length && floorPlan ? <InteriorRoomDetectionDialog theme={theme} floorPlan={floorPlan} suggestions={roomSuggestions} existingRooms={rooms.map(({ id, name, location }) => ({
+            id, name, points: isRoomLocationValid(location, floorPlanId) ? location.points : undefined,
+            canUpdate: !cadBoundaries.has(id) && (!location || (location.origin === "ai" && location.floorPlanId === floorPlanId)),
+        }))} onCancel={() => setRoomSuggestions([])} onConfirm={applyRoomSuggestions} /> : null}
         <style>{`@media print{body{overflow:visible!important}body *{visibility:hidden!important}.ant-modal-root,.ant-modal-wrap,.ant-modal,.ant-modal-content,.ant-modal-body{position:static!important;overflow:visible!important;transform:none!important;max-height:none!important;height:auto!important}#interior-design-document,#interior-design-document *{visibility:visible!important}#interior-design-document{position:absolute!important;inset:0!important;width:100%!important;max-width:none!important;margin:0!important;border:0!important;background:#fff!important;color:#252723!important;padding:14mm!important;box-shadow:none!important}#interior-design-document img{max-height:245mm!important;break-inside:avoid}#interior-design-document section{break-inside:avoid}.interior-document-toolbar,.interior-document-section__controls,.interior-document-add{display:none!important}}@media(max-width:640px){.interior-document-toolbar{align-items:flex-start;flex-direction:column}.interior-document-toolbar__actions{width:100%;flex-wrap:wrap}.interior-document-paper{padding:28px 22px 34px}.interior-document-title{font-size:23px!important}}`}</style>
         {locatingRoom && floorPlan ? <RoomLocationDialog frame={perspectiveFrame} key={`${projectId}:${locatingRoom.id}:${floorPlan.assetId}:${locatingCadBoundary ? projectCadDrawing?.revision : ""}`} floorPlan={floorPlan} roomName={locatingRoom.name} theme={theme} initial={isRoomLocationValid(locatingRoom.location, floorPlanId) ? locatingRoom.location : undefined} initialMode={locationEditor?.mode} initialCamera={getRoomCamera(locatingRoom, floorPlanId)} cadLocation={getCadLocation(locatingRoom)} cadBoundary={Boolean(locatingCadBoundary)} annotations={rooms.filter((room) => room.id !== locatingRoom.id && isRoomLocationValid(room.location, floorPlanId)).map((room) => ({ name: room.name, location: room.location! }))} onCancel={() => setLocationEditor(undefined)} onConfirm={(location, camera) => saveRoomLocation(locatingRoom.id, location, camera)} /> : null}
-        {refinementTarget ? <InteriorRefinementDialog key={refinementTarget.kind === "room" ? refinementTarget.roomId : refinementTarget.kind} title={refinementTarget.kind === "birdseye" ? "全屋概念草案" : refinementTarget.kind === "whole-home" ? "全屋鸟瞰汇总" : refinementRoom?.name || "房间已移除"} projectId={projectId} assets={imageAssets} nodes={projectNodes} connections={projectConnections} candidates={refinementCandidates} inputKey={refinementKey} preferredSourceId={refinementSelection?.sourceId || (pendingRefinement && JSON.stringify(pendingRefinement.target) === JSON.stringify(refinementTarget) ? pendingRefinement.sourceAssetId : undefined)} preferredResultId={refinementSelection?.resultId} excludedIds={excludedRefinements} error={error} onCancel={() => { setRefinementTarget(undefined); setRefinementSelection(undefined); }} onConfirm={addRefinement} /> : null}
+        {refinementTarget ? <InteriorRefinementDialog key={refinementTarget.kind === "room" ? refinementTarget.roomId : refinementTarget.kind} title={refinementTarget.kind === "birdseye" ? "全屋鸟瞰" : refinementTarget.kind === "whole-home" ? "全屋鸟瞰汇总" : refinementRoom?.name || "房间已移除"} projectId={projectId} assets={imageAssets} nodes={projectNodes} connections={projectConnections} candidates={refinementCandidates} inputKey={refinementKey} preferredSourceId={refinementSelection?.sourceId || (pendingRefinement && JSON.stringify(pendingRefinement.target) === JSON.stringify(refinementTarget) ? pendingRefinement.sourceAssetId : undefined)} preferredResultId={refinementSelection?.resultId} excludedIds={excludedRefinements} error={error} onCancel={() => { setRefinementTarget(undefined); setRefinementSelection(undefined); }} onConfirm={addRefinement} /> : null}
         {ready && planEditor && floorPlan ? <Suspense fallback={
             <Modal open title="2D 平面布置" footer={null} onCancel={() => setPlanEditor(undefined)}>正在打开平面编辑器…</Modal>
         }>

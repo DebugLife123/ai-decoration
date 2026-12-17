@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { flushSync } from "react-dom";
 import { App } from "antd";
 import { nanoid } from "nanoid";
 import { useStore } from "zustand";
@@ -17,8 +18,14 @@ import { deleteInteriorWorkflow, loadInteriorWorkflow, saveInteriorWorkflow, typ
 import { interiorAssetUsage } from "./interior-asset-references";
 import { deleteProjectAssetTags, loadProjectAssetTags, saveProjectAssetTags, type ProjectAssetTags } from "./project-asset-tags";
 import { createInteriorProjectBackup, readInteriorProjectBackup } from "./project-backup";
-import { loadProjectCadDrawing, restoreProjectCadDrawing } from "./project-cad-drawing";
+import { deleteProjectCadDrawing, loadProjectCadDrawing, restoreProjectCadDrawing } from "./project-cad-drawing";
 import { createLocalFurnitureCatalog } from "./furniture-catalog";
+import { resolveInteriorSelection } from "./interior-selection";
+import { roomBirdseyeCrop } from "./interior-candidates";
+import { analyzeInteriorRoomLayout, hasCurrentRoomLayout, roomFurniturePlanText } from "./interior-room-layout";
+import { createRoomLayoutAnalysisReference, createRoomLocationReference, isRoomLocationValid, roomLocationBounds } from "./room-location";
+import { roomWithCadBoundary, cadRoomBoundaries } from "./cad-room-boundary";
+import type { CanvasNodeData } from "@infinite-canvas/core/canvas/types/canvas";
 
 const EMPTY_SEARCH_PARAMS = new URLSearchParams();
 const ignoreNavigation = () => undefined;
@@ -98,7 +105,7 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 export default function CanvasDemoPage() {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const adapter = useMemo(() => createMockCanvasAdapter({ projectName: "客厅自然木色方案", sampleAsset: { name: "客厅空间示意图.png", mimeType: "image/png", url: createSampleInteriorImage(), width: 960, height: 640 }, persistence: canvasDemoPersistence, beforeDeleteAsset: async (targetProjectId, assetId) => {
         const usage = interiorAssetUsage(await loadInteriorWorkflow(targetProjectId), assetId);
@@ -150,19 +157,24 @@ export default function CanvasDemoPage() {
     const [adapterReady, setAdapterReady] = useState(false);
     const [imageGatewayReady, setImageGatewayReady] = useState(false);
     const [imageGatewayStatus, setImageGatewayStatus] = useState("尚未检查");
+    const [imageGatewayCapabilities, setImageGatewayCapabilities] = useState<string[]>([]);
     const checkImageGateway = useCallback(async (signal?: AbortSignal) => {
-        if (!imageGatewayUrl) { setImageGatewayReady(false); setImageGatewayStatus("未配置本机生图网关地址"); return false; }
+        if (!imageGatewayUrl) { setImageGatewayReady(false); setImageGatewayCapabilities([]); setImageGatewayStatus("未配置本机生图网关地址"); return false; }
         setImageGatewayReady(false);
+        setImageGatewayCapabilities([]);
         setImageGatewayStatus("正在检查本机生图网关…");
         try {
             const response = await fetch(`${imageGatewayUrl.replace(/\/$/, "")}/health`, { signal });
-            const status = await response.json() as { ready?: boolean; model?: string };
+            const status = await response.json() as { ready?: boolean; model?: string; capabilities?: string[] };
             const ready = response.ok && status.ready === true;
             setImageGatewayReady(ready);
-            setImageGatewayStatus(ready ? `本机网关可访问，已配置 ${status.model || "图片模型"}` : "已连接网关，但服务端模型配置不完整");
+            const capabilities = Array.isArray(status.capabilities) ? status.capabilities.filter((value): value is string => typeof value === "string") : [];
+            setImageGatewayCapabilities(capabilities);
+            setImageGatewayStatus(ready ? `本机网关可访问，已配置 ${status.model || "图片模型"}${capabilities.includes("image-complexity") ? "" : "；网关版本较旧，复杂度参数不可用"}`
+                : "已连接网关，但服务端模型配置不完整");
             return ready;
         } catch {
-            if (!signal?.aborted) { setImageGatewayReady(false); setImageGatewayStatus("连接失败：请启动 image-gateway 服务后重新检查"); }
+            if (!signal?.aborted) { setImageGatewayReady(false); setImageGatewayCapabilities([]); setImageGatewayStatus("连接失败：请启动 image-gateway 服务后重新检查"); }
             return false;
         }
     }, []);
@@ -210,6 +222,88 @@ export default function CanvasDemoPage() {
         }
         return asset;
     }, [workflow]);
+
+    const getMaskLayoutContext = useCallback<NonNullable<CanvasHost["getMaskLayoutContext"]>>(async (node: CanvasNodeData, signal) => {
+        const assetId = node.metadata?.assetId;
+        if (!assetId) return;
+        const [state, drawing] = await Promise.all([loadInteriorWorkflow(projectId), loadProjectCadDrawing(projectId)]);
+        signal.throwIfAborted();
+        if (!state?.floorPlanId || activeProjectRef.current !== projectId) return;
+        const project = adapter.projects.getState().openProject(projectId);
+        const selection = resolveInteriorSelection(assetId, state, project?.nodes || [], project?.connections || []);
+        if (selection.kind !== "design" || selection.owners.length !== 1) return;
+        const { target, candidate } = selection.owners[0];
+        if (!candidate.sourceAssetIds.includes(state.floorPlanId)) return;
+        const boundaries = cadRoomBoundaries(drawing, state.floorPlanId);
+        const rooms = state.rooms.map((room) => roomWithCadBoundary(room, boundaries.get(room.id)))
+            .filter((room) => isRoomLocationValid(room.location, state.floorPlanId) && (target.kind !== "room" || room.id === target.roomId));
+        if (!rooms.length) return;
+        const plan = await adapter.api.getAsset(projectId, state.floorPlanId);
+        signal.throwIfAborted();
+        if (plan.kind !== "IMAGE") return;
+        const directOverview = target.kind !== "room" && !selection.derived;
+        const currentTopView = directOverview && candidate.prompt.includes("正交投影") && candidate.prompt.includes("垂直地面");
+        const imageWidth = node.metadata?.naturalWidth || node.width;
+        const imageHeight = node.metadata?.naturalHeight || node.height;
+        const fit = 0.92 * Math.min(imageWidth / plan.width, imageHeight / plan.height);
+        const frameWidth = plan.width * fit / imageWidth, frameHeight = plan.height * fit / imageHeight;
+        const mapPlanPoint = ({ x, y }: { x: number; y: number }) => ({
+            x: (1 - frameWidth) / 2 + x * frameWidth, y: (1 - frameHeight) / 2 + y * frameHeight,
+        });
+        const layouts = rooms.map((room) => {
+            const current = hasCurrentRoomLayout(room, state.floorPlanId)
+                && (room.layoutAnalysis?.cadRevision === undefined || room.layoutAnalysis.cadRevision === drawing?.revision);
+            const furniture = current || room.furniturePlanSource === "manual" ? roomFurniturePlanText(room.furniturePlan) : "";
+            const bounds = directOverview ? roomBirdseyeCrop(room, candidate.assetId) : undefined;
+            const outline = currentTopView && !bounds ? room.location!.points.map(mapPlanPoint) : undefined;
+            const region = outline && roomLocationBounds({ points: outline });
+            return { id: room.id, name: room.name, outline, approximate: Boolean(outline), furniture,
+                bounds: bounds ?? (region && { x: region.left, y: region.top, width: region.right - region.left, height: region.bottom - region.top }),
+                prompt: current ? room.layoutAnalysis?.space || "" : "" };
+        });
+        return {
+            defaultRoomId: target.kind === "room" ? target.roomId : undefined,
+            floorPlanAssetId: state.floorPlanId,
+            rooms: layouts,
+            async readReference(roomId, readSignal) {
+                const room = rooms.find((item) => item.id === roomId);
+                if (!room?.location) return;
+                const dataUrl = await createRoomLocationReference(plan.url, room.location, readSignal, undefined, [],
+                    { cropToRoom: true, preservePlanDetails: true, uploadMaxSide: 1600 });
+                return { id: nanoid(), name: `${room.name} · 标注户型局部.jpg`, type: "image/jpeg", dataUrl };
+            },
+            async prepareLayout(roomId, reference, readSignal, editPrompt) {
+                const room = rooms.find((item) => item.id === roomId);
+                const layout = layouts.find((item) => item.id === roomId);
+                if (!room?.location || !layout) throw new Error("当前房间已不可用。");
+                let { furniture, prompt: space } = layout;
+                const listedFurniture = editPrompt.match(/(?:主要家具|家具清单)(?:包括|有|是|为|[:：])\s*([^。\n]{1,200})/)?.[1];
+                const shouldRead = room.furniturePlanSource !== "manual" && (!furniture || listedFurniture?.split(/[、，,]/).some((term) => !furniture.includes(term.trim())));
+                if (shouldRead) {
+                    try {
+                        const analysisSignal = AbortSignal.any([readSignal, AbortSignal.timeout(45_000)]);
+                        const input = await createRoomLayoutAnalysisReference(plan.url, room.location, analysisSignal);
+                        const result = await analyzeInteriorRoomLayout({ roomName: room.name, roomType: room.type,
+                            imageDataUrl: input.imageDataUrl, imageAspect: input.imageAspect, edgeSamples: input.edgeSamples,
+                            points: room.location.points.map(input.toReferencePoint), imageScope: "room-crop", furnitureFocus: listedFurniture ?? "" }, analysisSignal);
+                        furniture = roomFurniturePlanText(result.furniturePlan) || furniture;
+                        space ||= result.space;
+                    } catch {
+                        readSignal.throwIfAborted();
+                    }
+                }
+                const blob = await (await fetch(reference.dataUrl, { signal: readSignal })).blob();
+                readSignal.throwIfAborted();
+                if (activeProjectRef.current !== projectId) throw new Error("项目已切换，请重新打开遮罩编辑。");
+                const asset = await workflow.importImage(projectId, new File([blob], reference.name, { type: reference.type }), readSignal);
+                readSignal.throwIfAborted();
+                if (activeProjectRef.current !== projectId) throw new Error("项目已切换，请重新打开遮罩编辑。");
+                setAssets((current) => current.some((item) => item.assetId === asset.assetId) ? current : [...current, asset]);
+                return { reference: { ...reference, id: asset.assetId, assetId: asset.assetId, type: asset.mimeType },
+                    prompt: [space && `空间结构：${space}`, furniture && `家具位置（按局部户型图上、下、左、右叙述）：\n${furniture}`].filter(Boolean).join("\n") };
+            },
+        };
+    }, [adapter, projectId, workflow]);
 
     const importVideo = useCallback<CanvasVideoImporter>(async (targetProjectId, file, signal) => {
         const asset = await workflow.importVideo(targetProjectId, file, signal);
@@ -278,7 +372,9 @@ export default function CanvasDemoPage() {
             size: request.settings.size,
             quality: request.settings.quality,
             background: request.settings.background,
+            ...(request.settings.complexity ? { complexity: request.settings.complexity } : {}),
             ...(request.referenceDescriptionsIncluded ? { referenceDescriptionsIncluded: true } : {}),
+            ...(request.mask && request.keepOutsideMask ? { keepOutsideMask: true } : {}),
             ...(request.operation === "edit"
                 ? { image: request.references[0]?.dataUrl, mask: request.mask?.dataUrl, references: request.references.slice(1).map(({ name, dataUrl }) => ({ name, dataUrl })), instruction: request.prompt, intent: request.editIntent || "edit" }
                 : { prompt: request.prompt, photo: request.references[0]?.dataUrl, references: request.references.slice(1).map(({ name, dataUrl }) => ({ name, dataUrl })) }),
@@ -310,6 +406,7 @@ export default function CanvasDemoPage() {
         } : undefined,
         imageGeneration,
         maskRefinement,
+        getMaskLayoutContext,
         importImage,
         importVideo,
         importAudio,
@@ -320,14 +417,22 @@ export default function CanvasDemoPage() {
         onTaskRecordChange,
         generationPreferences,
         agentBridge,
-    }), [adapter.hostAdapters, agentBridge, assetCommand, assetLibrary, colorTheme, furnitureCatalog, generationPreferences, imageGatewayReady, imageGeneration, imageModel, importAudio, importImage, importVideo, inspectorContainer, message, onSelectionChange, onTaskRecordChange, projectId, taskExecution, taskRecords]);
+    }), [adapter.hostAdapters, agentBridge, assetCommand, assetLibrary, colorTheme, furnitureCatalog, generationPreferences, getMaskLayoutContext, imageGatewayReady, imageGeneration, imageModel, importAudio, importImage, importVideo, inspectorContainer, message, onSelectionChange, onTaskRecordChange, projectId, taskExecution, taskRecords]);
+
+    const newProjectName = () => {
+        const latest = adapter.projects.getState().projects.reduce((number, { title }) => {
+            const match = /^新建空间方案 (\d+)$/.exec(title);
+            return match ? Math.max(number, Number(match[1])) : number;
+        }, 0);
+        return `新建空间方案 ${latest + 1}`;
+    };
 
     const createProject = async () => {
         cancelTaskRequests();
         const request = requestGuardRef.current.begin(projectId);
         setBusy(true);
         try {
-            const project = await workflow.createProject(`新建空间方案 ${projects.length + 1}`);
+            const project = await workflow.createProject(newProjectName());
             if (!requestGuardRef.current.isCurrent(request, activeProjectRef.current)) return;
             setProjectId(project.projectId);
             setAssetCommand(undefined);
@@ -377,6 +482,57 @@ export default function CanvasDemoPage() {
         setProjectId(nextProjectId);
         setAssetCommand(undefined);
         setBusy(false);
+    };
+
+    const confirmDeleteProject = () => {
+        if (busy || loadingProject || !activeProject) return;
+        const { id: targetId, title } = activeProject;
+        modal.confirm({
+            title: `删除「${title}」？`,
+            content: <>
+                <p>此方案的画布、房间资料、素材、版本、助手对话和项目内的 CAD 图纸将从本机浏览器删除。此操作无法撤销。</p>
+                {projects.length === 1 ? <p className="mt-2">删除后会打开一个新的空白方案。</p> : null}
+            </>,
+            okText: "删除方案",
+            cancelText: "取消",
+            okButtonProps: { danger: true },
+            autoFocusButton: "cancel",
+            onOk: async () => {
+                let nextProjectId: string;
+                setBusy(true);
+                try {
+                    const nextProject = adapter.projects.getState().projects.find(({ id }) => id !== targetId);
+                    nextProjectId = nextProject?.id ?? (await workflow.createProject(newProjectName())).projectId;
+                    await adapter.api.deleteProject(targetId);
+                } catch (error) {
+                    setBusy(false);
+                    message.error(`方案删除失败。 ${errorMessage(error, "请检查浏览器存储后重试。")}`);
+                    return;
+                }
+
+                // Close the previous editor before removing records it can still autosave.
+                flushSync(() => {
+                    switchProject(nextProjectId);
+                    setCadProjects((current) => current.filter((id) => id !== targetId));
+                    setVisibleCadProject((current) => current === targetId ? undefined : current);
+                });
+                const url = new URL(window.location.href);
+                if (url.searchParams.get("projectId") === targetId) {
+                    url.searchParams.set("projectId", nextProjectId);
+                    window.history.replaceState(window.history.state, "", url);
+                }
+                const cleanup = await Promise.allSettled([
+                    deleteInteriorWorkflow(targetId),
+                    deleteProjectAssetTags(targetId),
+                    deleteProjectCadDrawing(targetId),
+                ]);
+                if (cleanup.some(({ status }) => status === "rejected")) {
+                    message.warning("方案已删除，部分本地附属资料清理失败。");
+                } else {
+                    message.success(`已删除「${title}」`);
+                }
+            },
+        });
     };
 
     const [rightTab, setRightTab] = useState<"design" | "history">("design");
@@ -480,6 +636,7 @@ export default function CanvasDemoPage() {
         rightTab,
         onProjectChange: switchProject,
         onCreateProject: () => void createProject(),
+        onDeleteProject: activeProject ? confirmDeleteProject : undefined,
         onUpload: () => fileInputRef.current?.click(),
         onSelectAsset: selectAsset,
         onDeleteAsset: (asset) => void deleteAsset(asset),
@@ -519,6 +676,7 @@ export default function CanvasDemoPage() {
         imageModel={imageModel}
         furnitureCatalog={furnitureCatalog}
         imageGatewayReady={imageGatewayReady}
+        imageGatewayCapabilities={imageGatewayCapabilities}
         readAssetContent={adapter.api.readAssetContent}
         imageGatewayStatus={imageGatewayStatus}
         onCheckImageGateway={() => { void checkImageGateway(); }}

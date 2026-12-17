@@ -141,8 +141,8 @@ export const planEntityLabel = {
     furniture: "家具", wall: "墙体", door: "门", window: "窗", open: "开放口", dimension: "尺寸",
 } as const;
 
-export function pointInPlanPolygon(point: PlanPoint, polygon: PlanPoint[]) {
-    return polygon.some((start, index) => planDistance(point, projectToSegment(point, start, polygon[(index + 1) % polygon.length]).point) < 0.01)
+export function pointInPlanPolygon(point: PlanPoint, polygon: PlanPoint[], boundaryTolerance = 0.01) {
+    return polygon.some((start, index) => planDistance(point, projectToSegment(point, start, polygon[(index + 1) % polygon.length]).point) < boundaryTolerance)
         || polygon.reduce((inside, start, index) => {
             const end = polygon[(index + 1) % polygon.length];
             return (start.y > point.y) !== (end.y > point.y) && point.x < start.x + (end.x - start.x) * (point.y - start.y) / (end.y - start.y)

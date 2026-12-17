@@ -5,7 +5,8 @@ import { generateCanvasImage, type CanvasImageGeneration, type CanvasImageSettin
 import { readCanvasReferenceImages, type CanvasMediaAdapter } from "./media";
 import type { CanvasImportedImage } from "./contracts";
 import type { CanvasNodeTaskSubmitter } from "./node-task-submission";
-import { compositeCanvasMaskEdit } from "./mask-image";
+import { executeMaskImageEdit } from "./mask-image";
+import type { CanvasMaskEditOptions, CanvasPendingMaskResult } from "../../types/canvas";
 
 export function useCanvasImageEditExecution({
     projectId,
@@ -37,6 +38,8 @@ export function useCanvasImageEditExecution({
         references,
         mask,
         keepOutsideMask,
+        maskOptions,
+        onResultAvailable,
         sourceVersionId,
         fallbackMessage,
         onSuccess,
@@ -50,6 +53,8 @@ export function useCanvasImageEditExecution({
         references: ReferenceImage[];
         mask?: ReferenceImage;
         keepOutsideMask?: boolean;
+        maskOptions?: CanvasMaskEditOptions;
+        onResultAvailable?: (result: CanvasPendingMaskResult | undefined) => void;
         sourceVersionId?: string;
         fallbackMessage: string;
         onSuccess: (image: CanvasImportedImage) => void;
@@ -65,10 +70,10 @@ export function useCanvasImageEditExecution({
             }
             const resolvedReferences = await readCanvasReferenceImages(media, projectId, references, controller.signal);
             const resolvedMask = mask ? (await readCanvasReferenceImages(media, projectId, [mask], controller.signal))[0] : undefined;
-            const image = await generateCanvasImage(generation, { projectId, operation: "edit", editIntent, prompt, settings, references: resolvedReferences, mask: resolvedMask }, controller.signal);
-            const result = keepOutsideMask && resolvedMask
-                ? await compositeCanvasMaskEdit(resolvedReferences[0].dataUrl, image.dataUrl, resolvedMask.dataUrl, controller.signal)
-                : image.dataUrl;
+            const result = resolvedMask
+                ? await executeMaskImageEdit({ projectId, generation, settings, prompt, references: resolvedReferences, mask: resolvedMask,
+                    keepOutsideMask, options: maskOptions, signal: controller.signal, onResultAvailable })
+                : (await generateCanvasImage(generation, { projectId, operation: "edit", editIntent, prompt, settings, references: resolvedReferences }, controller.signal)).dataUrl;
             const uploaded = await saveResultImage(result, `canvas-${targetNodeId}.png`, controller.signal);
             onSuccess(uploaded);
         } catch (error) {

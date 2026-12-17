@@ -2,11 +2,11 @@ import polygonClipping, { type Polygon } from "polygon-clipping";
 import type { IInsertEntity } from "dxf-parser";
 import { cadFloorPlanTransform } from "./cad-floor-plan-registration";
 import { cadPlacedFurniture } from "./cad-room-furniture";
-import { cadRoomLinkSources, type CadRoomLink } from "./cad-room-links";
+import { cadRoomLinkSources, cadRoomRoles, type CadRoomLink } from "./cad-room-links";
 import { dxfUnitMillimeters, readTextDxf, type DxfOutline, type DxfPoint } from "./dxf-floor-plan";
 import { collectDxfOutlines } from "./dxf-floor-plan-geometry";
 import { cadBlockOpeningOnWall, cadDoorGapAtWallEnd, cadOpeningOnWall, openingArcsFromDxf, type CadGuide } from "./floor-plan-editor/cad-opening";
-import { cadGapBetweenWalls, cadGeometryToleranceMm, wallBetweenCadEdges, wallSegmentsFromDxf, type CadWallSegment } from "./floor-plan-editor/cad-wall";
+import { cadGapBetweenWalls, cadGeometryToleranceMm, cadGuideSources, wallBetweenCadEdges, wallSegmentsFromDxf, type CadWallSegment } from "./floor-plan-editor/cad-wall";
 import { openingError, openingToleranceMm, planDistance, planInterpolate, pointInPlanPolygon, projectToSegment, wallFootprint, wallOpenings, type FloorPlanLayout, type PlanOpening, type PlanWall } from "./floor-plan-editor/layout";
 import type { ProjectCadDrawing } from "./project-cad-drawing";
 import { roomLabelPoint, type RoomLocation } from "./room-location";
@@ -57,7 +57,9 @@ function pairRoomWalls(segments: CadWallSegment[], roomCenter: DxfPoint, unit: n
     const used = new Set<number>();
     const fits = (wall: WallBody) => wall.thicknessMm < planDistance(wall.start, wall.end) * unit
         && !pointInPlanPolygon(roomCenter, wallFootprint(wall.start, wall.end, wall.thicknessMm / unit));
-    const append = (wall: WallBody, id: string) => walls.push({ ...wall, kind: "wall", id: `cad-wall-${id}` });
+    const append = (wall: WallBody, first: number, second: number) => walls.push({
+        ...wall, ...cadGuideSources([segments[first], segments[second]]), kind: "wall", id: `cad-wall-${first}-${second}`,
+    });
     function pairSingleEdges(pairing: "aligned" | "shared-end") {
         const nearest = segments.map((first, index) => {
             if (used.has(index)) return;
@@ -72,7 +74,7 @@ function pairRoomWalls(segments: CadWallSegment[], roomCenter: DxfPoint, unit: n
             if (!match || match.other <= index || nearest[match.other]?.other !== index) continue;
             used.add(index);
             used.add(match.other);
-            append(match.wall, String(index));
+            append(match.wall, index, match.other);
         }
     }
 
@@ -108,7 +110,7 @@ function pairRoomWalls(segments: CadWallSegment[], roomCenter: DxfPoint, unit: n
         used.add(index);
         for (const { wall, other } of run) {
             used.add(other);
-            append(wall, `${index}-${other}`);
+            append(wall, index, other);
         }
     }
     pairSingleEdges("shared-end");
@@ -162,15 +164,19 @@ function resolveOpenings(walls: PlanWall[], groups: Map<CadRoomLink, DxfOutline[
         candidates.flatMap((wall) => fitOpening(wall, cadOpeningOnWall(guides, kind, wall, unit)));
     const unresolved = { door: [] as CadGuide[], window: [] as CadGuide[] };
     const wallEndDoors = new Map<string, PlanWall>();
-    const addOpening = (options: PlanOpening[], handle: string) => {
+    const addOpening = (options: PlanOpening[], handle: string, cadSources: NonNullable<PlanOpening["cadSources"]>) => {
         const first = options[0];
         if (!first || options.some((other) => other.wallId !== first.wallId || other.hinge !== first.hinge || other.swing !== first.swing
             || Math.abs(other.offsetMm - first.offsetMm) > openingToleranceMm || Math.abs(other.widthMm - first.widthMm) > openingToleranceMm)) return false;
         const duplicate = openings.find((other) => other.wallId === first.wallId && other.kind === first.kind
             && Math.abs(other.offsetMm - first.offsetMm) <= openingToleranceMm && Math.abs(other.widthMm - first.widthMm) <= openingToleranceMm);
-        if (duplicate) return duplicate.hinge === first.hinge && duplicate.swing === first.swing;
+        if (duplicate) {
+            if (duplicate.hinge !== first.hinge || duplicate.swing !== first.swing) return false;
+            duplicate.cadSources = [...(duplicate.cadSources ?? []), ...cadSources];
+            return true;
+        }
         const wall = hostsById.get(first.wallId)!;
-        const opening = { ...first, id: `cad-opening-${handle}` };
+        const opening = { ...first, id: `cad-opening-${handle}`, cadSources };
         if (openingError(wall, wallOpenings(wall, [...openings, opening]), unit)) return false;
         openings.push(opening);
         return true;
@@ -180,11 +186,12 @@ function resolveOpenings(walls: PlanWall[], groups: Map<CadRoomLink, DxfOutline[
         if (role !== "door" && role !== "window") continue;
         const lines = wallSegmentsFromDxf(outlines, project, unit);
         const arcs = role === "door" ? openingArcsFromDxf(outlines, project) : [];
+        const source = [{ handle: link.handle, type: link.type }];
         if (link.type === "INSERT") {
             if (new Set(outlines.map(({ blockId }) => blockId)).size > 1) throw new Error(`门窗图元 ${link.handle} 包含多个阵列实例，无法确定单个洞口。`);
             const frames = hosts.flatMap((wall) => fitOpening(wall, cadBlockOpeningOnWall(lines, arcs, role, wall, unit, gapsById.has(wall.id))));
             if (frames.length) {
-                if (!addOpening(frames, link.handle)) throw new Error(`门窗块 ${link.handle} 的框线对应多个洞口或与其他洞口重叠。`);
+                if (!addOpening(frames, link.handle, source)) throw new Error(`门窗块 ${link.handle} 的框线对应多个洞口或与其他洞口重叠。`);
                 continue;
             }
         }
@@ -192,9 +199,9 @@ function resolveOpenings(walls: PlanWall[], groups: Map<CadRoomLink, DxfOutline[
         const lineSpans = arcSpans.length ? [] : lines.flatMap((line) => matchWall([line], role));
         const spans = arcSpans.length ? arcSpans : lineSpans.length ? lineSpans
             : lines.length === 2 ? matchWall(lines, role) : [];
-        if (addOpening(spans, link.handle)) continue;
+        if (addOpening(spans, link.handle, source)) continue;
         if (!spans.length && lines.length === 1 && !arcs.length) {
-            unresolved[role].push(lines[0]);
+            unresolved[role].push({ ...lines[0], source: source[0] });
             continue;
         }
         throw new Error(`门窗图元 ${link.handle} 无法唯一匹配墙段或墙线断口。`);
@@ -220,14 +227,14 @@ function resolveOpenings(walls: PlanWall[], groups: Map<CadRoomLink, DxfOutline[
         }));
         const used = new Set<number>();
         for (const { index, other, options } of pairs) {
-            if (used.has(index) || used.has(other) || !addOpening(options, lines[index].id)) {
+            if (used.has(index) || used.has(other) || !addOpening(options, lines[index].id, cadGuideSources([lines[index], lines[other]]).cadSources)) {
                 throw new Error("门窗端线与多个墙线断口匹配，请核对关联图元。");
             }
             used.add(index);
             used.add(other);
         }
         const remaining = lines.filter((_, index) => !used.has(index));
-        if (remaining.length && (remaining.length !== 2 || !addOpening(matchWall(remaining, role, walls), remaining[0].id))) {
+        if (remaining.length && (remaining.length !== 2 || !addOpening(matchWall(remaining, role, walls), remaining[0].id, cadGuideSources(remaining).cadSources))) {
             throw new Error("门窗端线无法唯一配对到同一墙段或断口。");
         }
     }
@@ -236,7 +243,7 @@ function resolveOpenings(walls: PlanWall[], groups: Map<CadRoomLink, DxfOutline[
 }
 
 export async function readCadRoomStructure(drawing: ProjectCadDrawing, roomId: string, location: RoomLocation,
-    image: { width: number; height: number }, signal: AbortSignal): Promise<{ layout: FloorPlanLayout; unit: number }> {
+    image: { width: number; height: number }, signal: AbortSignal) {
     const { registration, revision } = drawing;
     if (!registration || location.floorPlanId !== registration.floorPlanId
         || image.width !== registration.width || image.height !== registration.height) throw new Error("户型图尺寸或来源已变化，请重新配准。");
@@ -257,11 +264,28 @@ export async function readCadRoomStructure(drawing: ProjectCadDrawing, roomId: s
     const unit = distanceMm / planDistance(start, end);
     if (!Number.isFinite(unit) || unit <= 0) throw new Error("CAD 配准比例无效。");
     const calibration = { start, end, distanceMm };
-    if (!links.length) return { layout: { floorPlanId: location.floorPlanId, revision, calibration, entities: [] }, unit };
+    const layout: FloorPlanLayout = { floorPlanId: location.floorPlanId, revision, calibration, entities: [] };
+    const issues: string[] = [];
+    if (!links.length) return { layout, unit, issues };
 
     // Expand only the entities explicitly associated with this room, including their block contents.
     const associations = new Map(links.flatMap((link) => cadRoomLinkSources(link)
         .map(({ handle, type }) => [handle.toUpperCase(), { link, type }] as const)));
+    const rolesByHandle = new Map<string, CadRoomLink["role"]>();
+    const conflictingHandles = new Set<string>();
+    for (const link of links) for (const { handle } of cadRoomLinkSources(link)) {
+        const key = handle.toUpperCase();
+        const previous = rolesByHandle.get(key);
+        if (previous && previous !== link.role) conflictingHandles.add(key);
+        else rolesByHandle.set(key, link.role);
+    }
+    for (const handle of conflictingHandles) {
+        const roles = links.filter((link) => cadRoomLinkSources(link).some((source) => source.handle.toUpperCase() === handle))
+            .map(({ role }) => role);
+        const labels = [...new Set(roles)].map((role) => cadRoomRoles[role]);
+        issues.push("图元 " + handle + " 同时关联为" + labels.join("和") + "，需要先解除错误关联。");
+    }
+    for (const handle of conflictingHandles) associations.delete(handle);
     const roots = new Map((source.entities ?? []).flatMap((entity) => {
         const handle: unknown = entity.handle;
         const key = typeof handle === "string" ? handle.toUpperCase() : undefined;
@@ -278,29 +302,55 @@ export async function readCadRoomStructure(drawing: ProjectCadDrawing, roomId: s
         groups.get(association.link)?.push(outline);
         readHandles.add(handle);
     }
-    if (readHandles.size !== associations.size) throw new Error("部分关联图元缺失、隐藏或无法展开，请在 CAD 图纸中核对。");
     const roomPolygon = location.points.map(({ x, y }) => ({ x: x * image.width, y: y * image.height }));
+    const linkUnavailable = (link: CadRoomLink) => cadRoomLinkSources(link).some(({ handle }) => !readHandles.has(handle.toUpperCase()));
     const furniture = [...groups].flatMap(([link, geometry]) => {
         if (link.role !== "furniture") return [];
-        const insert = link.type === "INSERT" ? roots.get(link.handle.toUpperCase()) as IInsertEntity : undefined;
-        const entity = cadPlacedFurniture(link, insert, geometry, project, unit);
-        if (!pointInPlanPolygon(entity.center, roomPolygon)) {
-            throw new Error(`家具 ${link.name ?? link.handle} 的中心在房间范围外，请核对配准、选区或家具归属。`);
+        try {
+            if (linkUnavailable(link)) throw new Error(`家具 ${link.name ?? link.handle} 的关联图元缺失或无法展开。`);
+            const insert = link.type === "INSERT" ? roots.get(link.handle.toUpperCase()) as IInsertEntity : undefined;
+            const entity = cadPlacedFurniture(link, insert, geometry, project, unit);
+            if (!pointInPlanPolygon(entity.center, roomPolygon)) {
+                throw new Error(`家具 ${link.name ?? link.handle} 的中心在房间范围外，请核对配准、选区或家具归属。`);
+            }
+            return [entity];
+        } catch (error) {
+            issues.push(error instanceof Error ? error.message : `无法读取家具 ${link.handle}。`);
+            return [];
         }
-        return [entity];
     });
-    const wallGroups = [...groups].filter(([{ role }]) => role === "wall").map(([, geometry]) => wallSegmentsFromDxf(geometry, project, unit));
-    if (wallGroups.some((guides) => !guides.length)) throw new Error("部分关联墙体缺少可用的直线边。");
-    const segments = wallSegmentsFromDxf([...groups].flatMap(([{ role }, geometry]) => role === "wall" ? geometry : []), project, unit);
-    const anchor = roomLabelPoint(location.points);
-    const roomCenter = { x: anchor.x * image.width, y: anchor.y * image.height };
-    const { walls, used } = pairRoomWalls(segments, roomCenter, unit);
-    // The end caps of a rectangular outline are already covered by its paired sides.
-    const hasUnpairedEdge = segments.some(({ start, end }, index) => !used.has(index) && !walls.some((wall) =>
-        [start, end].every((point) => planDistance(point, projectToSegment(point, wall.start, wall.end).point) * unit
-            <= wall.thicknessMm / 2 + openingToleranceMm)));
-    const needsWalls = !furniture.length || [...groups.keys()].some(({ role }) => role !== "furniture");
-    if ((needsWalls && !walls.length) || hasUnpairedEdge) throw new Error("墙体边线无法唯一配对。请选择墙段两侧的平行边线，分段一侧请选齐相接的各段。");
-    const openingEntities = resolveOpenings(walls, groups, project, unit);
-    return { layout: { floorPlanId: location.floorPlanId, revision, calibration, entities: [...walls, ...openingEntities, ...furniture] }, unit };
+    layout.entities = furniture;
+    if (!links.some(({ role }) => role !== "furniture")) return { layout, unit, issues };
+    let walls: PlanWall[] = [];
+    try {
+        if (links.some((link) => link.role === "wall" && linkUnavailable(link))) throw new Error("部分墙体图元缺失或无法展开。");
+        const wallGroups = [...groups].filter(([{ role }]) => role === "wall").map(([, geometry]) => wallSegmentsFromDxf(geometry, project, unit));
+        if (wallGroups.some((guides) => !guides.length)) throw new Error("部分关联墙体缺少可用的直线边。");
+        const segments = wallSegmentsFromDxf([...groups].flatMap(([{ role }, geometry]) => role === "wall" ? geometry : []), project, unit);
+        const anchor = roomLabelPoint(location.points);
+        const paired = pairRoomWalls(segments, { x: anchor.x * image.width, y: anchor.y * image.height }, unit);
+        walls = paired.walls;
+        // The end caps of a rectangular outline are already covered by its paired sides.
+        const hasUnpairedEdge = segments.some(({ start, end }, index) => !paired.used.has(index) && !walls.some((wall) =>
+            [start, end].every((point) => planDistance(point, projectToSegment(point, wall.start, wall.end).point) * unit
+                <= wall.thicknessMm / 2 + openingToleranceMm)));
+        if (!walls.length || hasUnpairedEdge) throw new Error("墙体边线无法唯一配对。请选择墙段两侧的平行边线，分段一侧请选齐相接的各段。");
+    } catch (error) {
+        issues.push(error instanceof Error ? error.message : "无法确定墙体和洞口。");
+        walls = [];
+    }
+    layout.entities = [...walls, ...furniture];
+    let unresolvedOpenings = false;
+    if (walls.length) {
+        try {
+            if (links.some((link) => (link.role === "door" || link.role === "window") && linkUnavailable(link))) {
+                throw new Error("部分门窗图元缺失或无法展开。");
+            }
+            layout.entities = [...walls, ...resolveOpenings(walls, groups, project, unit), ...furniture];
+        } catch (error) {
+            issues.push(error instanceof Error ? error.message : "门窗图元无法匹配到洞口。");
+            unresolvedOpenings = true;
+        }
+    }
+    return { layout, unit, issues, unresolvedOpenings };
 }

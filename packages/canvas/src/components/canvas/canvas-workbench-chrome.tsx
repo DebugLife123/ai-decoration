@@ -1,6 +1,6 @@
 import type { DragEvent, ReactNode } from "react";
-import { Button, Popconfirm, Select } from "antd";
-import { AudioLines, CheckCircle2, FileImage, History, ImagePlus, Layers3, Plus, Trash2, Upload, Video } from "lucide-react";
+import { Button, Dropdown, Popconfirm, Select, type MenuProps } from "antd";
+import { AudioLines, CheckCircle2, ChevronDown, FileImage, History, ImagePlus, Layers3, Plus, Trash2, Upload, Video } from "lucide-react";
 import type { CanvasTheme } from "../../lib/canvas-theme";
 import type { CanvasHostTaskRecord } from "../../features/canvas/canvas-host";
 import type { CanvasNodeData } from "../../types/canvas";
@@ -31,6 +31,7 @@ export type CanvasWorkbenchChromeProps = {
     selectedTask?: CanvasHostTaskRecord["task"];
     onProjectChange?: (projectId: string) => void;
     onCreateProject?: () => void;
+    onDeleteProject?: () => void;
     onUpload?: () => void;
     onSelectAsset: (asset: CanvasProjectAsset, versionId?: string) => void;
     onDragAsset?: (event: DragEvent<HTMLButtonElement>, asset: CanvasProjectAsset) => void;
@@ -52,14 +53,40 @@ export type CanvasWorkbenchChromeProps = {
     historyOnly?: boolean;
 };
 
-export function CanvasWorkbenchChrome({ theme, projectId, projectTitle, projects = [], assets, versions, nodes, taskRecords, selectedAssetId, selectedTaskId, loading = false, busy = false, spaceType, styleDirection, workMode, prompt, assetFilter, assetTags = {}, assetTagFilter = "ALL", rightTab, selectedTask, onProjectChange, onCreateProject, onUpload, onSelectAsset, onDragAsset, onDeleteAsset, onFilterChange, onAssetTagsChange, onAssetTagFilterChange, onSpaceTypeChange, onWorkModeChange, onStyleDirectionChange, onPromptChange, onOpenGeneration, onTabChange, onTaskChange, onQueryTask, onOpenInteriorWorkflow, headerExtra, showOverview = true, historyOnly = false }: CanvasWorkbenchChromeProps) {
+export function CanvasWorkbenchChrome({ theme, projectId, projectTitle, projects = [], assets, versions, nodes, taskRecords, selectedAssetId, selectedTaskId, loading = false, busy = false, spaceType, styleDirection, workMode, prompt, assetFilter, assetTags = {}, assetTagFilter = "ALL", rightTab, selectedTask, onProjectChange, onCreateProject, onDeleteProject, onUpload, onSelectAsset, onDragAsset, onDeleteAsset, onFilterChange, onAssetTagsChange, onAssetTagFilterChange, onSpaceTypeChange, onWorkModeChange, onStyleDirectionChange, onPromptChange, onOpenGeneration, onTabChange, onTaskChange, onQueryTask, onOpenInteriorWorkflow, headerExtra, showOverview = true, historyOnly = false }: CanvasWorkbenchChromeProps) {
     const filteredAssets = assets.filter((asset) => (assetFilter === "ALL" || asset.kind === assetFilter) && (assetTagFilter === "ALL" || assetTags[asset.assetId]?.includes(assetTagFilter)));
     const projectOptions = projects.length ? projects : [{ projectId, name: projectTitle }];
+    const projectItems: MenuProps["items"] = [
+        ...(onDeleteProject ? [
+            { key: ":delete-project", label: "删除当前方案", icon: <Trash2 className="size-3.5" />, danger: true, disabled: busy || loading, onClick: onDeleteProject },
+            { type: "divider" as const },
+        ] : []),
+        ...projectOptions.map((project) => ({
+            key: project.projectId,
+            label: <span className="block max-w-64 truncate" title={project.name}>{project.name}</span>,
+            onClick: () => { if (project.projectId !== projectId) onProjectChange?.(project.projectId); },
+        })),
+    ];
     const filters = [{ value: "ALL", label: "全部" }, { value: "IMAGE", label: "图片" }, { value: "VIDEO", label: "视频" }, { value: "AUDIO", label: "音频" }] as const;
     const tags = [...new Set(Object.values(assetTags).flat())].sort((a, b) => a.localeCompare(b, "zh-CN"));
     const tagOptions = [...new Set(["户型图", "鸟瞰图", "客厅", "厨房", "卧室", "卫生间", "家具参考", "材质参考", "方案结果", ...tags])].map((tag) => ({ value: tag, label: tag }));
     return {
-        headerStart: <><div className="grid size-7 shrink-0 place-items-center rounded-md" style={{ background: theme.node.text, color: theme.toolbar.panel }}><Layers3 className="size-4" /></div><span className="canvas-workbench-brand shrink-0 text-[13px] font-semibold">简艺装</span><span className="canvas-workbench-divider h-5 w-px" style={{ background: theme.toolbar.border }} /><Select variant="borderless" size="small" className="canvas-workbench-project-select max-w-64 !px-0" value={projectId} options={projectOptions.map((project) => ({ value: project.projectId, label: project.name }))} onChange={onProjectChange} aria-label="当前设计项目" /></>,
+        headerStart: <>
+            <div className="grid size-7 shrink-0 place-items-center rounded-md" style={{ background: theme.node.text, color: theme.toolbar.panel }}><Layers3 className="size-4" /></div>
+            <span className="canvas-workbench-brand shrink-0 text-[13px] font-semibold">简艺装</span>
+            <span className="canvas-workbench-divider h-5 w-px" style={{ background: theme.toolbar.border }} />
+            <Dropdown
+                trigger={["click"]}
+                autoFocus
+                disabled={!projectId}
+                menu={{ items: projectItems, selectable: true, selectedKeys: [projectId], style: { minWidth: 224, maxWidth: "calc(100vw - 24px)", maxHeight: "min(24rem, 65vh)", overflowY: "auto" } }}
+            >
+                <Button type="text" size="small" className="canvas-workbench-project-select min-w-0 max-w-64"
+                    aria-label={`当前设计项目，${projectTitle}`} aria-haspopup="menu" title={projectTitle}>
+                    <span className="min-w-0 truncate">{projectTitle}</span><ChevronDown className="size-3.5 shrink-0 opacity-60" />
+                </Button>
+            </Dropdown>
+        </>,
         headerEnd: <><span className="canvas-workbench-save-status hidden items-center gap-1.5 text-xs md:inline-flex" style={{ color: theme.node.muted }}><CheckCircle2 className="size-3.5" />{loading ? "读取项目" : busy ? "处理中" : "已就绪"}</span>{headerExtra}{onCreateProject ? <Button type="text" size="small" disabled={busy || loading} icon={<Plus className="size-4" />} aria-label="新建方案" title="新建方案" onClick={onCreateProject} /> : null}</>,
         rightPanel: <div className="flex min-h-0 flex-col gap-4 p-3" data-canvas-demo-history={historyOnly || undefined}>
             <section className="min-h-0">

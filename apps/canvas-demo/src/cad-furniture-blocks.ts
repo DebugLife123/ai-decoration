@@ -5,8 +5,6 @@ import { dxfUnitMillimeters } from "./dxf-floor-plan";
 import type { FurnitureProfile } from "./floor-plan-editor/furniture-symbols";
 import type { RoomPoint } from "./room-location";
 
-export const cadFurnitureDefaultFront = { x: 0, y: 1 };
-
 export function cadFurnitureDrawingUnit(db: AcDbDatabase) {
     const unitMm = dxfUnitMillimeters(db.insunits);
     if (!unitMm) throw new Error("请核对 INSUNITS 与实际绘图单位。家具图块支持毫米、厘米、米、英寸和英尺。");

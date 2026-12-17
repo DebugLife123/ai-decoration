@@ -68,7 +68,7 @@ function traceCells(cells: Int32Array, length: number, visited: Uint8Array, id: 
 }
 
 export function traceCadRooms(outlines: DxfOutline[], labels: CadRoomLabel[], unit: number, dividers: CadDivider[],
-    defaultLayerStrokes: ReadonlySet<string>): Candidate[] {
+    defaultLayerStrokes: ReadonlySet<string> = new Set()): Candidate[] {
     const fills = outlines.filter(isWallFill);
     if (!labels.length || !fills.length) return [];
     const structure = outlines.filter((outline) => cadOutlineStructureLayer(outline)
@@ -132,12 +132,31 @@ export function traceCadRooms(outlines: DxfOutline[], labels: CadRoomLabel[], un
     });
 }
 
-export function cadOpenRoomBays(outlines: DxfOutline[], labels: CadRoomLabel[], unit: number): Candidate[] {
+export function cadOpenRoomBays(outlines: DxfOutline[], labels: CadRoomLabel[], unit: number, dividers: CadDivider[]): Candidate[] {
     const verticalSides = outlines.filter(isWallFill).flatMap((outline) => outline.points.flatMap((point, index) => {
         const end = outline.points[(index + 1) % outline.points.length];
         return Math.abs(point.x - end.x) * unit < 10 && planDistance(point, end) * unit >= 2_500
             ? [{ x: (point.x + end.x) / 2, low: Math.min(point.y, end.y), high: Math.max(point.y, end.y) }] : [];
     }));
+    const horizontalRaw = outlines.filter((outline) => isWallFill(outline) || isWall(outline)).flatMap((outline) => {
+        const edgeCount = outline.closed ? outline.points.length : outline.points.length - 1;
+        return Array.from({ length: edgeCount }, (_, index) => {
+            const point = outline.points[index], end = outline.points[(index + 1) % outline.points.length];
+            return Math.abs(point.y - end.y) * unit < 10 && planDistance(point, end) * unit >= 1_200
+                ? { y: (point.y + end.y) / 2, left: Math.min(point.x, end.x), right: Math.max(point.x, end.x) }
+                : undefined;
+        }).filter((segment): segment is { y: number; left: number; right: number } => Boolean(segment));
+    }).sort((a, b) => a.y - b.y || a.left - b.left);
+    const horizontalSides: typeof horizontalRaw = [];
+    for (const line of horizontalRaw) {
+        const prior = horizontalSides.find((item) => Math.abs(item.y - line.y) * unit <= 250
+            && line.left <= item.right + 1_800 / unit && line.right >= item.left - 1_800 / unit);
+        if (prior) {
+            prior.left = Math.min(prior.left, line.left);
+            prior.right = Math.max(prior.right, line.right);
+            prior.y = (prior.y + line.y) / 2;
+        } else horizontalSides.push({ ...line });
+    }
     return labels.flatMap(({ name, point }) => {
         if (!/^(会客厅|客厅|起居室)$/.test(name)) return [];
         const atLabel = verticalSides.filter(({ low, high }) => low < point.y && point.y < high);
@@ -146,13 +165,29 @@ export function cadOpenRoomBays(outlines: DxfOutline[], labels: CadRoomLabel[], 
         if (!left || !right) return [];
         const width = (right.x - left.x) * unit;
         if (width < 2800 || width > 7500) return [];
-        const low = Math.max(left.low, right.low), high = Math.min(left.high, right.high);
+        const wallLow = Math.max(left.low, right.low), wallHigh = Math.min(left.high, right.high);
+        const sharedLow = Math.max(left.low, right.low), sharedHigh = Math.min(left.high, right.high);
+        const overlapsRoomWidth = ({ left: a, right: b }: { left: number; right: number }) =>
+            Math.max(0, Math.min(right.x, b) - Math.max(left.x, a)) >= (right.x - left.x) * 0.65;
+        const structuralTop = horizontalSides.filter(({ y, ...span }) => y > point.y && y - point.y < 7_500 / unit && overlapsRoomWidth(span))
+            .sort((a, b) => a.y - b.y)[0]?.y;
+        const structuralBottom = horizontalSides.filter(({ y, ...span }) => y < point.y && point.y - y < 7_500 / unit && overlapsRoomWidth(span))
+            .sort((a, b) => b.y - a.y)[0]?.y;
+        const fullSpanDividers = dividers.flatMap(({ start, end }) => {
+            if (Math.abs(start.y - end.y) * unit > 20) return [];
+            const y = (start.y + end.y) / 2;
+            if (y <= wallLow || y >= wallHigh || Math.min(start.x, end.x) > left.x + 100 / unit
+                || Math.max(start.x, end.x) < right.x - 100 / unit) return [];
+            return [y];
+        });
+        const low = structuralBottom ?? Math.max(wallLow, ...fullSpanDividers.filter((y) => y < point.y));
+        const high = structuralTop ?? Math.min(wallHigh, ...fullSpanDividers.filter((y) => y > point.y));
         const depth = (high - low) * unit;
         if (depth < 2500 || depth > 7500 || Math.min(point.y - low, high - point.y) * unit < 450) return [];
         const near = (y: number) => labels.some(({ point: other }) => other.x > left.x && other.x < right.x
             && (y === low ? other.y < y : other.y > y) && Math.abs(other.y - y) * unit < 2300);
-        if (!(Math.abs(left.low - right.low) * unit <= 150 || near(low))
-            || !(Math.abs(left.high - right.high) * unit <= 150 || near(high))) return [];
+        if (!(structuralBottom !== undefined || low !== wallLow || Math.abs(left.low - right.low) * unit <= 150 || near(low))
+            || !(structuralTop !== undefined || high !== wallHigh || Math.abs(left.high - right.high) * unit <= 150 || near(high))) return [];
         const points = [{ x: left.x, y: low }, { x: right.x, y: low }, { x: right.x, y: high }, { x: left.x, y: high }];
         return labels.filter((label) => pointInPlanPolygon(label.point, points)).length === 1 ? [{ name, points }] : [];
     });

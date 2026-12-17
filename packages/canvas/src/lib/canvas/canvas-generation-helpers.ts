@@ -39,8 +39,8 @@ export function generationReferenceUrls(context: { referenceImages: ReferenceIma
 export function metadataReferenceImages(metadata: CanvasNodeMetadata): ReferenceImage[] | null {
     if (metadata.generationType !== "edit") return [];
     if (metadata.imageEditInputs) {
-        const { source, reference } = metadata.imageEditInputs;
-        return reference ? [source, reference] : [source];
+        const { source, reference, layoutReference } = metadata.imageEditInputs;
+        return [source, ...(reference ? [reference] : []), ...(layoutReference ? [layoutReference] : [])];
     }
     if (!metadata.references?.length) return null;
     return metadata.references.map((url, index) => ({ id: `${index}`, name: `reference-${index}.png`, type: "image/png", dataUrl: url }));

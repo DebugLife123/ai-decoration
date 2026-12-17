@@ -143,7 +143,7 @@ export function renderFloorPlanPng(layout: FloorPlanLayout, image: HTMLImageElem
     return canvas;
 }
 
-export async function roomPlanReference(layout: FloorPlanLayout, url: string, room: RoomOverlay, signal: AbortSignal, withoutUnderlay = false) {
+export async function roomPlanReference(layout: FloorPlanLayout, url: string, room: RoomOverlay, signal: AbortSignal, opacity?: number) {
     const image = new Image();
     image.src = url;
     await image.decode();
@@ -162,7 +162,7 @@ export async function roomPlanReference(layout: FloorPlanLayout, url: string, ro
         frame: { left: left - margin, top: top - margin, right: right + margin, bottom: bottom + margin },
         rooms: [room],
         furnitureLabels,
-        opacity: withoutUnderlay ? 0 : undefined,
+        opacity,
         forGeneration: true,
     }).toDataURL("image/png");
 }

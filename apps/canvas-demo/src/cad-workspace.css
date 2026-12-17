@@ -213,6 +213,45 @@
     overflow-wrap: anywhere;
 }
 
+.cad-room-data {
+    display: grid;
+    gap: 8px;
+    padding-block: 10px;
+    border-top: 1px solid var(--cad-border);
+}
+
+.cad-room-data p,
+.cad-room-data ul {
+    margin: 0;
+}
+
+.cad-room-data ul {
+    padding: 0;
+    list-style: none;
+}
+
+.cad-room-data li {
+    padding-block: 6px;
+    border-bottom: 1px solid var(--cad-border);
+}
+
+.cad-room-data-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cad-room-data-row span {
+    flex: 1;
+}
+
+.cad-room-data small {
+    display: block;
+    margin-top: 3px;
+    font-variant-numeric: tabular-nums;
+}
+
 .cad-room-link-toolbar select,
 .cad-room-link-toolbar input {
     flex: 1;

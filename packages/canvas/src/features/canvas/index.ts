@@ -6,7 +6,7 @@ export type { CanvasAgentBridge, CanvasAgentBridgeContext } from "./agent-bridge
 export { FURNITURE_SEARCH_RESULT_LIMIT, furnitureCategory, furnitureDimensions, furnitureGroup, furnitureGroupLabels, furnitureGroups, furnitureImageUrl, searchFurnitureCatalog } from "./furniture-catalog";
 export type { CanvasFurnitureCatalog, CanvasFurnitureCatalogItem } from "./furniture-catalog";
 export { CanvasFurnitureLibrary, type CanvasFurnitureLibraryProps } from "../../components/canvas/canvas-furniture-library";
-export { CanvasHostContext, useCanvasTheme, type CanvasAgentPanel, type CanvasConfigAccess, type CanvasDirectorDesk, type CanvasHost, type CanvasHostTaskRecord, type CanvasSelection, type CanvasUserAsset } from "./canvas-host";
+export { CanvasHostContext, useCanvasTheme, type CanvasAgentPanel, type CanvasConfigAccess, type CanvasDirectorDesk, type CanvasHost, type CanvasHostTaskRecord, type CanvasMaskLayoutContext, type CanvasSelection, type CanvasUserAsset } from "./canvas-host";
 export { CanvasTaskStatusPanel } from "../../components/canvas/canvas-task-status-panel";
 export type { CanvasInstalledPlugin, CanvasOfficialPlugin, CanvasPluginManager } from "./plugin-manager";
 export { createApiCanvasHostAdapters, type CanvasHostAdapterBundle } from "./api-host-adapters";
@@ -93,7 +93,7 @@ export { isCanvasAssetReferencedByAssistantSessions, isCanvasAssetReferencedByNo
 export { createCanvasUserAsset } from "./user-asset";
 export { createCanvasImportPlan, filterCanvasImportFiles, getCanvasFileKind, getCanvasImportPositions, matchesCanvasFileKind, type CanvasFileKind, type CanvasImportPlan, type CanvasImportPlanItem } from "./file-import-policy";
 export { createCanvasImportedFileNode, importCanvasFile, importCanvasFileAsNode, replaceCanvasNodeInList, replaceCanvasNodeWithImportedFile, resolveCanvasFileImportFailures, runCanvasFileImportBatch, runCanvasImportPlan, type CanvasFileImportBatchItem, type CanvasFileImportBatchResult, type CanvasFileImportFailure, type CanvasFileImportHost, type CanvasFileReplacementResult, type CanvasImportedFile, type CanvasImportedFileNode } from "./file-import";
-export type { CanvasImageGeneration, CanvasImageRequest, CanvasImageSettings, CanvasImageInput, CanvasPluginImageGeneration, CanvasPluginImageRequest } from "./image-generation";
+export type { CanvasImageGeneration, CanvasImageRequest, CanvasImageSettings, CanvasImageComplexity, CanvasImageInput, CanvasPluginImageGeneration, CanvasPluginImageRequest } from "./image-generation";
 export { createCanvasHttpImageGeneration, type CanvasHttpImageGenerationOptions } from "./http-image-generation";
 export { createCanvasHttpMaskRefinement, type CanvasHttpMaskRefinementOptions } from "./http-mask-refinement";
 export type { CanvasMaskRefinement, CanvasMaskRefinementBounds, CanvasMaskRefinementRequest, CanvasMaskRefinementResult } from "./mask-refinement";

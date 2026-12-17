@@ -14,6 +14,7 @@ type AgentBridgeParams = {
     enabled?: boolean;
     scopeKey: string;
     setCanvasContext?: (context: CanvasAgentBridgeContext | null) => void;
+    openMaskEdit?: CanvasAgentBridgeContext["openMaskEdit"];
     projectId: string;
     media: CanvasMediaAdapter;
     title: string | undefined;
@@ -38,7 +39,7 @@ type AgentBridgeParams = {
  * Bridge between the canvas and a host Agent: publish the current snapshot and apply/undo capabilities.
  */
 export function useAgentBridge(params: AgentBridgeParams) {
-    const { enabled = true, scopeKey, setCanvasContext, projectId, media, title, nodes, connections, selectedNodeIds, viewport, nodesRef, connectionsRef, selectedNodeIdsRef, viewportRef, generateNodeRef, setNodes, setConnections, setSelectedNodeIds, setSelectedConnectionId, setViewport, setContextMenu } =
+    const { enabled = true, scopeKey, setCanvasContext, openMaskEdit, projectId, media, title, nodes, connections, selectedNodeIds, viewport, nodesRef, connectionsRef, selectedNodeIdsRef, viewportRef, generateNodeRef, setNodes, setConnections, setSelectedNodeIds, setSelectedConnectionId, setViewport, setContextMenu } =
         params;
     const [agentUndoSnapshot, setAgentUndoSnapshot] = useState<ScopedAgentSnapshot | null>(null);
     const activeScopeRef = useRef({ enabled, scopeKey });
@@ -102,9 +103,10 @@ export function useAgentBridge(params: AgentBridgeParams) {
     useEffect(() => {
         if (!enabled || !setCanvasContext) return;
         const canUndo = Boolean(agentUndoSnapshot && agentUndoSnapshot.projectId === projectId && agentUndoSnapshot.scopeKey === scopeKey);
-        setCanvasContext({ snapshot: agentSnapshot, media, applyOps: applyAgentOps, undoOps: undoAgentOps, canUndo });
+        setCanvasContext({ snapshot: agentSnapshot, media, applyOps: applyAgentOps, undoOps: undoAgentOps, canUndo,
+            ...(openMaskEdit ? { openMaskEdit: (id, draft) => isCurrentScope() && openMaskEdit(id, draft) } : {}) });
         return () => setCanvasContext(null);
-    }, [agentSnapshot, applyAgentOps, agentUndoSnapshot, enabled, media, projectId, scopeKey, setCanvasContext, undoAgentOps]);
+    }, [agentSnapshot, applyAgentOps, agentUndoSnapshot, enabled, isCurrentScope, media, openMaskEdit, projectId, scopeKey, setCanvasContext, undoAgentOps]);
 
     return { applyAgentOps };
 }
