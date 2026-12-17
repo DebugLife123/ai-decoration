@@ -1,3 +1,4 @@
+import { useProjectAssetReader, readProjectVersion } from '../../services/projectAssetReader';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SavedBudget } from '../../services/budgetApi';
@@ -230,16 +231,23 @@ export default function ProjectProposal({
     };
   }, [proposal]);
 
-  const prepare = () => {
-    if (!selectedVersions.length || contentLoading || logoBusy || proposal) return;
+  const read = useProjectAssetReader();
+  const [preparing, setPreparing] = useState(false);
+  const prepare = async () => {
+    if (!selectedVersions.length || contentLoading || logoBusy || preparing || proposal) return;
     const estimates = budgets
       .filter((item) => Number.isFinite(item.totalLow) && Number.isFinite(item.totalHigh))
       .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
     const byId = new Map(materials.map((material) => [material.id, material]));
     setPrintError('');
+    setPreparing(true);
+    let printable;
+    try { printable = await Promise.all(selectedVersions.map(v => readProjectVersion(v, read, false))); }
+    catch { setPrintError('无法读取方案图片，请重试。'); return; }
+    finally { setPreparing(false); }
     setProposal({
       project,
-      versions: selectedVersions,
+      versions: printable,
       details: {
         client: details.client.trim(), company: details.company.trim(),
         designer: details.designer.trim(), contact: details.contact.trim(),
@@ -319,9 +327,9 @@ export default function ProjectProposal({
         {printError && <p className="project-export-error" role="alert">{printError}</p>}
         <div className="project-export-actions">
           {contentLoading && <span role="status">正在读取预算或材料…</span>}
-          {proposal && <span role="status">正在准备打印…</span>}
+          {(preparing || proposal) && <span role="status">正在准备打印…</span>}
           <button type="button" className="detail-button" onClick={close}>取消</button>
-          <button type="button" className="detail-button primary" disabled={!selectedVersions.length || contentLoading || logoBusy || !!proposal} onClick={prepare}>
+          <button type="button" className="detail-button primary" disabled={!selectedVersions.length || contentLoading || logoBusy || preparing || !!proposal} onClick={prepare}>
             打印 {selectedVersions.length} 个版本
           </button>
         </div>

@@ -1,3 +1,4 @@
+import { useProjectAssetReader, readProjectVersion } from '../services/projectAssetReader';
 import PlanComparison from '../components/PlanComparison';
 import { reportPreparation } from '../features/conceptReport/preparation';
 import { usePreparedReport } from '../features/conceptReport/usePreparedReport';
@@ -163,6 +164,7 @@ export default function WorkspacePage() {
   /** Throttles progress writes to the tracker. */
   const progressTrackerRef = useRef(0);
   const generatePlanRef = useRef<GeneratePlanRunner | null>(null);
+  const readProjectAsset = useProjectAssetReader();
   const savedProjects = useAppStore((state) => state.projects);
   const isWorking = workKind !== null;
   const [message, setMessage] = useState('');
@@ -216,41 +218,50 @@ export default function WorkspacePage() {
     if (!requestedProject || !savedProjects.length) return;
     const project = savedProjects.find((item) => item.id === requestedProject);
     if (requestedTask && visibleArchive.current === requestedTask) return;
-    const version = requestedTask ? project?.versions.find(v => v.taskId === requestedTask) : project?.versions.find((item) => item.id === requestedVersion) || project?.versions.at(-1);
-    if (!project || !version || openedVersion.current === `${project.id}:${version.id}`) return;
-    openedVersion.current = `${project.id}:${version.id}`;
-    const record: DesignHistoryRecord = {
-      id: version.id, name: project.name, createdAt: version.createdAt,
-      style: version.style, source: version.source || 'floorplan', floorPlan: project.floorPlanUrl || '', analysis: version.floorPlanAnalysis || version.analysis, planAnnotationUrl: version.planAnnotationUrl, publicAnalysis: version.publicAnalysis,
-      rooms: version.identifiedRooms || [], selectedRooms: version.selectedRooms || [], warning: version.warning,
-      generationJobId: version.taskId,
-      results: [{ name: '全屋总览', imageUrl: version.coverImageUrl, review: version.coverReview }, ...version.images.map((image) => ({ name: image.title, imageUrl: image.imageUrl, review: image.review, versions: image.versions, currentVersionId: image.currentVersionId }))],
+    const savedVersion = requestedTask ? project?.versions.find(v => v.taskId === requestedTask) : project?.versions.find((item) => item.id === requestedVersion) || project?.versions.at(-1);
+    if (!project || !savedVersion || openedVersion.current === `${project.id}:${savedVersion.id}`) return;
+    let active = true;
+    const open = async () => {
+      // One missing historical edit must not prevent opening the rest of the report.
+      const readAvailable = (url: string) => readProjectAsset(url).catch(() => url);
+      const [version, floorPlan] = await Promise.all([readProjectVersion(savedVersion, readAvailable), readAvailable(project.floorPlanUrl || '')]);
+      if (!active) return;
+      openedVersion.current = `${project.id}:${version.id}`;
+      const record: DesignHistoryRecord = {
+        id: version.id, name: project.name, createdAt: version.createdAt,
+        style: version.style, source: version.source || 'floorplan', floorPlan, analysis: version.floorPlanAnalysis || version.analysis, planAnnotationUrl: version.planAnnotationUrl, publicAnalysis: version.publicAnalysis,
+        rooms: version.identifiedRooms || [], selectedRooms: version.selectedRooms || [], warning: version.warning,
+        generationJobId: version.taskId,
+        results: [{ name: '全屋总览', imageUrl: version.coverImageUrl, review: version.coverReview }, ...version.images.map((image) => ({ name: image.title, imageUrl: image.imageUrl, review: image.review, versions: image.versions, currentVersionId: image.currentVersionId }))],
+      };
+      setProjectId(project.id);
+      setProjectName(project.name);
+      setFile(null);
+      setImageData(record.floorPlan);
+      setRooms(record.rooms);
+      setSelectedRooms(record.selectedRooms);
+      setResults(record.results);
+      setGenerationJobId(version.taskId || null);
+      setGenerationProgress(null);
+      setTaskRecoveryError('');
+      setSourceOverride({ route: routeSourceType, value: record.source });
+      setStyleOverride({ route: requestedStyle, value: version.style });
+      setSelectedStyle(version.style);
+      setActiveHistoryId(record.id);
+      setHistory((current) => [record, ...current.filter((item) => item.id !== record.id)]);
+      setStage(3);
+      setMessage('');
     };
-    setProjectId(project.id);
-    setProjectName(project.name);
-    setFile(null);
-    setImageData(record.floorPlan);
-    setRooms(record.rooms);
-    setSelectedRooms(record.selectedRooms);
-    setResults(record.results);
-    setGenerationJobId(version.taskId || null);
-    setGenerationProgress(null);
-    setTaskRecoveryError('');
-    setSourceOverride({ route: routeSourceType, value: record.source });
-    setStyleOverride({ route: requestedStyle, value: version.style });
-    setSelectedStyle(version.style);
-    setActiveHistoryId(record.id);
-    setHistory((current) => [record, ...current.filter((item) => item.id !== record.id)]);
-    setStage(3);
-    setMessage('');
-  }, [searchParams, savedProjects, requestedStyle, routeSourceType, setSelectedStyle]);
+    void open().catch(() => { if (active) setMessage('方案图片暂时无法读取，请刷新重试。'); });
+    return () => { active = false; };
+  }, [readProjectAsset, searchParams, savedProjects, requestedStyle, routeSourceType, setSelectedStyle]);
 
   const recoverPersistentTask = useCallback(async (project: Project, task: GenerationTask, isActive: () => boolean) => {
     if (recoveryTaskRef.current === task.id) return;
     recoveryTaskRef.current = task.id;
     setProjectId(project.id);
     setProjectName(project.name);
-    setImageData(project.floorPlanUrl || '');
+
     setStyleOverride({ route: requestedStyle, value: task.style });
     setSelectedStyle(task.style);
     setSourceOverride({ route: routeSourceType, value: project.spaceType.startsWith('CAD') ? 'cad' : 'floorplan' });
@@ -259,6 +270,10 @@ export default function WorkspacePage() {
     setWorkKind(task.status === 'generating' ? task.prompt.toLowerCase().includes('floor plan recognition') ? 'recognizing' : 'generating' : null);
     setMessage('');
     try {
+      const floorPlanUrl = await readProjectAsset(project.floorPlanUrl || '');
+      if (!isActive()) return;
+      project = { ...project, floorPlanUrl };
+      setImageData(floorPlanUrl);
       let remote: Record<string, unknown> = {};
       if (hasPersistentWorkspaceSession()) {
         try {
@@ -368,8 +383,10 @@ export default function WorkspacePage() {
         name: room.name, imageUrl: room.imageUrl, review: room.review,
         versions: [{ id: newId(), parentVersionId: null, imageUrl: room.imageUrl, instruction: '', createdAt: new Date().toISOString(), model: 'original-generation', review: room.review }],
       }))];
-      const existingVersion = project.versions.find((item) => item.taskId === task.id);
-      if (existingVersion) {
+      const storedVersion = project.versions.find((item) => item.taskId === task.id);
+      if (storedVersion) {
+        const existingVersion = await readProjectVersion(storedVersion, url => readProjectAsset(url).catch(() => url));
+        if (!isActive()) return;
         setGenerationJobId(task.id);
         setRooms(existingVersion.identifiedRooms || []);
         setSelectedRooms(existingVersion.selectedRooms || []);
@@ -429,7 +446,7 @@ export default function WorkspacePage() {
     } finally {
       if (recoveryTaskRef.current === task.id) recoveryTaskRef.current = null;
     }
-  }, [saveReport, requestedStyle, routeSourceType, setSelectedStyle, waitForReconnect]);
+  }, [readProjectAsset, saveReport, requestedStyle, routeSourceType, setSelectedStyle, waitForReconnect]);
 
   /**
    * Continues a task whose recognition never finished. Kept behind an explicit click so a

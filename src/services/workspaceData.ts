@@ -1,4 +1,4 @@
-import { readDesignerImage } from './designerImages';
+import { readDesignerImage, readProjectImage } from './designerImages';
 import { localWorkspaceDataAdapter } from './localDataAdapter';
 import { businessApiConfig } from './businessData';
 import { loadCatalogMaterials } from './materialCatalog';
@@ -13,11 +13,14 @@ export async function readGenerationImage(url: string) {
     return URL.createObjectURL(await readDesignerImage(url));
   }
   if (!url.startsWith('/api/v1/projects/')) return url;
-  const response = await fetch(`${businessApiConfig.baseUrl}${url}`, { headers: { Authorization: `Bearer ${currentAccessToken()}` } });
-  if (!response.ok) throw new Error('无法读取已保存的效果图');
-  const local = URL.createObjectURL(await response.blob());
+  const local = URL.createObjectURL(await readProjectImage(url));
   canonicalAssetUrls.set(local, url);
   return local;
+}
+
+export function releaseProjectImage(local: string) {
+  canonicalAssetUrls.delete(local);
+  URL.revokeObjectURL(local);
 }
 
 export function generationAssetStore(projectId: string) {
@@ -74,34 +77,8 @@ async function projectApiRequest<T>(path: string, init?: RequestInit): Promise<T
 }
 
 const projectApiAdapter: WorkspaceDataAdapter = {
-  async loadProjects() {
-    const projects = await projectApiRequest<Project[]>('/api/v1/projects');
-    return Promise.all(projects.map(async (project) => {
-      const materialize = async (url: string) => {
-        if (!url.startsWith('/api/v1/projects/')) return url;
-        try {
-          const response = await fetch(`${businessApiConfig.baseUrl}${url}`, { headers: { Authorization: `Bearer ${currentAccessToken()}` } });
-          if (!response.ok) return url;
-          const objectUrl = URL.createObjectURL(await response.blob());
-          canonicalAssetUrls.set(objectUrl, url);
-          return objectUrl;
-        } catch {
-          // Keep the durable reference: an unavailable image must not hide project metadata or other results.
-          return url;
-        }
-      };
-      if (project.floorPlanUrl) project.floorPlanUrl = await materialize(project.floorPlanUrl);
-      if (project.thumbnail) project.thumbnail = await materialize(project.thumbnail);
-      for (const version of project.versions) {
-        version.coverImageUrl = await materialize(version.coverImageUrl);
-        for (const image of version.images) {
-          image.imageUrl = await materialize(image.imageUrl);
-          for (const edit of image.versions || []) edit.imageUrl = await materialize(edit.imageUrl);
-        }
-      }
-      return project;
-    }));
-  },
+  // List readiness depends on the snapshot response, not the image collection.
+  loadProjects: () => projectApiRequest<Project[]>('/api/v1/projects'),
   async saveProjects(projects) {
     await projectApiRequest<Project[]>('/api/v1/projects', {
       method: 'PUT',

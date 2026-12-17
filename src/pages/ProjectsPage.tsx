@@ -1,3 +1,4 @@
+import ProjectImage from '../components/ProjectImage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../stores/appStore';
@@ -53,7 +54,7 @@ function ProjectTile({ project, status, progress, hero, onOpen }: { project: Pro
   return <article className={`project-tile ${hero ? 'is-hero' : ''} ${live ? 'is-live' : ''}`}>
     <button type="button" className="project-tile-open" onClick={onOpen} aria-label={`查看项目 ${project.name}`}>
       <span className="project-tile-media">
-        {cover ? <img src={cover} alt={`${project.name}方案封面`} loading="lazy" decoding="async" /> : <span className="project-tile-placeholder"><Icon name="layers" /></span>}
+        {cover ? <ProjectImage src={cover} alt={`${project.name}方案封面`} /> : <span className="project-tile-placeholder"><Icon name="layers" /></span>}
         {live && <span className="project-tile-live"><i aria-hidden="true" />生成中</span>}
         {project.versions.length > 0 && !live && <span className="project-tile-version">{versionLabel(project.versions.length)}</span>}
         {typeof progress === 'number' && <span className="project-tile-track" aria-hidden="true"><i style={{ width: `${Math.min(100, Math.max(3, progress))}%` }} /></span>}
@@ -89,7 +90,9 @@ export default function ProjectsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [activeTasks, setActiveTasks] = useState<RemoteGenerationTask[]>([]);
 
+  const needsMaterials = projects.some(project => project.id === drawerId && project.materialIds.length > 0);
   useEffect(() => {
+    if (!needsMaterials) return;
     let active = true;
     void workspaceDataAdapter.loadMaterials().then((items) => {
       if (active) { setMaterials(items); setMaterialsError(''); }
@@ -97,7 +100,7 @@ export default function ProjectsPage() {
       if (active) setMaterialsError(error instanceof Error ? error.message : '材料资料暂时无法加载。');
     });
     return () => { active = false; };
-  }, []);
+  }, [needsMaterials]);
 
   useEffect(() => {
     if (!hasPersistentWorkspaceSession()) return;
@@ -184,7 +187,7 @@ export default function ProjectsPage() {
         const project = projects.find((item) => item.id === task.projectId);
         const percent = typeof task.progress === 'number' ? task.progress : Math.round(((task.completedRooms ?? 0) / Math.max(task.totalRooms ?? 1, 1)) * 100);
         return <article className="projects-live-row" key={task.id}>
-          <div className="projects-live-thumb">{project?.thumbnail ? <img src={project.thumbnail} alt="" /> : <Icon name="layers" />}</div>
+          <div className="projects-live-thumb">{project?.thumbnail ? <ProjectImage src={project.thumbnail} alt="" /> : <Icon name="layers" />}</div>
           <div className="projects-live-copy">
             <strong>{project?.name ?? '新方案'}</strong>
             <small>{task.progressMessage || '正在生成空间效果图'}{task.totalRooms ? ` · ${task.completedRooms ?? 0}/${task.totalRooms} 个空间` : ''}</small>
@@ -264,7 +267,7 @@ export default function ProjectsPage() {
             <div><span className="projects-eyebrow">{versionLabel(drawerProject.versions.findIndex((version) => version.id === selectedVersion.id) + 1)} · {styleNames[selectedVersion.style]}</span><h4>{selectedVersion.mode === 'photo' ? '现场效果图' : '全屋方案'}</h4></div>
             <span>{formatDate(selectedVersion.createdAt)}</span>
           </div>
-          <div className="version-images">{selectedVersion.images.map((image) => <figure key={image.id}><img src={image.imageUrl} alt={image.title} loading="lazy" /><figcaption><strong>{image.title}</strong>{image.description && <span>{image.description}</span>}</figcaption></figure>)}</div>
+          <div className="version-images">{selectedVersion.images.map((image) => <figure key={image.id}><ProjectImage src={image.imageUrl} alt={image.title} /><figcaption><strong>{image.title}</strong>{image.description && <span>{image.description}</span>}</figcaption></figure>)}</div>
           {selectedVersion.analysis && <p className="version-analysis">{selectedVersion.analysis}</p>}
         </div>}
 

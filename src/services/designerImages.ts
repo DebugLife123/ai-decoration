@@ -1,12 +1,20 @@
-import { readAuthSession } from './authSession';
+import { authApiBaseUrl, currentAccessToken, readAuthSession } from './authSession';
 
-// Only immutable image IDs from designer projects; never place private images in persistent storage.
+// Only immutable asset URLs; never place private images in persistent storage.
 const blobs = new Map<string, Blob>();
 const pending = new Map<string, Promise<Blob>>();
 let session = '', bytes = 0;
 const budget = 64 * 1024 * 1024;
 export function readDesignerImage(path: string): Promise<Blob> {
-  const token = readAuthSession()?.accessToken || '';
+  return readPrivateImage(path, readAuthSession()?.accessToken || '');
+}
+
+export function readProjectImage(path: string): Promise<Blob> {
+  if (!path.startsWith('/api/v1/projects/')) throw new Error('项目图片地址无效');
+  return readPrivateImage(authApiBaseUrl + path, currentAccessToken());
+}
+
+function readPrivateImage(path: string, token: string): Promise<Blob> {
   if (session !== token) { blobs.clear(); pending.clear(); bytes = 0; session = token; }
   if (!token) return Promise.reject(new Error('请先登录后再查看图片。'));
   const hit = blobs.get(path);
