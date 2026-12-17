@@ -27,6 +27,26 @@ test("refinement records its source and unchanged design conditions without muta
     expect(source.assetId).toBe("original");
 });
 
+test("refinements retain the original camera reference separately from images sent for each edit", () => {
+    const original: InteriorCandidate = {
+        ...source, cameraReferenceAssetId: "other-view", sourceAssetIds: ["floor", "other-view"],
+        generationReferences: [{ assetId: "other-view", label: "跨机位外观参考" }],
+    };
+    const available = new Set(["floor", "other-view", "original", "finish", "refined", "final"]);
+    const picture = (assetId: string) => ({ id: assetId, assetId, name: assetId, type: "image/png", dataUrl: "data:image/png;base64,AA==" });
+    const refined = createRefinementCandidate(original, "refined", "current", [original], available, provenance, "edit-model", {
+        editMetadata: { imageEditInputs: { source: picture("original"), mask: picture("mask"), reference: picture("finish") } },
+    });
+    expect(refined.cameraReferenceAssetId).toBe("other-view");
+    expect(refined.sourceAssetIds).toContain("other-view");
+    expect(refined.generationReferences?.map(({ assetId }) => assetId)).toEqual(["original", "finish"]);
+
+    const manual = createRefinementCandidate(refined, "final", "current", [original, refined], available,
+        { sourceAssetId: "refined", relation: "manual", note: "" }, "edit-model");
+    expect(manual.cameraReferenceAssetId).toBe("other-view");
+    expect(manual.generationReferences).toBeUndefined();
+});
+
 test("outdated, missing and repeated refinement inputs are rejected", () => {
     const available = new Set(["floor", "original", "refined"]);
     expect(() => createRefinementCandidate(source, "refined", "changed", [], available, provenance, "")).toThrow("来源方案已失效");

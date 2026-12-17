@@ -3,6 +3,7 @@ import { AmbientLight, CanvasTexture, Color, DirectionalLight, DoubleSide, Extru
 import { roomCameraGeometry, type RoomCamera, type RoomLocation } from "../room-location";
 import { planDistance, planFurniturePaths, planInterpolate, pointInPlanPolygon, rotateFurniturePoint, wallFootprint, wallOpenings, type PlanEntity, type PlanFurniture, type PlanOpening, type PlanPoint, type PlanWall } from "./layout";
 import { planWallOutline } from "./wall-outline";
+import { furnitureProfile } from "./furniture-symbols";
 
 import { roomCameraLens } from "../room-camera-frame";
 import { measureRoomFrame, type RoomFrameVisibility } from "./frame-visibility";
@@ -52,12 +53,12 @@ function furnitureOutline(furniture: PlanFurniture) {
     const paths = planFurniturePaths(furniture);
     const outer = paths?.find((path) => path.closed && path.points.length >= 3
         && paths.every((detail) => detail === path || detail.points.every((point) => pointInPlanPolygon(point, path.points))));
+    if (furniture.symbol === "round") {
+        return outer && outer.points.length >= 12 ? outer.points : furnitureProfile("round-coffee")?.paths[0]?.points;
+    }
     if (outer) return outer.points;
-    if (paths || furniture.symbol !== "round") return bounds;
-    return Array.from({ length: 48 }, (_, index) => {
-        const angle = index * Math.PI / 24;
-        return { x: 0.5 * Math.cos(angle), y: 0.5 * Math.sin(angle) };
-    });
+    if (paths?.length) return;
+    return furniture.symbol === "chair" ? furnitureProfile("chair-dining")?.paths[0]?.points : bounds;
 }
 
 export function createFloorPlanPerspectiveDraft(entities: PlanEntity[], unit: number, location: RoomLocation, roomCamera: RoomCamera,
@@ -206,6 +207,7 @@ export function createFloorPlanPerspectiveDraft(entities: PlanEntity[], unit: nu
                 return { x: entity.center.x + x, y: entity.center.y + y };
             };
             const outline = furnitureOutline(entity);
+            if (!outline) throw new Error(`「${entity.name}」缺少可用于透视底稿的闭合轮廓。请核对图元或使用平面布置。`);
             // Remove transform round-off before intersecting parts with coincident outline edges.
             const footprint: Polygon = [outline.map(({ x, y }) => [Math.round(x * 1e8) / 1e8, Math.round(y * 1e8) / 1e8])];
             const { symbol, profileId } = entity;
@@ -219,7 +221,9 @@ export function createFloorPlanPerspectiveDraft(entities: PlanEntity[], unit: nu
                     addSolid(region.map((ring) => ring.slice(0, -1).map(([x, y]) => toPlan({ x, y }))), low, high, partColor);
                 }
             };
-            if (raised) {
+            if (symbol === "round" && profileId === "round-coffee") {
+                addSolid([outline.map(({ x, y }) => toPlan({ x: x * 0.34, y: y * 0.34 }))], 0, seatOrTop, color);
+            } else if (raised) {
                 for (const x of [-0.27, 0.27]) for (const y of [-0.27, 0.27]) {
                     addPart(x - 0.04, y - 0.04, x + 0.04, y + 0.04, 0, seatOrTop);
                 }

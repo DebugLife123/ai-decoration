@@ -112,17 +112,30 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
     let initialProjectId = projects.getState().createProject(options.projectName || "客厅方案 Mock");
     let restoring = true;
     let persistQueue = Promise.resolve();
-    const schedulePersist = () => {
-        if (!options.persistence || restoring) return;
-        const snapshot: CanvasMockPersistenceSnapshot = {
-            projects: structuredClone(projects.getState().projects),
-            deletedProjects: structuredClone(projects.getState().deletedProjects),
-            assets: structuredClone([...assets.values()]),
-            assetContents: [...assetContent.entries()].map(([assetId, blob]) => ({ assetId, blob })),
-            versions: structuredClone([...versions.values()]),
-            tasks: structuredClone([...tasks.values()]),
+    const persistenceSnapshot = (deletion?: CanvasStore["deletedProjects"][number]): CanvasMockPersistenceSnapshot => {
+        const current = projects.getState();
+        const keptAssets = [...assets.values()].filter(({ projectId }) => projectId !== deletion?.id);
+        return {
+            projects: structuredClone(current.projects.filter(({ id }) => id !== deletion?.id)),
+            deletedProjects: structuredClone(deletion ? [...current.deletedProjects.filter(({ id }) => id !== deletion.id), deletion] : current.deletedProjects),
+            assets: structuredClone(keptAssets),
+            assetContents: keptAssets.flatMap(({ assetId }) => {
+                const blob = assetContent.get(assetId);
+                return blob ? [{ assetId, blob }] : [];
+            }),
+            versions: structuredClone([...versions.values()].filter(({ projectId }) => projectId !== deletion?.id)),
+            tasks: structuredClone([...tasks.values()].filter(({ projectId }) => projectId !== deletion?.id)),
         };
-        persistQueue = persistQueue.catch(() => undefined).then(() => options.persistence!.save(snapshot));
+    };
+    const enqueuePersistence = (write: () => Promise<void>) => {
+        persistQueue = persistQueue.catch(() => undefined).then(write);
+        return persistQueue;
+    };
+    const schedulePersist = () => {
+        const persistence = options.persistence;
+        if (!persistence || restoring) return;
+        // Snapshot when the write runs so a save queued during deletion cannot restore the project.
+        enqueuePersistence(() => persistence.save(persistenceSnapshot()));
     };
 
     const requireProject = (projectId: string) => {
@@ -371,15 +384,32 @@ export function createMockCanvasAdapter(options: MockCanvasOptions): MockCanvasA
             projects.getState().renameProject(projectId, name.trim() || "未命名项目");
         },
         async deleteProject(projectId) {
+            const removeProject = () => {
+                for (const [assetId, asset] of assets) {
+                    if (asset.projectId !== projectId) continue;
+                    const url = assetObjectUrls.get(assetId);
+                    if (url) URL.revokeObjectURL(url);
+                    assetObjectUrls.delete(assetId);
+                    assets.delete(assetId);
+                    assetContent.delete(assetId);
+                }
+                for (const [versionId, version] of versions) if (version.projectId === projectId) versions.delete(versionId);
+                for (const [taskId, task] of tasks) if (task.projectId === projectId) tasks.delete(taskId);
+                for (const [uploadId, { ticket }] of uploads) if (ticket.projectId === projectId) uploads.delete(uploadId);
+                projects.getState().deleteProjects([projectId]);
+            };
+            const persistence = options.persistence;
+            if (persistence && !restoring) {
+                await enqueuePersistence(async () => {
+                    requireProject(projectId);
+                    const deletion = { id: projectId, deletedAt: new Date().toISOString() };
+                    await persistence.save(persistenceSnapshot(deletion));
+                    removeProject();
+                });
+                return;
+            }
             requireProject(projectId);
-            assets.forEach((asset, assetId) => {
-                if (asset.projectId !== projectId) return;
-                assets.delete(assetId);
-                assetContent.delete(assetId);
-            });
-            [...versions.entries()].forEach(([versionId, version]) => { if (version.projectId === projectId) versions.delete(versionId); });
-            projects.getState().deleteProjects([projectId]);
-            schedulePersist();
+            removeProject();
         },
         async getProjectDocument(projectId, signal) {
             signal?.throwIfAborted();

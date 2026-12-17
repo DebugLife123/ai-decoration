@@ -9,7 +9,7 @@ type CadRoomSource = { handle: string; type: Exclude<DxfEntitySource["type"], "H
 type CadRoomEntity = { roomId: string } & CadRoomSource;
 type CadFurnitureType = "INSERT" | "CIRCLE" | "ELLIPSE" | "LWPOLYLINE" | "POLYLINE";
 export type CadFurnitureLine = CadRoomSource & { type: Exclude<CadRoomSource["type"], "INSERT"> };
-export type CadFurnitureLink = CadRoomEntity & { role: "furniture"; symbol: FurnitureSymbol; name?: string; front?: PlanPoint; catalogId?: string }
+export type CadFurnitureLink = CadRoomEntity & { role: "furniture"; symbol: FurnitureSymbol; name?: string; front?: PlanPoint; catalogId?: string; identifiedBy?: "vision" | "block" }
     & ({ type: CadFurnitureType; members?: undefined } | { type: CadFurnitureLine["type"]; members: CadFurnitureLine[] });
 export type CadRoomBoundaryLink = CadRoomEntity & { role: "boundary"; type: "LWPOLYLINE" | "POLYLINE"; points?: RoomPoint[] };
 export type CadRoomLink = CadFurnitureLink | CadRoomBoundaryLink | (CadRoomEntity & { role: Exclude<CadRoomRole, "furniture" | "boundary"> });
@@ -72,7 +72,8 @@ export function areCadRoomLinks(value: unknown): value is CadRoomLink[] {
                 : !isCadFurnitureType(link.type)) return false;
             if (typeof link.symbol !== "string" || !Object.hasOwn(furniturePresets, link.symbol)
                 || (link.name !== undefined && (typeof link.name !== "string" || !link.name.trim() || link.name.length > 60))
-                || (link.catalogId !== undefined && (typeof link.catalogId !== "string" || !link.catalogId.trim()))) return false;
+                || (link.catalogId !== undefined && (typeof link.catalogId !== "string" || !link.catalogId.trim()))
+                || (link.identifiedBy !== undefined && link.identifiedBy !== "vision" && link.identifiedBy !== "block")) return false;
             const { front } = link;
             if (front !== undefined && ((!grouped && link.type === "CIRCLE") || !front || ![front.x, front.y].every((value) => Number.isFinite(value) && Math.abs(value) <= 1)
                 || !Math.hypot(front.x, front.y))) return false;

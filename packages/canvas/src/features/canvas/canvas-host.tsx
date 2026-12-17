@@ -7,6 +7,8 @@ import type { CanvasAssetManager } from "./asset-manager";
 import type { CanvasMediaAdapter } from "./media";
 import type { CanvasImageGeneration, CanvasPluginImageGeneration } from "./image-generation";
 import type { CanvasMaskRefinement } from "./mask-refinement";
+import type { CanvasNodeData } from "../../types/canvas";
+import type { ReferenceImage } from "../../types/image";
 import type { CanvasAudioGeneration } from "./audio-generation";
 import type { CanvasVideoGeneration } from "./video-generation";
 import type { CanvasGenerationPreferences } from "./generation-preferences";
@@ -56,6 +58,15 @@ export type CanvasSelection = {
     source: "canvas" | "command";
 };
 
+export type CanvasMaskLayoutContext = {
+    rooms: Array<{ id: string; name: string; prompt: string; furniture?: string; approximate?: boolean;
+        bounds?: { x: number; y: number; width: number; height: number }; outline?: Array<{ x: number; y: number }> }>;
+    defaultRoomId?: string;
+    floorPlanAssetId?: string;
+    readReference(roomId: string, signal: AbortSignal): Promise<ReferenceImage | undefined>;
+    prepareLayout?(roomId: string, reference: ReferenceImage, signal: AbortSignal, editPrompt: string): Promise<{ reference: ReferenceImage; prompt?: string }>;
+};
+
 export type CanvasHost = {
     colorTheme: CanvasColorTheme;
     setColorTheme: (theme: CanvasColorTheme) => void;
@@ -86,6 +97,7 @@ export type CanvasHost = {
     media: CanvasMediaAdapter;
     imageGeneration?: CanvasImageGeneration;
     maskRefinement?: CanvasMaskRefinement;
+    getMaskLayoutContext?: (node: CanvasNodeData, signal: AbortSignal) => Promise<CanvasMaskLayoutContext | undefined>;
     /** Select direct image results or the host-owned queued task workflow. */
     imageExecution?: "direct" | "task";
     pluginImageGeneration?: CanvasPluginImageGeneration;

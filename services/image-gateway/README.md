@@ -5,6 +5,7 @@
 - `POST /api/ai/generate` -> `/images/generations`
 - `POST /api/ai/edit-room-image` -> `/images/edits`
 - `GET /health` -> 检查本地配置是否完整
+- `GET /api/ai/image-results/{token}` -> 重新下载本次已生成的图片
 
 ## `.env` 位置
 
@@ -39,5 +40,7 @@ cd "E:\Interior Decoration Design Project\canvas-module"
 全屋房间生成的定位图属于普通补充参考：由前端将已确认房间标在户型图上，与家具参考按顺序发送，不传入 `mask` 字段。网关按参考名称与用户提示词说明其用途，不额外生成遮罩或调用分割模型。
 
 上游服务需要支持 `/images/edits` 多图输入；拒绝请求时直接返回错误，不会静默丢弃参考图或重试单图。家具与生成结果的相似度仍取决于模型，完成接口接线不代表效果已验收。修改网关代码后需重启服务才会生效。
+
+上游返回成图地址而网关未能下载时，响应会附上 `retryPath`。客户端可向同一网关重新下载，保持本次候选的提示词与设置。重试地址最长有效 10 分钟，并在网关进程重启后失效。
 
 回归用例位于 `test_references.py`，使用内存图片和模拟 HTTP 传输，不调用真实模型。本阶段按项目约定未运行；后续可用安装了服务依赖的 Python 执行 `python -m unittest discover -s services/image-gateway -p "test_*.py"`。

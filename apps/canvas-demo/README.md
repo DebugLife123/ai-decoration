@@ -43,7 +43,24 @@ npm run dev:canvas
 
 方案助手按房间设计要求检索家具目录，每次返回和展示最多 12 个图片候选；明确要求加入后才会导入选中的家具图片并关联房间，尺寸只作为模型参考，不是几何约束。
 
-AI 助手和文档初稿优先使用仓库根目录 `.env` 中的 `AI_BASE_URL`、`CODEX2API_API_KEY`（或 `AI_API_KEY`）与 `AI_VISION_MODEL`；未配置时会由 Vite 服务端复用 `services/image-gateway/.env` 中的 `IMAGE_API_BASE_URL` 和 `IMAGE_API_KEY`，对话模型默认使用 `gpt-6.1-sol`，不会误用其中的生图模型。请求由 Vite 服务端转发到 OpenAI 兼容 `/v1/chat/completions`，浏览器不接收 API Key。若上游只支持 `/images/*` 而不支持聊天接口，请单独配置文本/视觉模型变量。
+在仓库根目录 `.env.local` 配置服务端变量 `DEEPSEEK_API_KEY` 后，Vite 使用 DeepSeek 官方 `deepseek-flash` 处理方案助手、文档初稿、户型划分和复核、房间布局分析，以及家具识别和匹配。官方直连的整图划分启用深度思考。局部复核采用快速模式，沿原图墙线读轮廓。DeepSeek 密钥由 Vite 服务端读取，生图由独立图片网关处理。
+
+设置 `DEEPSEEK_RELAY_BASE_URL` 时，文本与视觉分析使用同一文件中的 `DEEPSEEK_RELAY_API_KEY` 连接中转站。中转模型由 `DEEPSEEK_RELAY_MODEL` 指定，默认使用 `deepseek-v4.1-flash-1017`。
+
+中转整图识别默认调用 `DEEPSEEK_RELAY_MODEL` 一次，最多等待 60 秒。若 `AI_ROOM_DETECTION_MODEL` 指定另一模型，首轮最多等待 25 秒，超时后在剩余预算内切回中转默认模型一次。DeepSeek 中转整图和局部复核都采用快速模式。局部复核模型可由 `AI_ROOM_REVIEW_MODEL` 单独指定。
+
+整图返回后，至多同时复核 3 个房间和 1 组遗漏区域，每个局部请求最多等待 20 秒。浏览器给整批局部请求 25 秒，随后展示已取得的候选，标明待续查的范围。同一页面用同一张户型再次识别，可复用整图结果和已完成的局部复核。
+
+未配置 DeepSeek 中转地址或官方密钥时，文本和视觉分析依次使用仓库根目录的 `AI_BASE_URL`、`CODEX2API_API_KEY` 或 `AI_API_KEY` 与 `AI_VISION_MODEL`，以及 `services/image-gateway/.env` 中的兼容配置。默认分析模型是 `gpt-6.1-sol`。
+
+### AI 配置文件
+
+| 文件 | 用途 |
+| --- | --- |
+| 根目录 `.env.local` | 3100 的本机配置。`DEEPSEEK_API_KEY` 配置官方文本和视觉分析。`DEEPSEEK_RELAY_BASE_URL`、`DEEPSEEK_RELAY_API_KEY` 和 `DEEPSEEK_RELAY_MODEL` 配置中转地址、密钥和模型。`AI_ROOM_DETECTION_MODEL` 可单独配置房间名称与轮廓识别模型，`AI_ROOM_REVIEW_MODEL` 可单独配置局部复核模型。`AI_ROOM_RECOGNITION_TIMEOUT_MS` 设置房间识别与轮廓复核的总等待预算，默认 300000 毫秒。`AI_ROOM_LAYOUT_TIMEOUT_MS` 设置单房间布局识别的等待上限。 `AI_ANALYSIS_TIMEOUT_MS` 设置其他文本与视觉分析的等待上限。`VITE_IMAGE_GATEWAY_URL` 和 `VITE_IMAGE_MODEL` 配置浏览器连接的生图网关与默认模型。 |
+| `apps/canvas-demo/.env.example` | 画布配置模板。将所需变量合并到仓库根目录的 `.env.local`。Vite 读取 `.env`、`.env.local` 和对应模式的配置文件。 |
+| `services/image-gateway/.env` | 8300 图片网关的本机配置。`IMAGE_API_BASE_URL`、`IMAGE_API_KEY` 和 `IMAGE_MODEL` 设置生图上游与默认模型，`IMAGE_CORS_ORIGINS` 设置可访问网关的网页来源。修改后重启 8300。 |
+| `services/image-gateway/.env.example` | 8300 图片网关的配置模板，复制为同目录的 `.env` 后填写。 |
 
 验收流程：选择样例或上传图片 → 拖拽/缩放/适配/预览 → 提交任务看到 QUEUED → 自动查询得到 RUNNING → 再查询得到 SUCCEEDED 和新素材、新版本 → 选择结果版本再编辑，旧版本保留。勾选模拟失败后执行，应显示 FAILED，且素材/版本数不增加。新建项目为空，切回原项目数据仍在。
 

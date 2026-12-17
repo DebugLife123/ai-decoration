@@ -50,6 +50,8 @@ export type CanvasNodeText = {
 
 export type CanvasVideoProvider = "openai" | "gemini" | "grok" | "seedance" | "kling" | "agnes";
 export type CanvasVideoTaskHandle = { id: string; provider: CanvasVideoProvider; model: string };
+export type CanvasMaskEditOptions = { cropToSelection?: boolean; featherRadius?: number };
+export type CanvasPendingMaskResult = { dataUrl: string; retryUrl?: string; expiresAt: number };
 
 export type CanvasNodeMetadata = {
     content?: string;
@@ -80,7 +82,8 @@ export type CanvasNodeMetadata = {
     audioSpeed?: string;
     audioInstructions?: string;
     references?: string[];
-    imageEditInputs?: { source: ReferenceImage; mask: ReferenceImage; reference?: ReferenceImage; keepOutsideMask?: boolean };
+    imageEditInputs?: { source: ReferenceImage; mask: ReferenceImage; reference?: ReferenceImage; layoutReference?: ReferenceImage; keepOutsideMask?: boolean; options?: CanvasMaskEditOptions };
+    pendingMaskResult?: CanvasPendingMaskResult;
     naturalWidth?: number;
     naturalHeight?: number;
     freeResize?: boolean;

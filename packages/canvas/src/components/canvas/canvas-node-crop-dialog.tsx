@@ -19,9 +19,12 @@ type ResizeHandle = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
 const handles: ResizeHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const minSize = 0.06;
 const defaultCrop = { x: 0.12, y: 0.12, width: 0.76, height: 0.76 };
-export function CanvasNodeCropDialog({ dataUrl, open, saving = false, onClose, onConfirm }: { dataUrl: string; open: boolean; saving?: boolean; onClose: () => void; onConfirm: (crop: CanvasImageCropRect) => void }) {
+export function CanvasNodeCropDialog({ dataUrl, open, saving = false, title, initialCrop = defaultCrop, confirmLabel, onClose, onConfirm }: {
+    dataUrl: string; open: boolean; saving?: boolean; title?: string; initialCrop?: CanvasImageCropRect; confirmLabel?: string;
+    onClose: () => void; onConfirm: (crop: CanvasImageCropRect) => void;
+}) {
     const { t } = useTranslation();
-    const [crop, setCrop] = useState<CanvasImageCropRect>(defaultCrop);
+    const [crop, setCrop] = useState(initialCrop);
     const [ratioPreset, setRatioPreset] = useState("free");
     const [fixedRatio, setFixedRatio] = useState<number | null>(null);
     const [image, setImage] = useState<{ width: number; height: number } | null>(null);
@@ -32,11 +35,11 @@ export function CanvasNodeCropDialog({ dataUrl, open, saving = false, onClose, o
 
     useEffect(() => {
         if (open) {
-            setCrop(defaultCrop);
+            setCrop(initialCrop);
             setRatioPreset("free");
             setFixedRatio(null);
         }
-    }, [dataUrl, open]);
+    }, [dataUrl, initialCrop, open]);
 
     useEffect(() => {
         if (!open) return;
@@ -70,7 +73,7 @@ export function CanvasNodeCropDialog({ dataUrl, open, saving = false, onClose, o
     };
 
     return (
-        <Modal className="canvas-overlay-modal" title={t("canvas.editors.cropTitle")} open={open && Boolean(dataUrl)} onCancel={() => { if (!saving) onClose(); }} closable={!saving} keyboard={!saving} footer={null} width={780} centered destroyOnHidden transitionName="" maskTransitionName="">
+        <Modal className="canvas-overlay-modal" title={title ?? t("canvas.editors.cropTitle")} open={open && Boolean(dataUrl)} onCancel={() => { if (!saving) onClose(); }} closable={!saving} keyboard={!saving} footer={null} width={780} centered destroyOnHidden transitionName="" maskTransitionName="">
             <div className="space-y-4">
                 <div
                     ref={viewport.viewportRef}
@@ -152,7 +155,7 @@ export function CanvasNodeCropDialog({ dataUrl, open, saving = false, onClose, o
                         {t("canvas.editors.cancel")}
                     </Button>
                     <Button type="primary" loading={saving} icon={<Check className="size-4" />} onClick={() => onConfirm(crop)}>
-                        {t("canvas.editors.confirmCrop")}
+                        {confirmLabel ?? t("canvas.editors.confirmCrop")}
                     </Button>
                 </div>
             </div>

@@ -89,11 +89,12 @@ export async function recognizeCadRoomFurniture(
         const source = outline.blockId ? blockSources.get(outline.blockId)
             ?? (rootInsert && { ...rootInsert, type: "INSERT" as const }) : outline.source;
         const rootHandle = rootInsert?.handle ?? source?.handle;
-        if (rootHandle && associated.has(rootHandle)) {
+        if (rootHandle && (associated.has(rootHandle.toUpperCase()) || compositeBlocks.has(rootHandle.toUpperCase()))) {
             ownedOutlines.add(outline.id);
             continue;
         }
-        if (!source || source.type === "HATCH" || source.cell !== undefined || associated.has(source.handle) || compositeBlocks.has(source.handle)) continue;
+        if (!source || source.type === "HATCH" || source.cell !== undefined || associated.has(source.handle.toUpperCase())
+            || compositeBlocks.has(source.handle.toUpperCase())) continue;
         const existing = groups.get(source.handle);
         if (existing) existing.outlines.push(outline);
         else groups.set(source.handle, { source, outlines: [outline] });
@@ -206,7 +207,7 @@ function furnitureLink(roomId: string, suggestion: CadRoomFurnitureSuggestion, o
     if (!objects.length || objects.length !== suggestion.ids.length || new Set(suggestion.ids).size !== objects.length) return;
     const symbol = suggestion.symbol;
     if (!Object.hasOwn(furniturePresets, symbol)) return;
-    const data = { roomId, role: "furniture" as const, symbol, name: suggestion.name?.trim().slice(0, 60) || undefined };
+    const data = { roomId, role: "furniture" as const, symbol, name: suggestion.name?.trim().slice(0, 60) || undefined, identifiedBy: "vision" as const };
     const [first] = objects;
     const source = first.source;
     const tip = suggestion.front && { x: suggestion.front[0], y: -suggestion.front[1] };

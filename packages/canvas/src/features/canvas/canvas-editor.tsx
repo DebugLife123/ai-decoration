@@ -86,7 +86,6 @@ import { createCanvasRetryPlan } from "./retry-plan";
 import { prepareCanvasRetry, readCanvasRetryReferences } from "./retry-preparation";
 import { nanoid } from "nanoid";
 import { imageReferenceLabel } from "../../lib/image-reference-prompt";
-import { readImageMeta } from "../../lib/image-utils";
 import type { CanvasBackgroundMode } from "../../lib/canvas-theme";
 import { fitCanvasAssetNodeSize, fitNodeSize, nodeSizeFromRatio } from "../../lib/canvas/canvas-node-size";
 import { captureVideoFrame, type VideoFramePosition } from "../../lib/canvas/canvas-video-frame";
@@ -116,6 +115,7 @@ import { CanvasInspectorPanel } from "../../components/canvas/canvas-inspector-p
 import { CanvasZoomControls } from "../../components/canvas/canvas-zoom-controls";
 import type { CanvasVersionDocument } from "./contracts";
 import { useAgentBridge } from "./use-agent-bridge";
+import type { CanvasAgentBridgeContext } from "./agent-bridge-contract";
 import { usePluginHost } from "./use-plugin-host";
 import { buildNodeMentionReferences, isCanvasReferenceNode, type CanvasResourceReference } from "../../lib/canvas/canvas-resource-references";
 import { exportCanvasResults } from "../../lib/canvas/canvas-export";
@@ -198,7 +198,7 @@ function InfiniteCanvasPage() {
     const { t } = useTranslation();
     // Subscribe to the registry version so plugin registration changes rerender the canvas.
     const nodeRegistryVersion = useNodeRegistryVersion((state) => state.version);
-    const { projectId, projects, navigate, searchParams, mode: hostMode, editorChrome = true, inspectorContainer, onSelectionChange, importImage, importVideo, importAudio, media, imageGeneration, maskRefinement, imageExecution = "task", audioGeneration, videoGeneration, textGeneration, generationPreferences, config: configAccess, assetLibrary, assetCommand, taskExecution: providedTaskExecution, taskRecords, onTaskRecordChange, addToUserAssets, agentPanel, agentBridge, directorDesk, pluginManager } = useCanvasHost();
+    const { projectId, projects, navigate, searchParams, mode: hostMode, editorChrome = true, inspectorContainer, onSelectionChange, importImage, importVideo, importAudio, media, imageGeneration, maskRefinement, getMaskLayoutContext, imageExecution = "task", audioGeneration, videoGeneration, textGeneration, generationPreferences, config: configAccess, assetLibrary, assetCommand, taskExecution: providedTaskExecution, taskRecords, onTaskRecordChange, addToUserAssets, agentPanel, agentBridge, directorDesk, pluginManager } = useCanvasHost();
     const taskExecution = imageExecution === "direct" ? undefined : providedTaskExecution;
     const renderEditorChrome = hostMode === "local" && editorChrome;
     const projectSnapshot = useSyncExternalStore(projects.subscribe, projects.getSnapshot, projects.getSnapshot);
@@ -255,6 +255,7 @@ function InfiniteCanvasPage() {
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
     const [cropSaving, setCropSaving] = useState(false);
     const [maskEditNodeId, setMaskEditNodeId] = useState<string | null>(null);
+    const [maskEditDraft, setMaskEditDraft] = useState<{ nodeId: string; prompt: string; roomId?: string }>();
     const [maskSaving, setMaskSaving] = useState(false);
     const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
     const [splitSaving, setSplitSaving] = useState(false);
@@ -720,10 +721,18 @@ function InfiniteCanvasPage() {
         () => getCanvasReferenceConnectedNodeIds(referencePickerNodeId, connectedNodesByNodeId, nodes),
         [connectedNodesByNodeId, nodes, referencePickerNodeId],
     );
+    const openAssistantMaskEdit = useCallback<NonNullable<CanvasAgentBridgeContext["openMaskEdit"]>>((nodeId, draft) => {
+        const node = nodesRef.current.find(({ id }) => id === nodeId);
+        if (!node || node.type !== CanvasNodeType.Image || !node.metadata?.content || !selectedNodeIdsRef.current.has(nodeId) || selectedNodeIdsRef.current.size !== 1) return false;
+        setMaskEditDraft({ nodeId, ...draft });
+        setMaskEditNodeId(nodeId);
+        return true;
+    }, []);
     const { applyAgentOps } = useAgentBridge({
         enabled: Boolean(agentBridge) && projectReady,
         scopeKey: JSON.stringify([projectId, projectLoadAttempt]),
         setCanvasContext: agentBridge?.setCanvasContext,
+        openMaskEdit: openAssistantMaskEdit,
         projectId,
         media,
         title: currentProject?.name || t("canvas.project.untitledCanvas"),
@@ -1577,14 +1586,14 @@ function InfiniteCanvasPage() {
     const maskEditImageNode = useCallback(
         async (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => {
             if (!node.metadata?.content || maskRequestRef.current) return;
-            const actualSize = await readImageMeta(node.metadata.content);
-            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1", size: maskEditImageSize(node, actualSize) };
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1",
+                size: payload.keepOutsideMask && payload.options?.cropToSelection ? "1024x1024" : maskEditImageSize(node, payload.sourceSize) };
             if (payload.action === "generate" && !(taskExecution && node.metadata?.assetId) && !isAiConfigReady(generationConfig.model)) {
                 openConfigDialog(true);
                 return;
             }
             const userPrompt = payload.prompt.trim();
-            const prompt = userPrompt;
+            const prompt = [userPrompt, payload.layoutPrompt].filter(Boolean).join("\n\n");
             if (payload.action === "export") {
                 const maskNode = await createMaskAsset(node, payload.maskDataUrl, t("canvas.projectPage.maskNodeTitle"));
                 if (!maskNode) return;
@@ -1598,8 +1607,8 @@ function InfiniteCanvasPage() {
                 return;
             }
             const childId = nanoid();
-            const plan = createCanvasMaskEditPlan({ source: node, maskDataUrl: payload.maskDataUrl, reference: payload.reference,
-                keepOutsideMask: payload.keepOutsideMask, childId, title: userPrompt.slice(0, 32) || t("canvas.projectPage.maskResult"),
+            const plan = createCanvasMaskEditPlan({ source: node, maskDataUrl: payload.maskDataUrl, reference: payload.reference, layoutReference: payload.layoutReference,
+                keepOutsideMask: payload.keepOutsideMask, options: payload.options, childId, title: userPrompt.slice(0, 32) || t("canvas.projectPage.maskResult"),
                 prompt, buildGenerationMetadata: (references) => buildImageGenerationMetadata("edit", generationConfig, 1, references), generate: true });
             if (!plan) return;
             setMaskEditNodeId(null);
@@ -1620,10 +1629,13 @@ function InfiniteCanvasPage() {
                 references: plan.references,
                 mask: plan.mask,
                 keepOutsideMask: payload.keepOutsideMask,
+                maskOptions: payload.options,
+                onResultAvailable: (pendingMaskResult) => setNodes((prev) => prev.map((item) => item.id === childId
+                    ? { ...item, metadata: { ...item.metadata, pendingMaskResult } } : item)),
                 sourceVersionId: node.metadata?.versionId,
                 fallbackMessage: t("canvas.projectPage.maskFailed"),
                 onSuccess: (uploaded) => {
-                setNodes((prev) => applyCanvasImageEditAction(prev, { kind: "succeeded", result: { nodeId: childId, uploadedImage: uploaded, defaultImageSize: { width: node.width, height: node.height }, prompt, generationMetadata } }));
+                    setNodes((prev) => applyCanvasImageEditAction(prev, { kind: "succeeded", result: { nodeId: childId, uploadedImage: uploaded, defaultImageSize: { width: node.width, height: node.height }, prompt, generationMetadata: { ...generationMetadata, pendingMaskResult: undefined } } }));
                 },
                 onFailure: (errorDetails) => {
                 message.error(errorDetails);
@@ -2073,7 +2085,12 @@ function InfiniteCanvasPage() {
             }
             const retryPlan = createCanvasRetryPlan({ node, nodes: nodesRef.current, connections: connectionsRef.current, preferences: effectiveConfig });
             const { sourceNode, savedImageMetadata, generationConfig } = retryPlan;
-            if (!isAiConfigReady(generationConfig.model)) {
+            if (savedImageMetadata?.pendingMaskResult && savedImageMetadata.pendingMaskResult.expiresAt <= Date.now()) {
+                message.warning(t("canvas.editors.maskDownloadExpired"));
+                setNodes((prev) => prev.map((item) => item.id === node.id ? { ...item, metadata: { ...item.metadata, pendingMaskResult: undefined } } : item));
+                return;
+            }
+            if (!savedImageMetadata?.pendingMaskResult && !isAiConfigReady(generationConfig.model)) {
                 openConfigDialog(true);
                 return;
             }
@@ -2139,6 +2156,8 @@ function InfiniteCanvasPage() {
                     references: retryImages,
                     signal: controller.signal,
                     defaultImageSize: { width: imageConfig.width, height: imageConfig.height },
+                    onResultAvailable: (pendingMaskResult) => setNodes((prev) => prev.map((item) => item.id === node.id
+                        ? { ...item, metadata: { ...item.metadata, pendingMaskResult } } : item)),
                 });
                 setNodes((prev) => applyCanvasRetryImageResult(prev, retryResult));
             } catch (error) {
@@ -2672,7 +2691,7 @@ function InfiniteCanvasPage() {
                     onUpload={(node) => handleUploadRequest(node.id)}
                     onDownload={downloadNodeImage}
                     onSaveAsset={(node) => (hostMode === "mock" ? message.info("该素材暂不能保存到项目素材库") : void saveNodeAsset(node))}
-                    onMaskEdit={(node) => setMaskEditNodeId(node.id)}
+                    onMaskEdit={(node) => { setMaskEditDraft(undefined); setMaskEditNodeId(node.id); }}
                     onCrop={(node) => setCropNodeId(node.id)}
                     onSplit={(node) => { setSplitBatch(null); setSplitNodeId(node.id); }}
                     onUpscale={(node) => setUpscaleNodeId(node.id)}
@@ -2781,11 +2800,14 @@ function InfiniteCanvasPage() {
                         key={`${projectId}:${maskEditNode.id}`}
                         dataUrl={maskEditNode.metadata.content}
                         open
+                        initialPrompt={maskEditDraft?.nodeId === maskEditNode.id ? maskEditDraft.prompt : undefined}
+                        initialRoomId={maskEditDraft?.nodeId === maskEditNode.id ? maskEditDraft.roomId : undefined}
                         saving={maskSaving}
                         canGenerate={hostMode !== "mock" || Boolean(taskExecution)}
                         library={assetLibrary}
-                        onClose={() => setMaskEditNodeId(null)}
-                        onConfirm={(payload) => void maskEditImageNode(maskEditNode, payload)}
+                        onClose={() => { setMaskEditDraft(undefined); setMaskEditNodeId(null); }}
+                        onConfirm={(payload) => maskEditImageNode(maskEditNode, payload)}
+                        loadLayoutContext={getMaskLayoutContext ? (signal) => getMaskLayoutContext(maskEditNode, signal) : undefined}
                         onRefine={maskRefinement ? async (mask, signal) => {
                             const imageDataUrl = await readCanvasNodeImage(media, projectId, maskEditNode, signal);
                             return maskRefinement.execute({ ...mask, projectId, imageDataUrl }, signal);

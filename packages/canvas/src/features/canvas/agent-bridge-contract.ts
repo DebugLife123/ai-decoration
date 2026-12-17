@@ -7,6 +7,7 @@ export type CanvasAgentBridgeContext = {
     applyOps: (ops?: CanvasAgentOp[]) => CanvasAgentSnapshot;
     undoOps: () => CanvasAgentSnapshot | null;
     canUndo: boolean;
+    openMaskEdit?: (nodeId: string, draft: { prompt: string; roomId?: string }) => boolean;
 };
 
 export type CanvasAgentBridge = {

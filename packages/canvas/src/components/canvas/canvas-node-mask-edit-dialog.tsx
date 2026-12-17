@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { Button, Checkbox, Input, Modal, Slider, Tooltip } from "antd";
+import { Button, Checkbox, Input, Modal, Select, Slider, Tooltip } from "antd";
 import { Brush, Eraser, ImagePlus, Redo2, RotateCcw, Undo2, WandSparkles, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { readImageMeta } from "../../lib/image-utils";
-import { buildMaskBinary, maskOverlayAlpha, maskOverlayColor } from "../../features/canvas/mask-image";
+import { buildMaskBinary, maskOverlayAlpha, maskOverlayColor, maskSelectionBounds } from "../../features/canvas/mask-image";
+import type { CanvasMaskEditOptions } from "../../types/canvas";
+import type { CanvasMaskLayoutContext } from "../../features/canvas/canvas-host";
 import type { CanvasMaskRefinementRequest, CanvasMaskRefinementResult } from "../../features/canvas/mask-refinement";
 import { commitCanvasMaskStroke, redoCanvasMaskStroke, resetCanvasMaskStrokeHistory, undoCanvasMaskStroke, type CanvasMaskStroke, type CanvasMaskDrawMode, type CanvasMaskPoint } from "../../features/canvas/mask-stroke-history";
 import { useImageEditorViewport } from "./use-image-editor-viewport";
@@ -20,6 +22,10 @@ export type CanvasImageMaskEditPayload = {
     intent: "edit";
     reference?: ReferenceImage;
     keepOutsideMask?: boolean;
+    options?: CanvasMaskEditOptions;
+    layoutReference?: ReferenceImage;
+    layoutPrompt?: string;
+    sourceSize: { width: number; height: number };
 };
 
 type BrushPreview = { x: number; y: number; size: number; adjusting: boolean };
@@ -28,7 +34,7 @@ type RefineMask = (mask: Pick<CanvasMaskRefinementRequest, "maskDataUrl" | "posi
 
 const defaultBrushSize = 100;
 
-export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGenerate = true, library, onClose, onConfirm, onRefine }: { dataUrl: string; open: boolean; saving?: boolean; canGenerate?: boolean; library?: CanvasAssetLibrary; onClose: () => void; onConfirm: (payload: CanvasImageMaskEditPayload) => void; onRefine?: RefineMask }) {
+export function CanvasNodeMaskEditDialog({ dataUrl, open, initialPrompt, initialRoomId, saving = false, canGenerate = true, library, onClose, onConfirm, onRefine, loadLayoutContext }: { dataUrl: string; open: boolean; initialPrompt?: string; initialRoomId?: string; saving?: boolean; canGenerate?: boolean; library?: CanvasAssetLibrary; onClose: () => void; onConfirm: (payload: CanvasImageMaskEditPayload) => void | Promise<void>; onRefine?: RefineMask; loadLayoutContext?: (signal: AbortSignal) => Promise<CanvasMaskLayoutContext | undefined> }) {
     const { t } = useTranslation();
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -37,26 +43,45 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     const historyRef = useRef(resetCanvasMaskStrokeHistory<MaskEdit>());
     const refinementRef = useRef<AbortController | null>(null);
     const [refining, setRefining] = useState(false);
-    const editingLocked = saving || refining;
     const [image, setImage] = useState<{ width: number; height: number } | null>(null);
     const [prompt, setPrompt] = useState("");
     const [reference, setReference] = useState<ReferenceImage>();
     const [referencePickerOpen, setReferencePickerOpen] = useState(false);
-    const [keepOutsideMask, setKeepOutsideMask] = useState(false);
+    const [keepOutsideMask, setKeepOutsideMask] = useState(true);
+    const [cropToSelection, setCropToSelection] = useState(true);
+    const [featherRadius, setFeatherRadius] = useState(3);
+    const [expansion, setExpansion] = useState(8);
+    const [layoutContext, setLayoutContext] = useState<CanvasMaskLayoutContext>();
+    const [layoutPreview, setLayoutPreview] = useState<{ roomId: string; reference: ReferenceImage }>();
+    const [layoutChoice, setLayoutChoice] = useState("auto");
+    const [layoutLoading, setLayoutLoading] = useState(Boolean(loadLayoutContext));
+    const [layoutUnavailable, setLayoutUnavailable] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const submitController = useRef<AbortController | null>(null);
+    const editingLocked = saving || refining || submitting;
     const [brushSize, setBrushSize] = useState(defaultBrushSize);
     const [mode, setMode] = useState<CanvasMaskDrawMode>("paint");
     const [error, setError] = useState("");
     const [historySize, setHistorySize] = useState(0);
     const [redoSize, setRedoSize] = useState(0);
+    const [maskRevision, setMaskRevision] = useState(0);
     const [brushPreview, setBrushPreview] = useState<BrushPreview | null>(null);
     const viewport = useImageEditorViewport(image, open);
 
     useEffect(() => {
         if (!open) return;
-        setPrompt("");
+        setPrompt(initialPrompt ?? "");
         setReference(undefined);
         setReferencePickerOpen(false);
-        setKeepOutsideMask(false);
+        setKeepOutsideMask(true);
+        setCropToSelection(true);
+        setFeatherRadius(3);
+        setExpansion(8);
+        setLayoutContext(undefined);
+        setLayoutPreview(undefined);
+        setLayoutChoice("auto");
+        setLayoutUnavailable(false);
+        setLayoutLoading(Boolean(loadLayoutContext));
         setBrushSize(defaultBrushSize);
         setMode("paint");
         setError("");
@@ -67,20 +92,59 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
         historyRef.current = resetCanvasMaskStrokeHistory<MaskEdit>();
         brushAdjustRef.current = null;
         drawingRef.current = { active: false, stroke: null };
-        void readImageMeta(dataUrl).then(setImage);
+        const controller = new AbortController();
+        void readImageMeta(dataUrl).then((size) => { if (!controller.signal.aborted) setImage(size); }).catch(() => {
+            if (!controller.signal.aborted) setError(t("canvas.projectPage.maskFailed"));
+        });
+        if (loadLayoutContext) void loadLayoutContext(controller.signal).then((context) => {
+            if (!controller.signal.aborted) {
+                setLayoutContext(context);
+                if (initialRoomId && context?.rooms.some(({ id }) => id === initialRoomId)) setLayoutChoice(initialRoomId);
+            }
+        }).catch(() => {
+            if (!controller.signal.aborted) setLayoutUnavailable(true);
+        }).finally(() => {
+            if (!controller.signal.aborted) setLayoutLoading(false);
+        });
         return () => {
+            controller.abort();
+            submitController.current?.abort();
             refinementRef.current?.abort();
             refinementRef.current = null;
         };
-    }, [dataUrl, open]);
+    }, [dataUrl, open, initialPrompt, initialRoomId]);
 
     useEffect(() => {
         clearCanvas(maskCanvasRef.current);
         clearCanvas(previewCanvasRef.current);
     }, [image]);
 
+    const paintedRoom = useMemo(() => layoutContext && historySize && maskCanvasRef.current
+        ? resolveLayoutRoom(layoutContext, maskCanvasRef.current) : undefined, [layoutContext, historySize, maskRevision, redoSize]);
+    const targetText = prompt.replace(/[「」“”]/g, "");
+    const namedRoom = layoutChoice === "auto" && layoutContext?.rooms.filter(({ name }) =>
+        [`这个区域是${name}`, `该区域是${name}`, `目标房间是${name}`, `房间：${name}`].some((phrase) => targetText.includes(phrase)));
+    const matchedRoom = layoutChoice === "auto" ? namedRoom && namedRoom.length === 1 ? namedRoom[0] : paintedRoom
+        : layoutChoice === "none" ? undefined : layoutContext?.rooms.find(({ id }) => id === layoutChoice);
+    const matchedRoomId = matchedRoom?.id;
+    const preview = layoutPreview?.roomId === matchedRoomId ? layoutPreview?.reference : undefined;
+    const useLocalPlan = Boolean(matchedRoomId && reference?.assetId && reference.assetId === layoutContext?.floorPlanAssetId);
+    const extraReference = useLocalPlan ? undefined : reference;
+
+    useEffect(() => {
+        setLayoutPreview(undefined);
+        if (!layoutContext || !matchedRoomId) return;
+        const controller = new AbortController();
+        void layoutContext.readReference(matchedRoomId, controller.signal).then((reference) => {
+            if (reference && !controller.signal.aborted) setLayoutPreview({ roomId: matchedRoomId, reference });
+        }).catch(() => {
+            if (!controller.signal.aborted) setError(t("canvas.editors.maskRoomUnavailable"));
+        });
+        return () => controller.abort();
+    }, [layoutContext, matchedRoomId, t]);
+
     const draw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        if (saving || refinementRef.current) return;
+        if (saving || submitController.current || refinementRef.current) return;
         const point = readCanvasPoint(event.currentTarget, event.clientX, event.clientY);
         const maskCanvas = maskCanvasRef.current;
         const context = maskCanvas?.getContext("2d", { willReadFrequently: true });
@@ -108,7 +172,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     };
 
     const startDraw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        if (saving || refinementRef.current) return;
+        if (saving || submitController.current || refinementRef.current) return;
         if ((event.button === 0 || event.button === 2) && event.altKey) {
             event.preventDefault();
             event.stopPropagation();
@@ -134,7 +198,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     };
 
     const moveDraw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        if (saving || refinementRef.current) return;
+        if (saving || submitController.current || refinementRef.current) return;
         const brushAdjust = brushAdjustRef.current;
         if (brushAdjust?.active && event.pointerId === brushAdjust.pointerId) {
             event.preventDefault();
@@ -165,15 +229,20 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
         }
         const stroke = drawingRef.current.stroke;
         drawingRef.current = { active: false, stroke: null };
+        if (event.type === "pointercancel") {
+            replayMask(historyRef.current.undo, maskCanvasRef.current, previewCanvasRef.current);
+            return;
+        }
         if (stroke?.points.length) {
             historyRef.current = commitCanvasMaskStroke(historyRef.current, stroke);
             setHistorySize(historyRef.current.undo.length);
             setRedoSize(historyRef.current.redo.length);
+            setMaskRevision((revision) => revision + 1);
         }
     };
 
     const undoMask = useCallback(() => {
-        if (saving || refinementRef.current || drawingRef.current.active || !historyRef.current.undo.length) return;
+        if (saving || submitController.current || refinementRef.current || drawingRef.current.active || !historyRef.current.undo.length) return;
         historyRef.current = undoCanvasMaskStroke(historyRef.current);
         setHistorySize(historyRef.current.undo.length);
         setRedoSize(historyRef.current.redo.length);
@@ -182,7 +251,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     }, [saving]);
 
     const redoMask = useCallback(() => {
-        if (saving || refinementRef.current || drawingRef.current.active || !historyRef.current.redo.length) return;
+        if (saving || submitController.current || refinementRef.current || drawingRef.current.active || !historyRef.current.redo.length) return;
         historyRef.current = redoCanvasMaskStroke(historyRef.current);
         setHistorySize(historyRef.current.undo.length);
         setRedoSize(historyRef.current.redo.length);
@@ -191,7 +260,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
     }, [saving]);
 
     const resetMask = () => {
-        if (saving || refinementRef.current) return;
+        if (saving || submitController.current || refinementRef.current) return;
         historyRef.current = resetCanvasMaskStrokeHistory<MaskEdit>();
         setHistorySize(0);
         setRedoSize(0);
@@ -202,7 +271,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
 
     const refineMask = async () => {
         const canvas = maskCanvasRef.current;
-        if (!onRefine || !canvas || saving || refinementRef.current || drawingRef.current.active) return;
+        if (!onRefine || !canvas || saving || submitController.current || refinementRef.current || drawingRef.current.active) return;
         const controller = new AbortController();
         refinementRef.current = controller;
         setRefining(true);
@@ -221,6 +290,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
             replayMask(historyRef.current.undo, canvas, previewCanvasRef.current);
             setHistorySize(historyRef.current.undo.length);
             setRedoSize(0);
+            setMaskRevision((revision) => revision + 1);
         } catch (error) {
             if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t("canvas.editors.maskRefinementFailed"));
         } finally {
@@ -252,29 +322,51 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
         return () => window.removeEventListener("keydown", handleKeyDown, true);
     }, [open, redoMask, undoMask, referencePickerOpen]);
 
-    const submit = (action: CanvasImageMaskEditPayload["action"]) => {
-        if (saving || refinementRef.current || (action === "generate" && !canGenerate)) return;
+    const submit = async (action: CanvasImageMaskEditPayload["action"]) => {
+        if (saving || submitController.current || refinementRef.current || drawingRef.current.active || (action === "generate" && (!canGenerate || layoutLoading))) return;
         const nextPrompt = prompt.trim();
         const canvas = maskCanvasRef.current;
         if (action === "generate" && !nextPrompt) return setError(t("canvas.editors.maskPromptRequired"));
         if (!canvas) return;
+        const controller = new AbortController();
+        submitController.current = controller;
+        setSubmitting(true);
         try {
             if (!canvasHasPaint(canvas)) return setError(t("canvas.editors.maskRequired"));
-            onConfirm({ prompt: nextPrompt, maskDataUrl: buildMaskBinary(canvas), action, intent: "edit",
-                ...(action === "generate" ? { reference, keepOutsideMask } : {}),
+            const maskDataUrl = buildMaskBinary(canvas);
+            const target = action === "generate" ? matchedRoom : undefined;
+            const roomReference = target && (preview ?? await layoutContext?.readReference(target.id, controller.signal));
+            if (target && !roomReference) throw new Error(t("canvas.editors.maskRoomUnavailable"));
+            const prepared = target && roomReference && await layoutContext?.prepareLayout?.(target.id, roomReference, controller.signal, nextPrompt);
+            controller.signal.throwIfAborted();
+            const layoutReference = prepared?.reference ?? roomReference;
+            const layoutPrompt = target && layoutReference ? [
+                `第${extraReference ? 4 : 3}张是「${target.name}」的标注户型局部。蓝线圈定的房间对应第2张蓝色遮罩指向的位置。按局部户型核对该房间的边界、门窗和家具占地，保持第1张的取景与方向。成图去除标注线。`,
+                extraReference && "第3张为补充参考。家具摆位、朝向和门窗以标注户型局部为准，明确要求变更的位置除外。",
+                prepared?.prompt ?? [target.prompt, target.furniture].filter(Boolean).join("\n"),
+                "具体修改按设计师填写的要求执行。对清单没有可靠位置的物件，以局部户型可辨认的位置为准。没有要求搬动的家具保留户型中的相对位置。",
+            ].filter(Boolean).join("\n") : undefined;
+            await onConfirm({ prompt: nextPrompt, maskDataUrl, action, intent: "edit", sourceSize: { width: canvas.width, height: canvas.height },
+                ...(action === "generate" ? { reference: extraReference, keepOutsideMask, options: { cropToSelection, featherRadius },
+                    layoutReference, layoutPrompt } : {}),
             });
         } catch (error) {
-            setError(error instanceof Error ? error.message : t("canvas.projectPage.maskFailed"));
+            if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t("canvas.projectPage.maskFailed"));
+        } finally {
+            if (submitController.current === controller) {
+                submitController.current = null;
+                if (!controller.signal.aborted) setSubmitting(false);
+            }
         }
     };
 
     return <>
-        <Modal className="canvas-overlay-modal" title={null} open={open && Boolean(dataUrl)} onCancel={() => { if (!saving) onClose(); }} closable={!saving} keyboard={!saving} footer={null} width={980} centered destroyOnHidden transitionName="" maskTransitionName="">
-            <div className="grid gap-5 lg:grid-cols-[minmax(360px,1fr)_320px]" data-canvas-no-zoom>
+        <Modal className="canvas-overlay-modal" title={null} open={open && Boolean(dataUrl)} onCancel={() => { if (!saving) onClose(); }} closable={!saving} keyboard={!saving} footer={null} width="min(1280px, 94vw)" centered destroyOnHidden transitionName="" maskTransitionName="">
+            <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(340px,390px)]" data-canvas-no-zoom>
                 <div
                     ref={viewport.viewportRef}
                     {...viewport.panHandlers}
-                    className={`relative h-[min(68vh,720px)] min-h-[360px] rounded-xl border border-black/10 bg-transparent dark:border-white/10 ${viewport.scrollClassName} ${viewport.isPanning ? "cursor-grabbing" : viewport.spacePressed ? "cursor-grab" : ""}`}
+                    className={`relative h-[min(68dvh,720px)] min-h-[220px] min-w-0 overflow-hidden rounded-xl border border-black/10 bg-transparent dark:border-white/10 lg:h-[min(80dvh,850px)] ${viewport.isPanning ? "cursor-grabbing" : viewport.spacePressed ? "cursor-grab" : ""}`}
                 >
                     <div className="relative" style={viewport.contentStyle}>
                         <div ref={viewport.stageRef} className="absolute isolate overflow-hidden rounded-lg bg-transparent select-none [backface-visibility:hidden] [contain:layout_paint] [transform:translateZ(0)]" style={viewport.stageStyle}>
@@ -287,7 +379,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
                                             ref={previewCanvasRef}
                                             width={image.width}
                                             height={image.height}
-                                            className="absolute inset-0 h-full w-full cursor-none touch-none"
+                                            className="absolute inset-0 h-full w-full touch-none cursor-none"
                                             style={{ opacity: maskOverlayAlpha }}
                                             onPointerDown={startDraw}
                                             onPointerMove={moveDraw}
@@ -317,91 +409,129 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, saving = false, canGen
                       )
                     : null}
 
-                <div className="flex min-h-[360px] flex-col gap-5">
-                    <div>
-                        <h2 className="text-xl font-semibold">{t("canvas.editors.maskTitle")}</h2>
-                        <div className="mt-2 text-sm opacity-60">{image ? `${image.width} x ${image.height}px` : t("canvas.editors.loading")}</div>
-                        <div className="mt-2 text-xs leading-5 opacity-55">{t("canvas.editors.maskHint")}</div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                        <Button disabled={editingLocked} type={mode === "paint" ? "primary" : "default"} icon={<Brush className="size-4" />} onClick={() => setMode("paint")}>
-                            {t("canvas.editors.brush")}
-                        </Button>
-                        <Button disabled={editingLocked} type={mode === "erase" ? "primary" : "default"} icon={<Eraser className="size-4" />} onClick={() => setMode("erase")}>
-                            {t("canvas.editors.erase")}
-                        </Button>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg border border-black/10 px-2 py-1 dark:border-white/10">
-                        <Tooltip title={t("canvas.editors.undoMaskTitle")}>
-                            <Button type="text" icon={<Undo2 className="size-4" />} disabled={editingLocked || !historySize} aria-label={t("canvas.editors.undoMask")} onClick={undoMask} />
-                        </Tooltip>
-                        <Tooltip title={t("canvas.editors.redoMaskTitle")}>
-                            <Button type="text" icon={<Redo2 className="size-4" />} disabled={editingLocked || !redoSize} aria-label={t("canvas.editors.redoMask")} onClick={redoMask} />
-                        </Tooltip>
-                        <div className="flex items-center gap-1">
-                            <Tooltip title={t("canvas.editors.zoomOut")}>
-                                <Button type="text" icon={<ZoomOut className="size-4" />} disabled={!viewport.canZoomOut} aria-label={t("canvas.editors.zoomOut")} onClick={viewport.zoomOut} />
-                            </Tooltip>
-                            <button type="button" className="min-w-14 text-center text-xs font-semibold tabular-nums opacity-70" onClick={viewport.resetZoom}>
-                                {Math.round(viewport.zoom * 100)}%
-                            </button>
-                            <Tooltip title={t("canvas.editors.zoomIn")}>
-                                <Button type="text" icon={<ZoomIn className="size-4" />} disabled={!viewport.canZoomIn} aria-label={t("canvas.editors.zoomIn")} onClick={viewport.zoomIn} />
-                            </Tooltip>
+                <div className="flex min-h-0 min-w-0 flex-col lg:h-[min(80dvh,850px)]">
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden pr-2 lg:overflow-y-auto">
+                        <div>
+                            <h2 className="text-xl font-semibold">{t("canvas.editors.maskTitle")}</h2>
+                            <div className="mt-2 text-sm opacity-60">{image ? `${image.width} x ${image.height}px` : t("canvas.editors.loading")}</div>
+                            <div className="mt-2 text-xs leading-5 opacity-55">{t("canvas.editors.maskHint")}</div>
                         </div>
-                    </div>
 
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between text-sm">
-                            <span className="font-medium opacity-75">{t("canvas.editors.brushSize")}</span>
-                            <span className="font-semibold">{brushSize}px</span>
+                        <div className="grid grid-cols-2 gap-2">
+                            <Button disabled={editingLocked} type={mode === "paint" ? "primary" : "default"} icon={<Brush className="size-4" />} onClick={() => setMode("paint")}>
+                                {t("canvas.editors.brush")}
+                            </Button>
+                            <Button disabled={editingLocked} type={mode === "erase" ? "primary" : "default"} icon={<Eraser className="size-4" />} onClick={() => setMode("erase")}>
+                                {t("canvas.editors.erase")}
+                            </Button>
                         </div>
-                        <Slider disabled={editingLocked} min={8} max={160} step={2} value={brushSize} onChange={setBrushSize} />
-                        {onRefine ? <Button type="text" loading={refining} disabled={saving || !historySize} icon={<WandSparkles className="size-4" />} onClick={() => void refineMask()}>
-                            {t("canvas.editors.maskRefine")}
-                        </Button> : null}
+
+                        <div className="flex items-center justify-between rounded-lg border border-black/10 px-2 py-1 dark:border-white/10">
+                            <Tooltip title={t("canvas.editors.undoMaskTitle")}>
+                                <Button type="text" icon={<Undo2 className="size-4" />} disabled={editingLocked || !historySize} aria-label={t("canvas.editors.undoMask")} onClick={undoMask} />
+                            </Tooltip>
+                            <Tooltip title={t("canvas.editors.redoMaskTitle")}>
+                                <Button type="text" icon={<Redo2 className="size-4" />} disabled={editingLocked || !redoSize} aria-label={t("canvas.editors.redoMask")} onClick={redoMask} />
+                            </Tooltip>
+                            <div className="flex items-center gap-1">
+                                <Tooltip title={t("canvas.editors.zoomOut")}>
+                                    <Button type="text" icon={<ZoomOut className="size-4" />} disabled={!viewport.canZoomOut} aria-label={t("canvas.editors.zoomOut")} onClick={viewport.zoomOut} />
+                                </Tooltip>
+                                <button type="button" className="min-w-14 text-center text-xs font-semibold tabular-nums opacity-70" onClick={viewport.resetZoom}>
+                                    {Math.round(viewport.zoom * 100)}%
+                                </button>
+                                <Tooltip title={t("canvas.editors.zoomIn")}>
+                                    <Button type="text" icon={<ZoomIn className="size-4" />} disabled={!viewport.canZoomIn} aria-label={t("canvas.editors.zoomIn")} onClick={viewport.zoomIn} />
+                                </Tooltip>
+                            </div>
+                        </div>
+
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between text-sm">
+                                <span className="font-medium opacity-75">{t("canvas.editors.brushSize")}</span>
+                                <span className="font-semibold">{brushSize}px</span>
+                            </div>
+                            <Slider disabled={editingLocked} min={8} max={160} step={2} value={brushSize} onChange={setBrushSize} />
+                            {onRefine ? <Button type="text" loading={refining} disabled={editingLocked || !historySize} icon={<WandSparkles className="size-4" />} onClick={() => void refineMask()}>
+                                {t("canvas.editors.maskRefine")}
+                            </Button> : null}
+                            <div className="flex items-center gap-2">
+                                <span className="shrink-0 text-xs opacity-75">{t("canvas.editors.maskExpand")} {expansion}px</span>
+                                <Slider className="min-w-12 flex-1" disabled={editingLocked || submitting} min={0} max={32} value={expansion} onChange={setExpansion} />
+                                <Button size="small" disabled={editingLocked || submitting || !historySize || !expansion} onClick={() => {
+                                    const canvas = maskCanvasRef.current;
+                                    if (!canvas || !canvasHasPaint(canvas)) return;
+                                    const expanded = expandMask(canvas, expansion);
+                                    historyRef.current = { undo: [...historyRef.current.undo, expanded], redo: [] };
+                                    replayMask(historyRef.current.undo, canvas, previewCanvasRef.current);
+                                    setHistorySize(historyRef.current.undo.length); setRedoSize(0);
+                                    setMaskRevision((revision) => revision + 1);
+                                }}>{t("canvas.editors.maskApplyExpansion")}</Button>
+                            </div>
+                        </div>
+
+                        <div className="space-y-2">
+                            <div className="text-sm font-medium opacity-75">{t("canvas.editors.editInstructions")}</div>
+                            <Input.TextArea
+                                disabled={editingLocked}
+                                rows={6}
+                                value={prompt}
+                                status={error && !prompt.trim() ? "error" : undefined}
+                                placeholder={t("canvas.editors.maskPlaceholder")}
+                                onChange={(event) => {
+                                    setPrompt(event.target.value);
+                                    setError("");
+                                }}
+                            />
+                            {error ? <div role="alert" className="text-xs font-medium text-[#ef4444]">{error}</div> : null}
+                        </div>
+
+                        {canGenerate ? <div className="space-y-2">
+                            <Checkbox checked={keepOutsideMask} disabled={editingLocked} onChange={(event) => setKeepOutsideMask(event.target.checked)}>{t("canvas.editors.maskKeepOutside")}</Checkbox>
+                            {keepOutsideMask ? <p className="text-xs opacity-60">{t("canvas.editors.maskKeepOutsideHint")}</p> : null}
+                            {keepOutsideMask ? <div className="space-y-1">
+                                <Checkbox checked={cropToSelection} disabled={editingLocked} onChange={(event) => setCropToSelection(event.target.checked)}>{t("canvas.editors.maskCrop")}</Checkbox>
+                                <div className="flex items-center gap-2 text-xs"><span className="shrink-0 opacity-75">{t("canvas.editors.maskFeather")} {featherRadius}px</span>
+                                    <Slider className="min-w-12 flex-1" disabled={editingLocked || submitting} min={0} max={20} value={featherRadius} onChange={setFeatherRadius} />
+                                </div>
+                            </div> : null}
+                            {layoutContext?.rooms.length ? <div className="space-y-2 text-xs">
+                                <span className="opacity-75">{t("canvas.editors.maskRoomLayout")}</span>
+                                <Select aria-label={t("canvas.editors.maskRoomLayout")} className="w-full" size="small" disabled={editingLocked} value={layoutChoice} onChange={setLayoutChoice}
+                                    options={[{ value: "auto", label: t("canvas.editors.maskAutoRoom") }, { value: "none", label: t("canvas.editors.maskNoRoom") }, ...layoutContext.rooms.map(({ id, name }) => ({ value: id, label: name }))]} />
+                                {layoutChoice === "auto" && (historySize > 0 || matchedRoom) ? <p className="opacity-65">{matchedRoom
+                                    ? t(matchedRoom === paintedRoom && matchedRoom.approximate ? "canvas.editors.maskEstimatedRoom" : "canvas.editors.maskMatchedRoom", { name: matchedRoom.name })
+                                    : t("canvas.editors.maskRoomUncertain")}</p> : null}
+                                {preview ? <details className="rounded-lg border border-black/10 p-2 dark:border-white/10">
+                                    <summary className="cursor-pointer break-words">{t("canvas.editors.maskSentRoomReference", { name: matchedRoom?.name, index: extraReference ? 4 : 3 })}</summary>
+                                    <img src={preview.dataUrl} alt={preview.name} className="mt-2 block max-h-60 w-full rounded object-contain" />
+                                    {matchedRoom?.furniture ? <p className="mt-2 whitespace-pre-wrap break-words opacity-75">{matchedRoom.furniture}</p>
+                                        : <p className="mt-2 opacity-65">{t("canvas.editors.maskFurnitureFromPlan")}</p>}
+                                </details> : null}
+                            </div> : null}
+                            {layoutLoading ? <p className="text-xs opacity-60">{t("canvas.editors.maskRoomLoading")}</p> : null}
+                            {layoutUnavailable ? <p className="text-xs opacity-60">{t("canvas.editors.maskRoomUnavailable")}</p> : null}
+                            {library ? reference ? <div className="flex min-w-0 items-center gap-2 text-xs">
+                                <img src={reference.dataUrl} alt="" className="size-9 shrink-0 rounded object-contain" />
+                                <div className="min-w-0 flex-1">
+                                    <p className="truncate" title={reference.name}>{reference.name}</p>
+                                    {useLocalPlan ? <p className="break-words opacity-65">{t("canvas.editors.maskUseLocalInstead")}</p> : null}
+                                </div>
+                                <Button type="text" size="small" disabled={editingLocked} aria-label={t("canvas.editors.maskRemoveReference")} icon={<X className="size-4" />} onClick={() => setReference(undefined)} />
+                            </div> : <Button type="text" size="small" disabled={editingLocked} icon={<ImagePlus className="size-4" />} onClick={() => setReferencePickerOpen(true)}>{t("canvas.editors.maskAddReference")}</Button> : null}
+                        </div> : null}
                     </div>
 
-                    <div className="space-y-2">
-                        <div className="text-sm font-medium opacity-75">{t("canvas.editors.editInstructions")}</div>
-                        <Input.TextArea
-                            disabled={saving}
-                            rows={6}
-                            value={prompt}
-                            status={error && !prompt.trim() ? "error" : undefined}
-                            placeholder={t("canvas.editors.maskPlaceholder")}
-                            onChange={(event) => {
-                                setPrompt(event.target.value);
-                                setError("");
-                            }}
-                        />
-                        {error ? <div role="alert" className="text-xs font-medium text-[#ef4444]">{error}</div> : null}
-                    </div>
-
-                    {canGenerate ? <div className="space-y-2">
-                        {library ? reference ? <div className="flex min-w-0 items-center gap-2 text-xs">
-                            <img src={reference.dataUrl} alt="" className="size-9 shrink-0 rounded object-contain" />
-                            <span className="min-w-0 flex-1 truncate" title={reference.name}>{reference.name}</span>
-                            <Button type="text" size="small" disabled={editingLocked} aria-label={t("canvas.editors.maskRemoveReference")} icon={<X className="size-4" />} onClick={() => setReference(undefined)} />
-                        </div> : <Button type="text" size="small" disabled={editingLocked} icon={<ImagePlus className="size-4" />} onClick={() => setReferencePickerOpen(true)}>{t("canvas.editors.maskAddReference")}</Button> : null}
-                        <Checkbox checked={keepOutsideMask} disabled={editingLocked} onChange={(event) => setKeepOutsideMask(event.target.checked)}>{t("canvas.editors.maskKeepOutside")}</Checkbox>
-                        {keepOutsideMask ? <p className="text-xs opacity-60">{t("canvas.editors.maskKeepOutsideHint")}</p> : null}
-                    </div> : null}
-
-                    <div className="mt-auto flex items-center justify-between gap-2">
-                        <Button disabled={editingLocked} icon={<RotateCcw className="size-4" />} onClick={resetMask}>
+                    <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-black/10 pt-3 dark:border-white/10">
+                        <Button size="small" disabled={editingLocked} icon={<RotateCcw className="size-4" />} onClick={resetMask}>
                             {t("canvas.editors.reset")}
                         </Button>
-                        <div className="flex items-center gap-2">
-                            <Button disabled={editingLocked} icon={<ImagePlus className="size-4" />} onClick={() => submit("export")}>
-                                {t("canvas.editors.maskExport")}
-                            </Button>
-                            {canGenerate ? <Button disabled={editingLocked} type="primary" icon={<WandSparkles className="size-4" />} onClick={() => submit("generate")}>
-                                {t("canvas.editors.maskGenerate")}
-                            </Button> : null}
-                        </div>
+                        <Button size="small" disabled={editingLocked} icon={<ImagePlus className="size-4" />} onClick={() => void submit("export")}>
+                            {t("canvas.editors.maskExport")}
+                        </Button>
+                        {canGenerate ? <Button size="small" className="ml-auto" disabled={editingLocked || layoutLoading} loading={submitting} type="primary" icon={<WandSparkles className="size-4" />} onClick={() => void submit("generate")}>
+                            {submitting ? t("canvas.editors.maskRoomLoading") : t("canvas.editors.maskGenerate")}
+                        </Button> : null}
                     </div>
                 </div>
             </div>
@@ -446,6 +576,10 @@ function drawMaskStroke(context: CanvasRenderingContext2D, from: CanvasMaskPoint
     context.stroke();
 }
 
+function drawMaskEdit(context: CanvasRenderingContext2D, { points, size }: CanvasMaskStroke) {
+    points.forEach((point, index) => drawMaskStroke(context, points[index - 1] || point, point, size));
+}
+
 function configureStrokeContext(context: CanvasRenderingContext2D, stroke: CanvasMaskStroke) {
     context.lineCap = "round";
     context.lineJoin = "round";
@@ -481,11 +615,8 @@ function replayMask(strokes: MaskEdit[], maskCanvas: HTMLCanvasElement | null, p
         }
         configureStrokeContext(context, stroke);
         configurePreviewStrokeContext(previewContext, stroke);
-        stroke.points.forEach((point, index) => {
-            const previous = stroke.points[index - 1] || point;
-            drawMaskStroke(context, previous, point, stroke.size);
-            drawMaskStroke(previewContext, previous, point, stroke.size);
-        });
+        drawMaskEdit(context, stroke);
+        drawMaskEdit(previewContext, stroke);
     }
 }
 
@@ -496,9 +627,16 @@ function buildNegativeMask(edits: MaskEdit[], source: HTMLCanvasElement) {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("无法读取擦除区域");
     for (const edit of edits) {
-        if (!("points" in edit)) continue;
+        if (!("points" in edit)) {
+            context.globalCompositeOperation = "destination-out";
+            const selection = document.createElement("canvas");
+            selection.width = source.width; selection.height = source.height;
+            selection.getContext("2d")?.putImageData(edit, 0, 0);
+            context.drawImage(selection, 0, 0);
+            continue;
+        }
         configureStrokeContext(context, { ...edit, mode: edit.mode === "erase" ? "paint" : "erase" });
-        edit.points.forEach((point, index) => drawMaskStroke(context, edit.points[index - 1] || point, point, edit.size));
+        drawMaskEdit(context, edit);
     }
     return canvas.toDataURL("image/png");
 }
@@ -534,4 +672,71 @@ function canvasHasPaint(canvas: HTMLCanvasElement) {
         if (data[index] > 0) return true;
     }
     return false;
+}
+
+function expandMask(canvas: HTMLCanvasElement, radius: number) {
+    const context = canvas.getContext("2d", { willReadFrequently: true })!;
+    const { width, height } = canvas;
+    const input = context.getImageData(0, 0, width, height);
+    const expanded = context.createImageData(width, height);
+    // Dilation in two passes; each selected pixel grows at most radius pixels per axis.
+    const horizontal = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+        let count = 0;
+        for (let x = -radius; x < width; x++) {
+            if (x + radius < width && input.data[(y * width + x + radius) * 4 + 3]) count++;
+            if (x - radius - 1 >= 0 && input.data[(y * width + x - radius - 1) * 4 + 3]) count--;
+            if (x >= 0 && count > 0) horizontal[y * width + x] = 1;
+        }
+    }
+    for (let x = 0; x < width; x++) {
+        let count = 0;
+        for (let y = -radius; y < height; y++) {
+            if (y + radius < height) count += horizontal[(y + radius) * width + x];
+            if (y - radius - 1 >= 0) count -= horizontal[(y - radius - 1) * width + x];
+            if (y >= 0 && count > 0) expanded.data[(y * width + x) * 4 + 3] = 255;
+        }
+    }
+    return expanded;
+}
+
+function resolveLayoutRoom(context: CanvasMaskLayoutContext, canvas: HTMLCanvasElement) {
+    if (context.defaultRoomId) return context.rooms.find(({ id }) => id === context.defaultRoomId);
+    const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height);
+    const selected = data && maskSelectionBounds(data);
+    if (!selected) return;
+    if (!data) return;
+    const { width, height } = data;
+    const candidates = context.rooms.flatMap((room) => {
+        const { bounds } = room;
+        if (!bounds || (selected.x + selected.width) / width <= bounds.x || selected.x / width >= bounds.x + bounds.width
+            || (selected.y + selected.height) / height <= bounds.y || selected.y / height >= bounds.y + bounds.height) return [];
+        return [{ room, bounds, count: 0 }];
+    });
+    if (!candidates.length) return;
+    const step = Math.max(1, Math.floor(Math.max(selected.width, selected.height) / 240));
+    let painted = 0;
+    for (let row = selected.y; row < selected.y + selected.height; row += step) {
+        for (let col = selected.x; col < selected.x + selected.width; col += step) {
+            if (data.data[(row * width + col) * 4 + 3] < 128) continue;
+            painted++;
+            const x = (col + 0.5) / width, y = (row + 0.5) / height;
+            for (const sample of candidates) {
+                const { bounds, room } = sample;
+                if (x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height
+                    && (!room.outline || insideRoomOutline(room.outline, x, y))) sample.count++;
+            }
+        }
+    }
+    const [best, second] = candidates.sort((a, b) => b.count - a.count);
+    if (painted && best.count >= painted * 0.55 && best.count - (second?.count ?? 0) >= painted * 0.2) return best.room;
+}
+
+function insideRoomOutline(points: CanvasMaskPoint[], x: number, y: number) {
+    let inside = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+        const a = points[i], b = points[j];
+        if ((a.y > y) !== (b.y > y) && x < a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y)) inside = !inside;
+    }
+    return inside;
 }
