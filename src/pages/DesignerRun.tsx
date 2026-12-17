@@ -21,6 +21,7 @@ export default function DesignerRun({
     [answers, answer] = useState<Record<string, string>>({}),
     [roomNames, setRoomNames] = useState<Record<string, string>>({}),
     [error, setError] = useState(''),
+    [syncError, setSyncError] = useState(''),
     [sending, send] = useState(false),
     [tick, refresh] = useState(0),
     [reportProgressTarget, setReportProgressTarget] = useState<HTMLDivElement | null>(null);
@@ -37,25 +38,40 @@ export default function DesignerRun({
 
   useEffect(() => {
     if (!id) return;
-    let live = true,
-      t: ReturnType<typeof setTimeout>;
+    const lifecycle = new AbortController();
+    let timer: ReturnType<typeof setTimeout>, pending = false, stopped = false, failures = 0;
     async function poll() {
+      if (pending || stopped || lifecycle.signal.aborted) return;
+      clearTimeout(timer);
+      pending = true;
       try {
-        const v: DesignerProject = await request('/' + id);
-        if (!live) return;
+        const signal = AbortSignal.any([lifecycle.signal, AbortSignal.timeout(15000)]);
+        const v: DesignerProject = await request('/' + id, undefined, signal);
+        if (lifecycle.signal.aborted) return;
+        failures = 0;
+        setSyncError('');
         set(v);
-        if (v.phase === 'confirm') {
-          answer((old) => ({ ...v.answers, ...old }));
-        }
-        if (['reading', 'bird', 'rooms'].includes(v.phase)) t = setTimeout(() => void poll(), 1500);
-      } catch (e) {
-        if (live) setError((e as Error).message);
+        if (v.phase === 'confirm') answer(old => ({ ...v.answers, ...old }));
+        stopped = !['reading', 'bird', 'rooms'].includes(v.phase);
+        if (!stopped) timer = setTimeout(poll, 1500);
+      } catch (cause) {
+        if (lifecycle.signal.aborted) return;
+        const e = cause as Error & { status?: number };
+        stopped = !!e.status && e.status < 500 && ![408, 429].includes(e.status);
+        setSyncError(stopped ? e.message : '状态同步暂时中断，连接恢复后会自动刷新。');
+        if (!stopped) timer = setTimeout(poll, Math.min(30000, 1500 * 2 ** Math.min(failures++, 5)));
+      } finally {
+        pending = false;
       }
     }
+    const wake = () => { if (!document.hidden) void poll(); };
+    window.addEventListener('online', wake);
+    document.addEventListener('visibilitychange', wake);
     void poll();
     return () => {
-      live = false;
-      clearTimeout(t);
+      lifecycle.abort(); clearTimeout(timer);
+      window.removeEventListener('online', wake);
+      document.removeEventListener('visibilitychange', wake);
     };
   }, [id, tick]);
   async function act(action: string, body: object) {
@@ -68,6 +84,8 @@ export default function DesignerRun({
       refresh((x) => x + 1);
     } catch (e) {
       setError((e as Error).message);
+      // A lost POST response can still mean that the server accepted the action. Only re-read.
+      refresh(x => x + 1);
     } finally {
       gate.current = false;
       send(false);
@@ -223,9 +241,9 @@ export default function DesignerRun({
             {r.label}：{p?.roomIssues?.[r.id]}
           </p>
         ))}
-      {error && (
+      {(syncError || error) && (
         <p role="alert">
-          {error}{' '}
+          {syncError || error}{' '}
           <button
             className="btn"
             onClick={() => {
@@ -265,7 +283,7 @@ export default function DesignerRun({
   return (
     <DesignerUploadDesk
       {...desk}
-      busy={sending || (!error && (!p || ['reading', 'bird', 'rooms'].includes(p.phase)))}
+      busy={sending || (!syncError && !error && (!p || ['reading', 'bird', 'rooms'].includes(p.phase)))}
       heading={p?.phase === 'done' ? '已完成出图' : '方案工作台'}
       onReset={reset}
       onReportProgressTarget={setReportProgressTarget}

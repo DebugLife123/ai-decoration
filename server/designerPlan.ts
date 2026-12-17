@@ -226,6 +226,15 @@ function restoreProject(p: RecordState) {
   }
   return p;
 }
+// Single-worker deployment: an on-disk work phase without a live worker is a checkpoint,
+// not a running job. Derive this view without writing during GET or starting a paid call.
+function interrupted(p: RecordState) {
+  if (p.phase === 'reading' || p.phase === 'bird' || p.phase === 'rooms') {
+    p.retryPhase = p.phase;
+    p.phase = 'blocked';
+    p.message = '服务重启中断了当前步骤。已保留进度，可从断点继续；未保存的步骤可能需要重新执行。';
+  }
+}
 class ModelTimeout extends Error {}
 function withTimeoutLabel<A extends unknown[], T>(fn: (...args: A) => Promise<T>) {
   return async (...args: A) => {
@@ -547,7 +556,7 @@ export function designerPlanApi(
       } catch {
         throw err('项目不存在。', 404);
       }
-      // Old projects stopped at the previous one-repair limit; do not re-render or charge on migration.
+      if (!activeAtReadStart && !active.has(id)) interrupted(p);
       if (req.method === 'GET' && !action) {
         const {
           owner: _owner,
@@ -556,10 +565,6 @@ export function designerPlanApi(
           manualReview: _manual,
           ...view
         } = p;
-        if (!activeAtReadStart && !active.has(id) && ['reading', 'bird', 'rooms'].includes(view.phase)) {
-          view.phase = 'blocked';
-          view.message = '服务已中断，请核对记录；未自动重复调用。';
-        }
         view.candidates = finalOutputs({ ...p, phase: view.phase }, p.outputEdits);
         for (const room of p.sheet?.rooms ?? []) {
           if (view.roomIssues && view.candidates.some(c => c.subject === room.label)) delete view.roomIssues[room.id];
@@ -594,6 +599,8 @@ export function designerPlanApi(
         p = restoreProject(
           JSON.parse(await readFile(join(root, hash(u.userId), id, 'project.json'), 'utf8')),
         );
+        // We now own the only worker slot. Normalize the freshly read checkpoint too.
+        interrupted(p);
         if (action === 'adopt-edit') {
           if (!['decision', 'done', 'blocked'].includes(p.phase) || p.retryPhase)
             throw err('请在出图结束后再修改。', 409);
@@ -612,7 +619,7 @@ export function designerPlanApi(
           await save(p);
           active.delete(id);
         } else if (action === 'retry') {
-          if (p.phase !== 'blocked' || !p.retryPhase) throw err('当前没有可重试的超时步骤。', 409);
+          if (p.phase !== 'blocked' || !p.retryPhase) throw err('当前没有可继续的步骤。', 409);
           await startWork(p, u, p.retryPhase);
         } else if (action === 'confirm') {
           if (p.phase !== 'confirm' || !p.sheet) throw err('当前不能确认原图。', 409);

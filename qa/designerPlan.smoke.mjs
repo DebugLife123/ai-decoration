@@ -57,6 +57,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 850 });
   const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
     endpoint = `/api/designer-plans/${id}`;
+  let offlineStatus = false, statusReads = 0, retryPosts = 0;
   const imageReads = new Map();
   let accepted,
     mask,
@@ -125,6 +126,7 @@ try {
       return route.fulfill({ json: { id } });
     }
     if (path.endsWith('/retry')) {
+      retryPosts++;
       assert.equal(p.retryPhase, 'rooms');
       delete p.retryPhase;
       p.phase = 'rooms';
@@ -143,6 +145,8 @@ try {
       p.candidates[1].image = 'adopted';
       return route.fulfill({ json: { id } });
     }
+    statusReads++;
+    if (offlineStatus) return route.abort('internetdisconnected');
     return route.fulfill({ json: p });
   });
   await page.route('**/api/ai/edit-room-image', (r) => {
@@ -154,6 +158,9 @@ try {
   await startReading.click();
   await page.getByAltText('当前版本平面方案图').waitFor();
   await page.getByRole('status', { name: '正在识别图纸' }).waitFor();
+  offlineStatus = true;
+  await page.getByText(/状态同步暂时中断/).waitFor();
+  offlineStatus = false; // No online event: the backoff timer must recover on its own.
   p.phase = 'confirm';
   const right = page.locator('aside.right');
   await right.getByRole('heading', { name: '核对布局疑点' }).waitFor();
@@ -186,9 +193,18 @@ try {
   assert.equal(await strip.getByRole('button', { name: /走廊/ }).count(), 0);
   await strip.getByRole('button', { name: '使用这版鸟瞰，进入逐房出图' }).click();
   await right.getByText('逐房出图中').waitFor();
+  offlineStatus = true;
+  await page.getByText(/状态同步暂时中断/).waitFor();
+  offlineStatus = false;
   p.phase = 'blocked';
   p.retryPhase = 'rooms';
   p.message = '模型服务响应超时';
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await right.getByRole('button', { name: '重试当前步骤' }).waitFor();
+  assert.equal(retryPosts, 0);
+  const stoppedAt = statusReads;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  assert.equal(statusReads, stoppedAt);
   await right.getByRole('button', { name: '重试当前步骤' }).click();
   assert.equal(await page.getByRole('region', { name: '全屋汇报' }).count(), 0);
   await right.getByText('恢复逐房队列').waitFor();

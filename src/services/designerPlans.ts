@@ -3,15 +3,18 @@ import { readImage } from './inspirationPlan';
 
 export const endpoint = '/api/designer-plans';
 const sessionKey = () => `designer-plan:${readAuthSession()?.user.id || ''}`;
-export async function request(path: string, data?: unknown) {
+export async function request(path: string, data?: unknown, signal?: AbortSignal) {
   const r = await fetch(endpoint + path, {
+    signal,
     method: data === undefined ? 'GET' : 'POST',
     headers: { ...sessionAuthorizationHeaders(), 'Content-Type': 'application/json' },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
-  const v = await r.json();
-  if (!r.ok) throw new Error(v.error || '请求失败');
-  return v;
+  if (!r.ok) {
+    const v = await r.json().catch(() => null);
+    throw Object.assign(new Error(v?.error || `请求失败（${r.status}）`), { status: r.status });
+  }
+  return r.json();
 }
 export async function createDesignerProject(file: File, style: string, styleNote: string) {
   const { data } = await readImage(file);

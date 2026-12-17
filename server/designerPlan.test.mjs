@@ -28,7 +28,8 @@ test('known deviations can be repaired, unknown observations cannot authorize ed
   assert.throws(() => verdict(JSON.stringify(obj)));
 });
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -203,17 +204,30 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         }
         assert.fail(`Did not reach ${phase}`);
       }
+      // Recreate exactly what a fresh process sees after losing its in-memory worker.
+      async function simulateRestart(phase) {
+        const path = join(root, createHash('sha256').update('designer').digest('hex'), id, 'project.json');
+        const disk = JSON.parse(await readFile(path, 'utf8'));
+        delete disk.retryPhase;
+        disk.phase = phase;
+        await writeFile(path, JSON.stringify(disk));
+        const state = await waitFor('blocked');
+        assert.equal(state.retryPhase, phase);
+        assert.match(state.message, /从断点继续/);
+        assert.equal(JSON.parse(await readFile(path, 'utf8')).phase, phase, 'GET must not mutate disk');
+      }
       async function retry(phase, expectedImages) {
         const state = await waitFor('blocked');
         assert.equal(state.retryPhase, phase);
         assert.equal(state.candidates.length, expectedImages);
         assert.equal((await post(`/${id}/retry`, { revision: state.revision })).status, 202);
       }
-      if (direct) await retry('reading', 0);
+      if (direct) { await waitFor('blocked'); await simulateRestart('reading'); await retry('reading', 0); }
       const { revision } = await waitFor('confirm');
       assert.equal((await post(`/${id}/retry`, { revision })).status, 409);
       assert.equal((await post(`/${id}/confirm`, { revision, answers: {} })).status, 202);
       if (direct) {
+        await waitFor('blocked'); await simulateRestart('bird');
         await retry('bird', 0);
         await retry('bird', 0);
       }
@@ -276,6 +290,9 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         );
         assert.equal((await post(`/${id}/approve`, { revision, image })).status, 202);
         const done = await waitFor('done');
+        await simulateRestart('rooms');
+        await retry('rooms', 3);
+        assert.deepEqual((await waitFor('done')).candidates, done.candidates);
         assert.equal(done.approved, image);
         assert.equal(renders.length, 5);
         assert.equal(reviews, 4);
