@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 
 function destination(path: string) {
   if (path === '/') return 'home';
-  if (/^\/workspace\/?$/.test(path)) return 'workspace';
+  if (/^\/(?:workspace|designer-plan)\/?$/.test(path)) return 'workspace';
   if (/^\/canvas(?:\/|$)/.test(path)) return 'canvas';
   return null;
 }

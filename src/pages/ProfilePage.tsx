@@ -278,7 +278,7 @@ export default function ProfilePage() {
             </section>
 
             <section className="profile-quick-cards" aria-label="快捷入口">
-              <Link className="profile-quick-card" to="/workspace">
+              <Link className="profile-quick-card" to="/designer-plan">
                 <span className="profile-quick-icon"><Wand2 size={18} /></span>
                 <strong>开始设计</strong>
                 <p>上传户型图，AI 生成全屋方案。</p>

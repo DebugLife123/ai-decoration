@@ -31,7 +31,7 @@ export default function DesignerUploadDesk(
     picker = useRef<HTMLDialogElement>(null);
   const [drag, setDrag] = useState(false);
   return (
-    <section className="residential-desk dp-upload-desk" aria-label="设计师方案图工作台">
+    <section className="residential-desk dp-upload-desk" aria-label="设计方案工作台">
       <header className="hero">
         <div>
           <div className="greet">
@@ -41,7 +41,7 @@ export default function DesignerUploadDesk(
               <small>AI 创作 · 全屋设计项目</small>
             </div>
           </div>
-          <h1>设计师方案图</h1>
+          <h1>设计方案工作台</h1>
           <p>从确定的平面布局出发，生成全屋鸟瞰和逐房效果图。</p>
         </div>
         <div className="btns">

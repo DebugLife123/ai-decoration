@@ -409,7 +409,7 @@ export function designerPlanApi(
           generated = await billed(
             u,
             room ? CREDIT_COSTS.roomImage : CREDIT_COSTS.coverImage,
-            `设计师方案图 · ${subject}`,
+            `设计方案工作台 · ${subject}`,
             async () => {
               const result = await render(
                 repair
@@ -488,7 +488,7 @@ export function designerPlanApi(
     await save(p);
     task(p, async () => {
       if (phase === 'reading') {
-        p.sheet = await billed(u, CREDIT_COSTS.floorplanAnalysis, '设计师方案图 · 识别', async () =>
+        p.sheet = await billed(u, CREDIT_COSTS.floorplanAnalysis, '设计方案工作台 · 识别', async () =>
           readSheet(await image(p, 'source')),
         );
         p.phase = 'confirm';

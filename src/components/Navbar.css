@@ -150,3 +150,9 @@
 @media (prefers-reduced-motion: reduce) {
   .jyz-header, .jyz-header *, .jyz-header *::before, .jyz-header *::after { animation: none !important; transition: none !important; }
 }
+
+.jyz-header .dropdown-link .nav-hot {
+  display: inline-block; margin-inline-start: 7px; padding: 2px 5px; vertical-align: middle;
+  border-radius: 4px; background: #b82535; color: #fff;
+  font: 700 10px/1.1 system-ui, sans-serif; letter-spacing: .04em;
+}

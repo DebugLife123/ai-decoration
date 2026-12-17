@@ -8,12 +8,11 @@ import { toggleReferenceTheme, useReferenceTheme } from '../services/referenceTh
 import './Navbar.css';
 import './ReferenceTheme.css';
 
-type NavItem = { path: string; label: string; detail?: string; icon?: ReactNode };
+type NavItem = { path: string; label: string; detail?: string; hot?: boolean; icon?: ReactNode };
 const creationItems: NavItem[] = [
+  { path: '/designer-plan', label: '设计方案工作台', hot: true, detail: '核清设计布局，再逐房出图', icon: <Layers /> },
+  { path: '/canvas', label: '画布', detail: '自由编排你的空间创意', icon: <Layers /> },
   { path: '/ai-studio', label: 'AI对话创作台', detail: '用对话创作你的空间方案', icon: <WandSparkles /> },
-  { path: '/workspace', label: '设计工作台', detail: '从空间灵感到设计方案', icon: <WandSparkles /> },
-  { path: '/designer-plan', label: '设计师方案图', detail: '核清设计布局，再逐房出图', icon: <Layers /> },
-  { path: '/canvas', label: '空间设计画布', detail: '自由编排你的空间创意', icon: <Layers /> },
 ];
 const resourceItems: NavItem[] = [
   { path: '/materials', label: '材料库', detail: '发现适合你的装修材料', icon: <Image /> },
@@ -125,7 +124,7 @@ export default function Navbar() {
     </button>
     <div className="nav-dropdown" id={`jyz-panel-${id}`} aria-labelledby={`jyz-trigger-${id}`} hidden={openMenu !== id}>
       <p className="dropdown-heading">{label}</p>
-      {items.map((item) => <Link key={item.path} to={item.path} className={`dropdown-link${isActive(item.path) ? ' is-active' : ''}`} onClick={closeMenus} aria-current={isActive(item.path) ? 'page' : undefined}><span className="dropdown-icon">{item.icon}</span><span><strong>{item.label}</strong><small>{item.detail}</small></span><span className="dropdown-arrow" aria-hidden="true">↗</span></Link>)}
+      {items.map((item) => <Link key={item.path} to={item.path} className={`dropdown-link${isActive(item.path) ? ' is-active' : ''}`} onClick={closeMenus} aria-current={isActive(item.path) ? 'page' : undefined}><span className="dropdown-icon">{item.icon}</span><span><strong>{item.label}{item.hot && <span className="nav-hot">HOT</span>}</strong><small>{item.detail}</small></span><span className="dropdown-arrow" aria-hidden="true">↗</span></Link>)}
     </div>
   </div>;
 

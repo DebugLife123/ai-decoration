@@ -36,7 +36,7 @@ const base = process.env.BRAND_BASE || 'http://127.0.0.1:5229';
       await page.locator('.jyz-header button').filter({hasText:'AI创作'}).first().click();
       await page.locator(`.jyz-header a[href="${path}"]:visible`).first().click();
     };
-    await enter('/workspace');
+    await enter('/designer-plan');
     await settled(4);
     await enter('/canvas');
     await settled(5);

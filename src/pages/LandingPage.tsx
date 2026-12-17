@@ -6,7 +6,7 @@ import './LandingPage.css';
 
 const asset = (name: string) => `/reference-design/${name}.webp`;
 const fields = [
-  { label: 'AI 室内设计', title: '让家的想象，清晰可见。', description: '从一张户型图开始，结合喜欢的风格、材质与光线，探索属于你的空间方案。让想法有画面，让沟通更直观。', input: '户型图、空间照片与设计想法', output: '空间效果图与风格方案', use: '新家装修、旧房焕新与方案比选', image: 'hero-interior', thumbs: ['bedroom', 'bathroom'], route: '/workspace?source=floorplan', action: '从户型图开始' },
+  { label: 'AI 室内设计', title: '让家的想象，清晰可见。', description: '从一张户型图开始，结合喜欢的风格、材质与光线，探索属于你的空间方案。让想法有画面，让沟通更直观。', input: '户型图、空间照片与设计想法', output: '空间效果图与风格方案', use: '新家装修、旧房焕新与方案比选', image: 'hero-interior', thumbs: ['bedroom', 'bathroom'], route: '/designer-plan', action: '从户型图开始' },
   { label: '无限画布', title: '把灵感铺开，让方案生长。', description: '在一张自由画布里组织参考图片、空间方案与创作内容。并排查看不同方向，让每一次调整都有清晰的上下文。', input: '参考图片、设计素材与创作内容', output: '可编辑的画布与方案组织', use: '灵感整理、视觉探索与设计推敲', image: 'material-board', thumbs: ['hall', 'bedroom'], route: '/canvas', action: '进入无限画布' },
   { label: '风格灵感', title: '找到心动的生活底色。', description: '浏览风格模板，了解配色、材质与空间表达。将喜欢的设计作为参考，再回到自己的户型中继续创作。', input: '喜欢的风格与生活偏好', output: '风格参考、配色与材质灵感', use: '装修前期、风格探索与参考收集', image: 'bedroom', thumbs: ['bathroom', 'hero-interior'], route: '/inspiration', action: '探索风格灵感' },
 ];
@@ -230,7 +230,7 @@ export default function LandingPage() {
           </h1>
           <p className="ld-hero-description">让每一个家的想象，都有答案。</p>
           <p className="ld-hero-copy">从户型图到空间方案，从风格灵感到材质预算。<br />让 AI 陪你把理想的家，一步步变成看得见的设计。</p>
-          <div className="ld-hero-actions"><Link className="ld-button ld-button-primary" to="/workspace?source=floorplan">开始 AI 设计 <ArrowRight size={18} /></Link><Link className="ld-button ld-button-glass" to="/inspiration">浏览设计灵感</Link></div>
+          <div className="ld-hero-actions"><Link className="ld-button ld-button-primary" to="/designer-plan">开始 AI 设计 <ArrowRight size={18} /></Link><Link className="ld-button ld-button-glass" to="/inspiration">浏览设计灵感</Link></div>
           <div className="ld-hero-links"><Link to="/canvas">无限画布 <ArrowRight size={14} /></Link><span /><Link to="/projects">我的项目 <ArrowRight size={14} /></Link></div>
         </div>
         <div className="ld-hero-demo">
@@ -243,7 +243,7 @@ export default function LandingPage() {
     </section>
 
     <nav className="ld-launchpad ld-shell" aria-label="设计快捷入口">
-      {[{ icon: Sparkles, title: '户型图设计', detail: '从你的户型开始', route: '/workspace?source=floorplan' }, { icon: Box, title: '材料库', detail: '探索空间材质', route: '/materials' }, { icon: Layers3, title: '无限画布', detail: '自由组织设计灵感', route: '/canvas' }, { icon: FolderOpen, title: '我的项目', detail: '继续上次的设计', route: '/projects' }].map(({ icon: Icon, title, detail, route }) => <Link key={route} to={route}><Icon size={24} strokeWidth={1.5} /><div><strong>{title}</strong><span>{detail}</span></div><ArrowRight className="ld-launch-arrow" size={18} /></Link>)}
+      {[{ icon: Sparkles, title: '户型图设计', detail: '从你的户型开始', route: '/designer-plan' }, { icon: Box, title: '材料库', detail: '探索空间材质', route: '/materials' }, { icon: Layers3, title: '无限画布', detail: '自由组织设计灵感', route: '/canvas' }, { icon: FolderOpen, title: '我的项目', detail: '继续上次的设计', route: '/projects' }].map(({ icon: Icon, title, detail, route }) => <Link key={route} to={route}><Icon size={24} strokeWidth={1.5} /><div><strong>{title}</strong><span>{detail}</span></div><ArrowRight className="ld-launch-arrow" size={18} /></Link>)}
     </nav>
 
     <ModelEcosystem />
@@ -260,11 +260,11 @@ export default function LandingPage() {
 
     <section className="ld-section" aria-labelledby="ld-inspiration-title"><div className="ld-shell"><div className="ld-heading ld-heading-row"><div><p className="ld-eyebrow">FIND YOUR OWN STYLE</p><h2 id="ld-inspiration-title">不同风格，同样热爱生活</h2></div><Link className="ld-text-link" to="/inspiration">探索 {templates.length} 套风格模板 <ArrowRight size={17} /></Link></div><div className="ld-scene-grid">{templates.slice(0, 3).map((template, index) => <Link className="ld-scene-card" to="/inspiration" key={template.id}><img src={template.thumbnail || template.image} alt={template.title} loading="lazy" decoding="async" /><div className="ld-scene-copy"><span>0{index + 1} / STYLE INSPIRATION</span><h3>{template.style}</h3><p>{template.title}</p></div><span className="ld-scene-arrow"><ArrowRight size={20} /></span></Link>)}</div></div></section>
 
-    <section className="ld-section ld-dark" aria-labelledby="ld-compare-title"><div className="ld-shell"><div className="ld-heading ld-heading-row"><div><p className="ld-eyebrow">FROM PLAN TO POSSIBILITY</p><h2 id="ld-compare-title">让平面空间，拥有生活的质感</h2></div><p>从黑白户型到材质表达，<br />左右拖动，发现设计带来的变化。</p></div><Comparison /><div className="ld-compare-action"><Link className="ld-button ld-button-primary" to="/workspace?source=floorplan">试试我的户型图 <ArrowRight size={17} /></Link></div></div></section>
+    <section className="ld-section ld-dark" aria-labelledby="ld-compare-title"><div className="ld-shell"><div className="ld-heading ld-heading-row"><div><p className="ld-eyebrow">FROM PLAN TO POSSIBILITY</p><h2 id="ld-compare-title">让平面空间，拥有生活的质感</h2></div><p>从黑白户型到材质表达，<br />左右拖动，发现设计带来的变化。</p></div><Comparison /><div className="ld-compare-action"><Link className="ld-button ld-button-primary" to="/designer-plan">试试我的户型图 <ArrowRight size={17} /></Link></div></div></section>
 
     <section className="ld-section" aria-labelledby="ld-resources-title"><div className="ld-shell"><div className="ld-heading ld-heading-row"><div><p className="ld-eyebrow">DESIGN RESOURCES</p><h2 id="ld-resources-title">让好想法，更进一步</h2></div><div className="ld-resource-filters" role="group" aria-label="资源分类">{['全部', '案例', '材料', '预算'].map((filter) => <button type="button" aria-pressed={resourceFilter === filter} onClick={() => setResourceFilter(filter)} key={filter}>{filter}</button>)}</div></div><div className="ld-resource-grid">{resources.filter((item) => resourceFilter === '全部' || item.type === resourceFilter).map((item) => <Link className="ld-resource-card" to={item.route} key={item.type}><div className="ld-resource-image"><img src={asset(item.image)} alt={`${item.type}资源展示图`} loading="lazy" decoding="async" /></div><div className="ld-resource-copy"><span>{item.type} / EXPLORE</span><h3>{item.title}</h3><p>{item.description}</p><ArrowRight size={19} /></div></Link>)}</div></div></section>
 
-    <section className="ld-closing"><div className="ld-shell"><Box size={30} strokeWidth={1.2} /><div><p className="ld-eyebrow">DESIGN YOUR NEXT CHAPTER</p><h2>你的理想生活，从这里开始。</h2></div><Link className="ld-button ld-button-primary" to="/workspace?source=floorplan">开启我的设计 <ArrowRight size={18} /></Link></div></section>
+    <section className="ld-closing"><div className="ld-shell"><Box size={30} strokeWidth={1.2} /><div><p className="ld-eyebrow">DESIGN YOUR NEXT CHAPTER</p><h2>你的理想生活，从这里开始。</h2></div><Link className="ld-button ld-button-primary" to="/designer-plan">开启我的设计 <ArrowRight size={18} /></Link></div></section>
     <footer className="ld-footer ld-shell"><div><strong>云速佳 <span>AI 设计</span></strong><p>让 AI 成为更顺手的空间创作工具。</p></div><nav aria-label="页脚导航"><Link to="/projects">我的项目</Link><Link to="/inspiration">风格灵感</Link><Link to="/materials">材料库</Link><Link to="/budget">装修预算</Link></nav><a href="#landing-top" className="ld-back-top">返回顶部 ↑</a></footer>
   </div>;
 }
