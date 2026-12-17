@@ -1,10 +1,11 @@
+import { canvasFetch, databaseName } from "./hosted";
 import type { RoomFurnitureMatch } from "./room-furniture-matching";
 import localforage from "localforage";
 
 export type AppearanceRequest = { requirements: string; items: { id: string; name: string; shape: string }[] };
 export type AppearanceDraft = { id: string; name: string; description: string };
 
-const store = localforage.createInstance({ name: "infinite-canvas-demo", storeName: "room-appearance-drafts" });
+const store = localforage.createInstance({ name: databaseName, storeName: "room-appearance-drafts" });
 type SavedAppearance = AppearanceDraft & { shape: string };
 
 export async function deleteRoomAppearanceDrafts(projectId: string) {
@@ -27,7 +28,7 @@ export async function roomAppearanceDrafts(matches: RoomFurnitureMatch[], requir
     const pending = items.filter((item) => !drafts.some((d) => d.id === item.id));
     if (pending.length) {
         try {
-            const response = await fetch("/api/ai/room-furniture-appearance", { method: "POST", headers: { "Content-Type": "application/json" },
+            const response = await canvasFetch("/api/ai/room-furniture-appearance", { method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ requirements, items: pending } satisfies AppearanceRequest), signal });
             if (!response.ok) throw new Error();
             const data = await response.json() as { drafts: AppearanceDraft[] };

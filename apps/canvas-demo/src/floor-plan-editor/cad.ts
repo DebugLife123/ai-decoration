@@ -1,3 +1,4 @@
+import { canvasFetch } from "../hosted";
 import { DxfWriter, LWPolylineFlags, Units } from "@tarikjabiri/dxf";
 import { getDxfImageTransform } from "../dxf-floor-plan";
 import { dimensionDrawing, layoutDrawing } from "./drawing";
@@ -74,7 +75,7 @@ export async function requestDwgExport(model: ReturnType<typeof layoutDxf>, orig
     const lineweights = Object.fromEntries(draftingLayerIds.map((layer) => [
         draftingLayers[layer].cadName, Math.round(drafting.layers[layer].lineweight * 100),
     ]));
-    const result = await fetch("/api/cad/convert?to=dwg", {
+    const result = await canvasFetch("/api/cad/convert?to=dwg", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...model, original, lineweights, paper }), signal,
     });
     if (!result.ok) throw new Error(await result.text() || "DWG 导出失败。");

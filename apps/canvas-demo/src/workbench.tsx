@@ -1,3 +1,4 @@
+import { hosted, canvasHeaders } from "./hosted";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { flushSync } from "react-dom";
 import { App } from "antd";
@@ -29,9 +30,9 @@ import type { CanvasNodeData } from "@infinite-canvas/core/canvas/types/canvas";
 
 const EMPTY_SEARCH_PARAMS = new URLSearchParams();
 const ignoreNavigation = () => undefined;
-const imageGatewayUrl = import.meta.env.VITE_IMAGE_GATEWAY_URL as string | undefined;
+const imageGatewayUrl = hosted ? "/api/canvas-workbench" : import.meta.env.VITE_IMAGE_GATEWAY_URL as string | undefined;
 const configuredImageModel = import.meta.env.VITE_IMAGE_MODEL as string | undefined;
-const maskRefinementBase = import.meta.env.VITE_MASK_REFINEMENT_URL?.trim();
+const maskRefinementBase = !hosted && import.meta.env.VITE_MASK_REFINEMENT_URL?.trim();
 const maskRefinement = maskRefinementBase ? createCanvasHttpMaskRefinement({
     url: `${maskRefinementBase.replace(/\/$/, "")}/api/ai/refine-mask`,
 }) : undefined;
@@ -115,6 +116,9 @@ export default function CanvasDemoPage() {
     const furnitureCatalog = useMemo<CanvasFurnitureCatalog>(() => createLocalFurnitureCatalog(), []);
     const projects = useStore(adapter.projects, (state) => state.projects);
     const [projectId, setProjectId] = useState("");
+    useEffect(() => {
+        if (hosted && projectId) parent.postMessage({ type: 'ysj:canvas-project', projectId }, location.origin);
+    }, [projectId]);
     const activeProject = projects.find((project) => project.id === projectId);
     const [cadProjects, setCadProjects] = useState<string[]>([]);
     const [visibleCadProject, setVisibleCadProject] = useState<string>();
@@ -162,15 +166,15 @@ export default function CanvasDemoPage() {
         if (!imageGatewayUrl) { setImageGatewayReady(false); setImageGatewayCapabilities([]); setImageGatewayStatus("未配置本机生图网关地址"); return false; }
         setImageGatewayReady(false);
         setImageGatewayCapabilities([]);
-        setImageGatewayStatus("正在检查本机生图网关…");
+        setImageGatewayStatus("正在检查生图网关…");
         try {
-            const response = await fetch(`${imageGatewayUrl.replace(/\/$/, "")}/health`, { signal });
+            const response = await fetch(`${imageGatewayUrl.replace(/\/$/, "")}/health`, { signal, headers: canvasHeaders() });
             const status = await response.json() as { ready?: boolean; model?: string; capabilities?: string[] };
             const ready = response.ok && status.ready === true;
             setImageGatewayReady(ready);
             const capabilities = Array.isArray(status.capabilities) ? status.capabilities.filter((value): value is string => typeof value === "string") : [];
             setImageGatewayCapabilities(capabilities);
-            setImageGatewayStatus(ready ? `本机网关可访问，已配置 ${status.model || "图片模型"}${capabilities.includes("image-complexity") ? "" : "；网关版本较旧，复杂度参数不可用"}`
+            setImageGatewayStatus(hosted && ready ? "云速佳生图服务已配置" : ready ? `生图网关可访问，已配置 ${status.model || "图片模型"}${capabilities.includes("image-complexity") ? "" : "；网关版本较旧，复杂度参数不可用"}`
                 : "已连接网关，但服务端模型配置不完整");
             return ready;
         } catch {
@@ -364,8 +368,9 @@ export default function CanvasDemoPage() {
     const taskExecution = adapter.hostAdapters.taskExecution;
     const colorTheme = useThemeStore((state) => state.theme);
     const imageGeneration = useMemo(() => imageGatewayUrl ? createCanvasHttpImageGeneration({
-        generateUrl: `${imageGatewayUrl.replace(/\/$/, "")}/api/ai/generate`,
-        editUrl: `${imageGatewayUrl.replace(/\/$/, "")}/api/ai/edit-room-image`,
+        generateUrl: `${imageGatewayUrl.replace(/\/$/, "")}/${hosted ? "ai" : "api/ai"}/generate`,
+        editUrl: `${imageGatewayUrl.replace(/\/$/, "")}/${hosted ? "ai" : "api/ai"}/edit-room-image`,
+        headers: canvasHeaders,
         buildBody: (request) => ({
             ...(request.requestId ? { requestId: request.requestId } : {}),
             model: request.settings.model,
@@ -390,6 +395,7 @@ export default function CanvasDemoPage() {
     }), [imageModel]);
     const host = useMemo<CanvasHost>(() => ({
         ...adapter.hostAdapters,
+        imageExecution: hosted ? "direct" : undefined,
         taskExecution: imageGatewayUrl ? undefined : taskExecution,
         colorTheme,
         setColorTheme: (theme) => useThemeStore.getState().setTheme(theme),
@@ -652,6 +658,7 @@ export default function CanvasDemoPage() {
         onTabChange: setRightTab,
         onTaskChange: selectTask,
         onQueryTask: (taskId) => void queryTask(taskId),
+        headerExtra: hosted ? <button type="button" onClick={() => parent.postMessage({ type: 'ysj:canvas-exit' }, location.origin)}>退出画布</button> : undefined,
         showOverview: false,
         historyOnly: true,
 

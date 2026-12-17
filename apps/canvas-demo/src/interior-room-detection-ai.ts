@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import type { InteriorRoomFurniturePlan } from "./interior-workflow-persistence";
 import { pointInPlanPolygon } from "./floor-plan-editor/layout";
 import { roomOutlineOverlap } from "./plan-polygon-overlap";
@@ -34,7 +35,7 @@ export function matchDetectedRoom<T extends { name: string; points?: RoomPoint[]
 }
 
 export async function detectInteriorRooms(input: InteriorRoomDetectionRequest, signal: AbortSignal) {
-    const response = await fetch("/api/ai/detect-rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal }).catch((cause: unknown) => {
+    const response = await canvasFetch("/api/ai/detect-rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal }).catch((cause: unknown) => {
         signal.throwIfAborted();
         throw new Error("浏览器未收到户型识别网关的响应。", { cause });
     });

@@ -1,3 +1,4 @@
+import { databaseName } from "./hosted";
 import localforage from "localforage";
 import type { ImageCropRect } from "@infinite-canvas/core/canvas/lib/canvas-image-data";
 import type { DxfFloorPlan } from "./dxf-floor-plan";
@@ -114,8 +115,8 @@ export type InteriorWorkflowState = InteriorWorkingState & {
 export type CadPlanWorkspace = Pick<InteriorWorkingState, "floorPlanId" | "rooms" | "activeRoomId" | "wholeHomeLayoutScan" | "birdseyeAssetId" | "wholeHomeAssetId">
     & { appliedCadRoomScanId?: string };
 
-const store = localforage.createInstance({ name: "infinite-canvas-demo", storeName: "interior-workflows" });
-const assistantStore = localforage.createInstance({ name: "infinite-canvas-demo", storeName: "interior-assistant" });
+const store = localforage.createInstance({ name: databaseName, storeName: "interior-workflows" });
+const assistantStore = localforage.createInstance({ name: databaseName, storeName: "interior-assistant" });
 export type InteriorAssistantSession = {
     messages: InteriorAssistantMessage[];
     continuation?: { question: string; results: InteriorAssistantToolResult[]; floorPlanId: string };

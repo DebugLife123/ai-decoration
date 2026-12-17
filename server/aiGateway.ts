@@ -1,3 +1,4 @@
+import { hostedCanvasGateway } from './hostedCanvas.ts';
 import { designerPlanApi, readPrompt, sheetFrom } from './designerPlan.ts';
 import { describeReviewReferences } from '../src/features/designQuality/reviewReferences.ts';
 import { roomReferences } from './roomReferences.ts';
@@ -820,6 +821,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
   };
   const install = (server: { middlewares: { use: (path: string, handler: (...args: any[]) => void) => void } }) => {
     const safe = (fn: typeof gatewayMiddleware) => (req: IncomingMessage, res: ServerResponse, next: () => void) => { void fn(req, res, next).catch(() => { if (!res.headersSent) sendJson(res, 503, { error: '服务暂不可用，请稍后重试。' }); }); };
+    server.middlewares.use('/api/canvas-workbench', hostedCanvasGateway(env, config));
     server.middlewares.use('/api/ai/generate', safe(gatewayMiddleware));
     server.middlewares.use('/api/ai/generation-jobs', safe(jobMiddleware));
     server.middlewares.use('/api/ai/edit-room-image', safe(roomEditMiddleware));

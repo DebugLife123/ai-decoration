@@ -1,3 +1,4 @@
+import { databaseName } from "./hosted";
 import { nanoid } from "nanoid";
 import { cadFloorPlanTransform, type CadFloorPlanRegistration } from "./cad-floor-plan-registration";
 import { cadRoomLinkSources, type CadRoomLink } from "./cad-room-links";
@@ -64,7 +65,7 @@ export function activeProjectCadPlanVariant(drawing: ProjectCadDrawing | undefin
 }
 
 const storeName = "drawings";
-const changeChannel = "infinite-canvas-demo-cad-changed";
+const changeChannel = databaseName + "-cad-changed";
 type StoredDrawing = ProjectCadDrawing | { deleted: true };
 
 export function subscribeToProjectCadDrawing(projectId: string, refresh: () => void) {
@@ -76,7 +77,7 @@ export function subscribeToProjectCadDrawing(projectId: string, refresh: () => v
 
 async function withDrawingStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, complete: (value: T) => void, fail: (error: Error) => void) => void) {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("infinite-canvas-demo-cad", 1);
+        const request = indexedDB.open(databaseName + "-cad", 1);
         request.onupgradeneeded = () => request.result.createObjectStore(storeName);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);

@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import type { InteriorDesignDocument } from "./interior-document";
 
 type Context = {
@@ -11,7 +12,7 @@ type Context = {
 };
 
 export async function generateInteriorDocument(context: Context, signal: AbortSignal): Promise<InteriorDesignDocument> {
-    const response = await fetch("/api/ai/design-document", {
+    const response = await canvasFetch("/api/ai/design-document", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(context),

@@ -1,3 +1,5 @@
+import { canvasFetch } from "./hosted";
+import { nanoid } from "nanoid";
 import { MlCadViewer, i18n } from "@mlightcad/cad-editor";
 import { AcApDocManager, AcEdOpenMode, AcEdPromptPointOptions, AcEdPromptStatus, isModelSpaceDatabase, type AcApDocument } from "@mlightcad/cad-simple-viewer";
 import { AcDbBlockReference, AcDbDatabaseConverterManager, AcDbFileType, AcDbNativeDxfConverter, AcGeBox2d, type AcDbDatabase, type AcDbDatabaseConverterReadOptions } from "@mlightcad/data-model";
@@ -439,7 +441,7 @@ const app = createApp({
                     const crop = doc === savedDocument ? drawing?.floorPlanCrop : undefined;
                     const floorPlanCrop = crop && { ...crop, sourceHandles: cadFloorPlanSourceHandles(doc.database, crop.points, crop.sourceLayers) };
                     phase = "解析房间范围、图块和家具";
-                    const result = await scanCadRooms({ name, dxf, registration, revision: crypto.randomUUID(), roomLinks: links, floorPlanCrop },
+                    const result = await scanCadRooms({ name, dxf, registration, revision: nanoid(), roomLinks: links, floorPlanCrop },
                         useVision && !roomId ? floorPlan : undefined, roomsFromCadScan(workflow.rooms, floorPlanId, previous), links ?? [], signal,
                         (progress) => { lastRecognitionProgress = progress; roomScanProgress.value = progress; }, prior,
                         roomId ? { roomId, recognizeFurniture: useVision } : undefined);
@@ -823,7 +825,7 @@ const app = createApp({
             const previous = currentRoomScan(doc, context.registration);
             const location: RoomLocation = { origin: "manual", floorPlanId: context.registration.floorPlanId, points };
             const rooms = (previous?.rooms ?? []).filter(({ id }) => id !== room.id);
-            const draft = { ...previous, id: crypto.randomUUID(), rooms: [...rooms, {
+            const draft = { ...previous, id: nanoid(), rooms: [...rooms, {
                 id: room.id, name: room.name, type: room.type, location, labelPoint: room.labelPoint,
             }] };
             roomScans.set(doc, { registration: context.registration, scan: draft });
@@ -839,7 +841,7 @@ const app = createApp({
 
         async function downloadDwg() {
             const { name, dxf } = serializeDrawing();
-            const response = await fetch("/api/cad/convert?to=dwg", {
+            const response = await canvasFetch("/api/cad/convert?to=dwg", {
                 method: "POST", headers: { "Content-Type": "application/dxf" },
                 body: dxf,
             });

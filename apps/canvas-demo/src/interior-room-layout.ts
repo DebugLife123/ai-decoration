@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import type { InteriorRoomFurniturePlan, InteriorWorkflowRoom } from "./interior-workflow-persistence";
 import { isRoomCameraValid, isRoomLocationValid, roomLocationBounds, type RoomCamera, type RoomLayoutEdgeSample, type RoomPoint } from "./room-location";
 import { cornerCabinetAnchor, footprintCenter, footprintFront, furnitureSymbolKind, withFurnitureFront } from "./furniture-footprint";
@@ -541,7 +542,7 @@ export function roomDesignPromptDraft(room: InteriorWorkflowRoom) {
 export class InteriorRoomLayoutTimeout extends Error {}
 
 export async function analyzeInteriorRoomLayout(input: InteriorRoomLayoutRequest, signal: AbortSignal) {
-    const response = await fetch("/api/ai/analyze-room-layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal });
+    const response = await canvasFetch("/api/ai/analyze-room-layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal });
     if (response.status === 404) throw new Error("房间家具与机位分析接口未加载，请重启画布模块的 Demo 服务后重试；本次未开始生图。");
     const requestId = response.headers.get("X-Request-Id");
     const requestNote = requestId ? `（请求编号 ${requestId}）` : "";

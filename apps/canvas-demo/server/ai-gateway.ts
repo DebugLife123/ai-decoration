@@ -58,6 +58,12 @@ export function upstreamErrorMessage(status: number) {
 }
 
 export async function callAiChat(config: AiGatewayConfig, body: Record<string, unknown>, signal?: AbortSignal, reportAttempt?: (attempt: AiChatAttempt) => void) {
+    // Never ask the upstream vision provider to fetch client-controlled remote URLs.
+    for (const message of Array.isArray(body.messages) ? body.messages : []) {
+        for (const part of Array.isArray(message?.content) ? message.content : []) {
+            if (part?.type === "image_url" && (typeof part.image_url?.url !== "string" || !/^data:image\/(png|jpeg|webp);base64,/i.test(part.image_url.url))) throw new Error("请上传有效的本地图片");
+        }
+    }
     const timeoutMs = config.timeoutMs || DEFAULT_TIMEOUT_MS;
     const maxAttempts = config.maxAttempts ?? 2;
     const requestBody = JSON.stringify(config.thinking ? {

@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import type { IDxf, IInsertEntity } from "dxf-parser";
 import { cadFloorPlanTransform, type CadFloorPlanRegistration } from "./cad-floor-plan-registration";
 import { cadBlockLocalFront, cadPlacedFurniture } from "./cad-room-furniture";
@@ -167,7 +168,7 @@ export async function recognizeCadRoomFurniture(
         roomName: room.name, roomType: room.type, imageDataUrl: canvas.toDataURL("image/png"), boundary: polygon.map(pixel), entities: entries,
     };
     signal.throwIfAborted();
-    const response = await fetch("/api/ai/recognize-cad-room-furniture", {
+    const response = await canvasFetch("/api/ai/recognize-cad-room-furniture", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal,
     });
     if (response.status === 404) throw new Error("CAD 家具识别接口尚未加载，请重启 Canvas Demo 服务。");

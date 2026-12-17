@@ -1,8 +1,9 @@
+import { databaseName } from "./hosted";
 import localforage from "localforage";
 
 export type ProjectAssetTags = Record<string, string[]>;
 
-const store = localforage.createInstance({ name: "infinite-canvas-demo", storeName: "project-asset-tags" });
+const store = localforage.createInstance({ name: databaseName, storeName: "project-asset-tags" });
 const writes = new Map<string, Promise<unknown>>();
 
 export function loadProjectAssetTags(projectId: string) {

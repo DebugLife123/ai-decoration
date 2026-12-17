@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import type { CanvasAgentOp } from "@infinite-canvas/core";
 import type { InteriorRoomFurniturePlan } from "./interior-workflow-persistence";
 import type { RoomCamera } from "./room-location";
@@ -55,7 +56,7 @@ export type InteriorAssistantRequest = {
 };
 
 export async function generateInteriorDesignAdvice(request: InteriorAssistantRequest, signal: AbortSignal): Promise<InteriorAssistantResponse> {
-    const response = await fetch("/api/ai/design-assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request), signal });
+    const response = await canvasFetch("/api/ai/design-assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request), signal });
     const result = await response.json() as Partial<InteriorAssistantResponse> & { error?: string };
     if (!response.ok) throw new Error(result.error || "方案设计助手请求失败，请重试。");
     if (typeof result.text !== "string" || !result.text.trim()) throw new Error("AI 没有返回有效建议，请重试。");

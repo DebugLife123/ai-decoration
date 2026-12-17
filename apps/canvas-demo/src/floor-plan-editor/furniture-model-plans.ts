@@ -1,10 +1,11 @@
+import { databaseName } from "../hosted";
 import localforage from "localforage";
 import type { PlanFurniture } from "./layout";
 
 type ModelPlan = Pick<PlanFurniture, "symbol" | "widthMm" | "depthMm" | "insertionPoint">
     & { cadPaths: NonNullable<PlanFurniture["cadPaths"]> };
 
-const store = localforage.createInstance({ name: "infinite-canvas-demo", storeName: "furniture-model-plans" });
+const store = localforage.createInstance({ name: databaseName, storeName: "furniture-model-plans" });
 
 export function readFurnitureModelPlan(catalogId: string) {
     return store.getItem<ModelPlan>(catalogId);

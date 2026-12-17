@@ -1,3 +1,4 @@
+import { databaseName } from "./hosted";
 import localforage from "localforage";
 import type { InteriorCandidate, InteriorRefinementTarget } from "./interior-candidates";
 import { readInteriorResultImage } from "./interior-result-image";
@@ -18,7 +19,7 @@ export type PendingInteriorResult = {
     image?: Blob;
 };
 
-const store = localforage.createInstance({ name: "infinite-canvas-demo", storeName: "interior-generation-results" });
+const store = localforage.createInstance({ name: databaseName, storeName: "interior-generation-results" });
 const projectPrefix = (projectId: string) => `${projectId}/`;
 
 function pendingResultKeys(projectId: string) {

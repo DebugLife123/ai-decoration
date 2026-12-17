@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import type { InteriorRoomFurniturePlan } from "./interior-workflow-persistence";
 
 export type RoomFurnitureMatch = Omit<InteriorRoomFurniturePlan, "reference"> & {
@@ -103,7 +104,7 @@ export function parseFurnitureMatches(value: unknown, request: FurnitureMatchReq
 }
 
 export async function requestFurnitureMatches(input: FurnitureMatchRequest, signal: AbortSignal) {
-    const response = await fetch("/api/ai/match-room-furniture", {
+    const response = await canvasFetch("/api/ai/match-room-furniture", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal,
     }).catch(() => {
         signal.throwIfAborted();

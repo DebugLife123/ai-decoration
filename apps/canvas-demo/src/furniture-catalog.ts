@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import type { CanvasFurnitureCatalog, CanvasFurnitureCatalogItem } from "@infinite-canvas/core/furniture-catalog";
 import { furnitureGroup } from "@infinite-canvas/core/furniture-catalog";
 export { FURNITURE_SEARCH_RESULT_LIMIT, furnitureCategory, furnitureDimensions, furnitureGroupLabels, furnitureGroups, furnitureImageUrl, searchFurnitureCatalog } from "@infinite-canvas/core/furniture-catalog";
@@ -57,7 +58,7 @@ export function createLocalFurnitureCatalog(): CanvasFurnitureCatalog {
         async list(signal) {
             signal?.throwIfAborted();
             if (items) return items;
-            pending ||= fetch("/api/furniture/catalog").then(async (response) => {
+            pending ||= canvasFetch("/api/furniture/catalog").then(async (response) => {
                 const result = await response.json() as { items?: LocalFurnitureIndexItem[]; error?: string };
                 if (!response.ok || !Array.isArray(result.items)) throw new Error(result.error || "家具素材库暂时不可用。");
                 return result.items.map(fromLocalIndex);

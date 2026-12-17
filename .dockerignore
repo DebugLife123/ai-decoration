@@ -5,3 +5,7 @@ dist
 .env.*
 !.env.example
 npm-debug.log*
+**/node_modules
+**/dist
+var/canvas-build
+public/canvas-workbench

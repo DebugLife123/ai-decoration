@@ -1,3 +1,4 @@
+import { canvasFetch } from "./hosted";
 import polygonClipping, { type MultiPolygon, type Polygon } from "polygon-clipping";
 import { toPolygon, ringArea, intersectionArea } from "./plan-polygon-overlap";
 export { roomOutlineOverlap } from "./plan-polygon-overlap";
@@ -141,7 +142,7 @@ function isGenericRoomName(name: string) {
 }
 
 async function requestReview(input: { targets: RoomOutlineReviewTarget[] } | { gaps: RoomGapReviewTarget[] }, signal: AbortSignal) {
-    const response = await fetch("/api/ai/refine-room-outlines", {
+    const response = await canvasFetch("/api/ai/refine-room-outlines", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal,
     });
     if (response.ok) return await response.json() as RoomReviewResult;
