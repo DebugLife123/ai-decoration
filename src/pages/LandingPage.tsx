@@ -265,6 +265,11 @@ export default function LandingPage() {
     <section className="ld-section" aria-labelledby="ld-resources-title"><div className="ld-shell"><div className="ld-heading ld-heading-row"><div><p className="ld-eyebrow">DESIGN RESOURCES</p><h2 id="ld-resources-title">让好想法，更进一步</h2></div><div className="ld-resource-filters" role="group" aria-label="资源分类">{['全部', '案例', '材料', '预算'].map((filter) => <button type="button" aria-pressed={resourceFilter === filter} onClick={() => setResourceFilter(filter)} key={filter}>{filter}</button>)}</div></div><div className="ld-resource-grid">{resources.filter((item) => resourceFilter === '全部' || item.type === resourceFilter).map((item) => <Link className="ld-resource-card" to={item.route} key={item.type}><div className="ld-resource-image"><img src={asset(item.image)} alt={`${item.type}资源展示图`} loading="lazy" decoding="async" /></div><div className="ld-resource-copy"><span>{item.type} / EXPLORE</span><h3>{item.title}</h3><p>{item.description}</p><ArrowRight size={19} /></div></Link>)}</div></div></section>
 
     <section className="ld-closing"><div className="ld-shell"><Box size={30} strokeWidth={1.2} /><div><p className="ld-eyebrow">DESIGN YOUR NEXT CHAPTER</p><h2>你的理想生活，从这里开始。</h2></div><Link className="ld-button ld-button-primary" to="/designer-plan">开启我的设计 <ArrowRight size={18} /></Link></div></section>
-    <footer className="ld-footer ld-shell"><div><strong>云速佳 <span>AI 设计</span></strong><p>让 AI 成为更顺手的空间创作工具。</p></div><nav aria-label="页脚导航"><Link to="/projects">我的项目</Link><Link to="/inspiration">风格灵感</Link><Link to="/materials">材料库</Link><Link to="/budget">装修预算</Link></nav><a href="#landing-top" className="ld-back-top">返回顶部 ↑</a></footer>
+    <footer className="ld-footer ld-shell"><div><strong>云速佳 <span>AI 设计</span></strong><p>让 AI 成为更顺手的空间创作工具。</p></div><nav aria-label="页脚导航"><Link to="/projects">我的项目</Link><Link to="/inspiration">风格灵感</Link><Link to="/materials">材料库</Link><Link to="/budget">装修预算</Link></nav><a href="#landing-top" className="ld-back-top">返回顶部 ↑</a>
+      <div className="ld-footer-legal">
+        <span>湖南省易装盟匠信息科技有限公司</span>
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">湘ICP备2026061493号-1</a>
+      </div>
+    </footer>
   </div>;
 }
