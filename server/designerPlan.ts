@@ -12,7 +12,7 @@ import { databaseCredits, CREDIT_COSTS } from './databaseCredits.ts';
 import { designerRoomNames } from '../src/features/designerPlan/spaces.ts';
 
 type Vision = (prompt: string, images: string[]) => Promise<string>;
-type Render = (prompt: string, images: string[]) => Promise<string>;
+type Render = (prompt: string, images: string[], stage: 'designer-bird-image' | 'designer-room-image') => Promise<string>;
 type User = { userId: string; displayName: string };
 type RecordState = DesignerProject & {
   styleNote: string;
@@ -420,6 +420,7 @@ export function designerPlanApi(
                     : `${prompt}\n从局部参考全新构图，不复用错图。前次偏差：${repair}`
                   : prompt,
                 repair && last ? (room ? [...renderRefs, last] : [last, ...renderRefs]) : renderRefs,
+                room ? 'designer-room-image' : 'designer-bird-image',
               );
               if (!pic.test(result)) throw err('服务未返回内嵌图片，未采用外部图片地址。');
               return result;

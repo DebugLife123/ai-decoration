@@ -20,7 +20,7 @@ function insufficient(res: ServerResponse, result: { required: number; balance: 
   return sendJson(res, 402, { error: `积分不足：本次需要 ${result.required} 积分，当前余额 ${result.balance}。请联系管理员核对余额。`, code: 'INSUFFICIENT_CREDITS', required: result.required, balance: result.balance });
 }
 
-export type GatewayConfig = { baseUrl: string; apiKey: string; imageApiKey?: string; visionModel: string; imageModel: string; analysisTimeoutMs?: number; visionFallbackModels?: string[]; analysisTotalTimeoutMs?: number; reviewTimeoutMs?: number; imageTimeoutMs?: number };
+export type GatewayConfig = { baseUrl: string; apiKey: string; imageApiKey?: string; visionModel: string; imageModel: string; analysisTimeoutMs?: number; visionFallbackModels?: string[]; analysisTotalTimeoutMs?: number; reviewTimeoutMs?: number; imageTimeoutMs?: number; birdImageTimeoutMs?: number };
 type RoomBounds = { x: number; y: number; width: number; height: number };
 type RoomEvidence = { type: string; detail: string };
 type IdentifiedRoom = { id?: string; name: string; description: string; suggestedName?: string; confidence?: number | null; status?: 'confirmed' | 'identified' | 'unknown'; evidence?: RoomEvidence[]; adjacentTo?: string[]; bounds?: RoomBounds | null };
@@ -65,6 +65,7 @@ function baseUrl(value: string) { return value.replace(/\/+$/, '').replace(/\/v1
 const DEFAULT_ANALYSIS_TIMEOUT_MS = 120_000;
 const DEFAULT_REVIEW_TIMEOUT_MS = 90_000;
 const DEFAULT_IMAGE_TIMEOUT_MS = 180_000;
+const DEFAULT_BIRD_IMAGE_TIMEOUT_MS = 360_000;
 function imageByteLength(image: string) {
   const comma = image.indexOf(',');
   return comma >= 0 ? Math.floor((image.length - comma - 1) * 0.75) : 0;
@@ -133,7 +134,8 @@ export class InvalidAnalysisError extends Error {}
 
 export async function callApi(config: GatewayConfig, path: string, init: RequestInit, context: AiCallContext = {}) {
   const isImageRequest = path.startsWith('/images/');
-  const timeoutMs = isImageRequest
+  const isDesignerBird = isImageRequest && context.stage === 'designer-bird-image';
+  const timeoutMs = isDesignerBird ? config.birdImageTimeoutMs || DEFAULT_BIRD_IMAGE_TIMEOUT_MS : isImageRequest
     ? config.imageTimeoutMs || DEFAULT_IMAGE_TIMEOUT_MS
     : context.stage === 'room-review'
       ? config.reviewTimeoutMs || DEFAULT_REVIEW_TIMEOUT_MS
@@ -150,13 +152,15 @@ export async function callApi(config: GatewayConfig, path: string, init: Request
     let status: number | undefined;
     let upstreamRequestId: string | undefined;
     let responseReceived = false;
+    let headersMs: number | undefined;
     try {
       const apiKey = isImageRequest ? config.imageApiKey || config.apiKey : config.apiKey;
       const response = await fetchAiUpstream(`${baseUrl(config.baseUrl)}/v1${path}`, {
         ...init,
         signal: controller.signal,
         headers: { Authorization: `Bearer ${apiKey}`, ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...init.headers },
-      });
+      }, isDesignerBird);
+      headersMs = Date.now() - attemptStartedAt;
       responseReceived = true;
       status = response.status;
       upstreamRequestId = response.headers.get('x-request-id') || response.headers.get('request-id') || undefined;
@@ -167,18 +171,18 @@ export async function callApi(config: GatewayConfig, path: string, init: Request
       const raw = await response.text();
       let payload: any;
       try { payload = raw ? JSON.parse(raw) : {}; } catch { payload = { raw }; }
-      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: 'success' });
+      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, timeoutMs, headersMs, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: 'success' });
       return payload;
     } catch (error) {
       lastError = error;
       const retryableStatus = !isImageRequest && error instanceof UpstreamError && [408, 429, 502, 503, 504, 524].includes(error.status);
       const retryableNetwork = !responseReceived && !(error instanceof UpstreamError) && !(error instanceof Error && error.name === 'AbortError');
       if (attempt < maxAttempts && (retryableStatus || retryableNetwork)) {
-        logAiEvent({ event: 'upstream_retry', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: retryableNetwork ? networkErrorCode(error) : undefined, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, reason: retryableStatus ? `http_${error instanceof UpstreamError ? error.status : 'error'}` : 'network_error' });
+        logAiEvent({ event: 'upstream_retry', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: retryableNetwork ? networkErrorCode(error) : undefined, timeoutMs, headersMs, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, reason: retryableStatus ? `http_${error instanceof UpstreamError ? error.status : 'error'}` : 'network_error' });
         await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
         continue;
       }
-      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: !responseReceived ? networkErrorCode(error) : undefined, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: error instanceof Error && error.name === 'AbortError' ? 'local_timeout' : 'failure' });
+      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: !responseReceived ? networkErrorCode(error) : undefined, timeoutMs, headersMs, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: error instanceof Error && error.name === 'AbortError' ? 'local_timeout' : 'failure' });
       if (error instanceof Error && error.name === 'AbortError') throw new AiDeadlineError(`${context.stage === 'room-review' ? '效果图复核' : isImageRequest ? '图片生成' : 'AI 分析'}请求超过 ${timeoutMs / 1000} 秒，本次步骤未完成。`);
       if (error instanceof UpstreamError) throw error;
       throw Object.assign(new AiConnectionError(`上游接口连接失败：${error instanceof Error ? error.message : '未知网络错误'}`), { code: networkErrorCode(error) });
@@ -580,6 +584,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     analysisTotalTimeoutMs: timeoutValue('AI_ANALYSIS_TOTAL_TIMEOUT_MS', 300_000),
     analysisTimeoutMs: timeoutValue('AI_ANALYSIS_TIMEOUT_MS', DEFAULT_ANALYSIS_TIMEOUT_MS),
     reviewTimeoutMs: timeoutValue('AI_REVIEW_TIMEOUT_MS', DEFAULT_REVIEW_TIMEOUT_MS),
+    birdImageTimeoutMs: timeoutValue('AI_DESIGNER_BIRD_TIMEOUT_MS', DEFAULT_BIRD_IMAGE_TIMEOUT_MS),
     imageTimeoutMs: timeoutValue('AI_IMAGE_TIMEOUT_MS', DEFAULT_IMAGE_TIMEOUT_MS),
   };
   const designer = designerPlanApi(env, async (prompt, images) => {
@@ -590,7 +595,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
       catch(e){failure=e;if(!(e instanceof UpstreamError && [403,404].includes(e.status))) throw e;}
     }
     throw failure;
-  }, async(prompt,images)=>(await edit(config,images,prompt,{operation:'designer-plan',maxAttempts:1})).imageUrl, (image) => readDesignerSheet(config, image));
+  }, async(prompt,images,stage)=>(await edit(config,images,prompt,{operation:'designer-plan',stage,maxAttempts:1})).imageUrl, (image) => readDesignerSheet(config, image));
   const jobs = new Map<string, GenerationJob>();
   // Inputs are retained only while a partial job can be retried. Never return them from a status endpoint.
   const retryInputs = new Map<string, GenerateRequest>();

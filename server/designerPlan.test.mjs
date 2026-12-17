@@ -169,9 +169,9 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       };
       const source = await png('white'),
         replacement = await png('red');
-      const render = async (prompt, images) => {
+      const render = async (prompt, images, stage) => {
         if (renders.length === 1) timeoutOnce('render-repair');
-        renders.push({ prompt, images });
+        renders.push({ prompt, images, stage });
         versions.push(await png({ r: 20 * renders.length, g: 50, b: 60 }));
         return versions.at(-1);
       };
@@ -232,6 +232,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         await retry('bird', 0);
       }
       const manual = await waitFor('decision');
+      assert.ok(renders.length && renders.every(r => r.stage === 'designer-bird-image'));
       if (mode === 'incomplete') {
         assert.equal(manual.candidates.length, 1);
         const [bird] = manual.candidates;
@@ -255,6 +256,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         const done = await waitFor('done');
         assert.equal(done.approved, adopted);
         assert.equal(renders.length, 2);
+        assert.equal(renders[1].stage, 'designer-room-image');
         assert.deepEqual(renders[1].images, [
           await cropReference(source, shot.cadBox),
           await cropReference(replacement, shot.birdBox),
