@@ -575,7 +575,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
   };
   const config: GatewayConfig = {
     baseUrl: env.AI_BASE_URL || 'https://codex2api.com', apiKey: env.CODEX2API_API_KEY || env.AI_API_KEY || '', imageApiKey: env.AI_IMAGE_API_KEY,
-    visionModel: env.AI_VISION_MODEL || env.AI_MODEL || 'gpt-6.1-sol', imageModel: env.AI_IMAGE_MODEL || env.IMAGE_MODEL || 'gpt-image-1',
+    visionModel: env.AI_VISION_MODEL || env.AI_MODEL || 'gpt-6.3-astra', imageModel: env.AI_IMAGE_MODEL || env.IMAGE_MODEL || 'gpt-image-1',
     visionFallbackModels: (env.AI_VISION_FALLBACK_MODELS || '').split(',').map(model => model.trim()).filter(Boolean),
     analysisTotalTimeoutMs: timeoutValue('AI_ANALYSIS_TOTAL_TIMEOUT_MS', 300_000),
     analysisTimeoutMs: timeoutValue('AI_ANALYSIS_TIMEOUT_MS', DEFAULT_ANALYSIS_TIMEOUT_MS),

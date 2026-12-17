@@ -26,7 +26,7 @@ export default defineConfig(() => {
     baseUrl: loadedEnv.AI_BASE_URL || 'https://codex2api.com',
     apiKey: loadedEnv.CODEX2API_API_KEY || loadedEnv.AI_API_KEY || '',
     imageApiKey: loadedEnv.AI_IMAGE_API_KEY,
-    visionModel: loadedEnv.AI_VISION_MODEL || loadedEnv.AI_MODEL || 'gpt-6.1-sol',
+    visionModel: loadedEnv.AI_VISION_MODEL || loadedEnv.AI_MODEL || 'gpt-6.3-astra',
     imageModel: loadedEnv.AI_IMAGE_MODEL || loadedEnv.IMAGE_MODEL || 'gpt-image-1',
     visionFallbackModels: (loadedEnv.AI_VISION_FALLBACK_MODELS || '').split(',').map(model => model.trim()).filter(Boolean),
     analysisTotalTimeoutMs: configuredTimeout('AI_ANALYSIS_TOTAL_TIMEOUT_MS', 300000),
