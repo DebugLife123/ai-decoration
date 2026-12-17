@@ -7,7 +7,7 @@ COPY packages/canvas ./packages/canvas
 RUN npm ci
 
 COPY . .
-RUN npm run build
+RUN NODE_OPTIONS=--max-old-space-size=8192 npm run build
 
 RUN chown -R node:node /app
 USER node
