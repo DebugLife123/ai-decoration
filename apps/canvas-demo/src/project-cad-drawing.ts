@@ -65,6 +65,7 @@ export function activeProjectCadPlanVariant(drawing: ProjectCadDrawing | undefin
 
 const storeName = "drawings";
 const changeChannel = "infinite-canvas-demo-cad-changed";
+type StoredDrawing = ProjectCadDrawing | { deleted: true };
 
 export function subscribeToProjectCadDrawing(projectId: string, refresh: () => void) {
     if (typeof BroadcastChannel === "undefined") return () => {};
@@ -100,7 +101,18 @@ async function withDrawingStore<T>(mode: IDBTransactionMode, run: (store: IDBObj
 export function loadProjectCadDrawing(projectId: string) {
     return withDrawingStore<ProjectCadDrawing | undefined>("readonly", (store, complete) => {
         const request = store.get(projectId);
-        request.onsuccess = () => complete(request.result);
+        request.onsuccess = () => {
+            const drawing = request.result as StoredDrawing | undefined;
+            complete(drawing && !("deleted" in drawing) ? drawing : undefined);
+        };
+    });
+}
+
+export function deleteProjectCadDrawing(projectId: string) {
+    return withDrawingStore<void>("readwrite", (store, complete) => {
+        // Keep a marker so a CAD tab already saving its first drawing cannot recreate it.
+        store.put({ deleted: true }, projectId);
+        complete();
     });
 }
 
@@ -109,7 +121,11 @@ export async function saveProjectCadDrawing(projectId: string, drawing: Omit<Pro
     await withDrawingStore<ProjectCadDrawing>("readwrite", (store, complete, fail) => {
         const request = store.get(projectId);
         request.onsuccess = () => {
-            const current = request.result as ProjectCadDrawing | undefined;
+            const current = request.result as StoredDrawing | undefined;
+            if (current && "deleted" in current) {
+                fail(new Error("画布项目已删除，请下载当前图纸。"));
+                return;
+            }
             if (current?.revision !== expectedRevision) {
                 fail(new Error("项目图纸已在另一个窗口保存。请先导出当前编辑，再重新打开项目图纸。"));
                 return;

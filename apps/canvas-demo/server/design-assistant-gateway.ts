@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { callAiChat, parseAiJsonObject, type AiGatewayConfig } from "./ai-gateway";
+import { callAiChat, missingAiKeyMessage, parseAiJsonObject, type AiGatewayConfig } from "./ai-gateway";
 import type { InteriorAssistantClarification, InteriorAssistantRoomVariant, InteriorAssistantToolCall, InteriorAssistantToolResult } from "../src/interior-design-assistant-ai";
 import { furnitureGroups } from "../src/furniture-catalog";
 import type { RoomCamera } from "../src/room-location";
@@ -49,9 +49,14 @@ function parseWorkflowOps(value: unknown, attachmentIds: Set<string>) {
     if (!Array.isArray(value)) return [];
     return value.flatMap((raw) => {
         if (!raw || typeof raw !== "object") return [];
-        const op = raw as { type?: unknown; roomId?: unknown; roomName?: unknown; assetId?: unknown; assetName?: unknown; catalogId?: unknown; attachmentId?: unknown; attachmentName?: unknown; prompt?: unknown; query?: unknown; group?: unknown; preferences?: unknown; maxWidthM?: unknown; maxDepthM?: unknown; patch?: unknown; variants?: unknown };
-        if (op.type === "generate_concept" || op.type === "generate_whole_home") return [{ type: op.type }];
+        const op = raw as { type?: unknown; roomId?: unknown; roomName?: unknown; assetId?: unknown; assetName?: unknown; catalogId?: unknown; attachmentId?: unknown; attachmentName?: unknown; prompt?: unknown; query?: unknown; group?: unknown; preferences?: unknown; maxWidthM?: unknown; maxDepthM?: unknown; patch?: unknown; variants?: unknown; count?: unknown; targetRoomId?: unknown };
+        if (op.type === "generate_concept" || op.type === "generate_whole_home") return [{ type: op.type,
+            ...(typeof op.count === "number" && Number.isInteger(op.count) && op.count > 0 && op.count <= 15 ? { count: op.count } : {}) }];
         if (op.type === "detect_rooms") return [{ type: op.type }];
+        if (op.type === "open_local_repaint" && typeof op.assetId === "string" && op.assetId && typeof op.prompt === "string" && op.prompt.trim()) {
+            return [{ type: op.type, assetId: op.assetId, prompt: op.prompt.trim().slice(0, 4000),
+                ...(typeof op.targetRoomId === "string" && op.targetRoomId ? { targetRoomId: op.targetRoomId } : {}) }];
+        }
         if (typeof op.roomId !== "string" || typeof op.roomName !== "string" || !op.roomId || !op.roomName) return [];
         if (op.type === "search_furniture" && typeof op.query === "string" && op.query.trim().length <= 120 && (op.group === undefined || (typeof op.group === "string" && furnitureGroups.includes(op.group as typeof furnitureGroups[number])))) {
             const dimension = (value: unknown) => value === undefined ? undefined : typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
@@ -92,10 +97,11 @@ function parseResponse(text: string, attachments: AssistantRequest["attachments"
     try {
         const parsed = parseAiJsonObject(text);
         const answer = typeof parsed.answer === "string" ? parsed.answer : typeof parsed.text === "string" ? parsed.text : "";
-        const rawAnalysis = parsed.analysis && typeof parsed.analysis === "object" ? parsed.analysis as { summary?: unknown; prompt?: unknown; findings?: unknown; nextSteps?: unknown } : undefined;
+        const rawAnalysis = parsed.analysis && typeof parsed.analysis === "object" ? parsed.analysis as { summary?: unknown; prompt?: unknown; promptRoomId?: unknown; findings?: unknown; nextSteps?: unknown } : undefined;
         const analysis = rawAnalysis ? {
             ...(typeof rawAnalysis.summary === "string" && rawAnalysis.summary.trim() ? { summary: rawAnalysis.summary.trim() } : {}),
             ...(typeof rawAnalysis.prompt === "string" && rawAnalysis.prompt.trim() ? { prompt: rawAnalysis.prompt.trim().slice(0, 4000) } : {}),
+            ...(typeof rawAnalysis.promptRoomId === "string" && rawAnalysis.promptRoomId ? { promptRoomId: rawAnalysis.promptRoomId } : {}),
             findings: Array.isArray(rawAnalysis.findings) ? rawAnalysis.findings.flatMap((finding) => {
                 if (!finding || typeof finding !== "object") return [];
                 const item = finding as { category?: unknown; title?: unknown; detail?: unknown; roomName?: unknown; assetName?: unknown; priority?: unknown };
@@ -129,21 +135,26 @@ function parseResponse(text: string, attachments: AssistantRequest["attachments"
         if (answer || toolCalls.length || analysis || clarification) return { text: answer || "我根据当前方案整理了以下结论。", ...(analysis ? { analysis } : {}), ...(clarification ? { clarification } : {}), toolCalls };
     } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
-        // Providers may return plain Markdown; preserve it as a readable answer.
+        throw new Error("助手返回的格式无效，本次没有执行操作。请重试。", { cause: error });
     }
-    return { text, toolCalls: [] };
+    throw new Error("助手没有返回可用的建议或操作。请重试。");
 }
 
 export function createDesignAssistantGateway(config: AiGatewayConfig): Plugin {
     const install = (server: { middlewares: { use: (path: string, handler: (...args: any[]) => void) => void } }) => {
         server.middlewares.use("/api/ai/design-assistant", async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
             if (req.method !== "POST") return next();
-            if (!config.apiKey) return sendJson(res, 503, { error: "尚未配置 AI 服务密钥，请在画布模块根目录 .env 中设置 CODEX2API_API_KEY。" });
+            if (!config.apiKey) return sendJson(res, 503, { error: missingAiKeyMessage(config) });
+            const controller = new AbortController();
+            const disconnect = () => controller.abort();
+            res.once("close", disconnect);
             try {
                 const input = await readBody(req);
                 if (!input.question?.trim()) return sendJson(res, 400, { error: "请输入想让助手分析的问题。" });
                 const { images, attachments = [], history, question, toolResults, ...context } = input;
                 const instructions = [
+                    "用户明确要求修改当前已选的单张候选鸟瞰或房间效果图的一部分时，用 open_local_repaint({assetId,prompt,targetRoomId?})。assetId 必须等于 selectedAsset.assetId。targetRoomId 从当前 rooms 取值，用于预选布局资料，未指定时可不填。该操作打开局部遮罩编辑并预填要求，由用户圈选后提交。发出工具操作时说即将打开编辑器。只有看到工作台的真实回执才可说已打开。通常该操作应作为最后一步执行。",
+                    "生成正向全屋鸟瞰使用 generate_concept({count?})，复用全屋户型和逐房布局，房间尚未采用也可用。只有明确要汇总已采用房间效果图时才使用 generate_whole_home({count?})。count 按设计师明确指定的张数。roomLayout 包含当前房间已识别的空间结构、参考选择和可用的生图输入。整理单房间提示词时，在 analysis.promptRoomId 填目标房间的真实 ID，在 analysis.prompt 只写需要加入的设计要求。",
                     "你是室内设计师工作台中的方案设计 AI 助手。普通分析请求只给建议，不改变项目；当设计师明确要求你执行、修改、生成、采用、切换或整理时，直接返回工具调用，由工作台自动执行，不要再次询问确认，也不要声称尚未执行。全屋鸟瞰汇总以已采用的房间效果图为主要结果，户型图用于空间关系，风格氛围草图只提供色彩、材质和光线参考；全屋鸟瞰不作为施工图或房间生图前置条件。",
                     "请优先根据当前设计阶段、当前房间、房间位置是否齐全及来源、当前候选和选区回答，再参考其他项目资料。位置框是 AI 估计、人工框选或 CAD 提供的归一化区域，不是精确施工尺寸。素材名称不能证明图片内容；标签表示设计师确认的用途，但不代表图片中未经描述的视觉细节。不要虚构尺寸、结构、材质或图片细节。",
                     "请根据本次实际看到的户型图自动判断是否含家具布置。若图内有家具顶视符号，它们是家具类别、数量及房间内相对位置的信息，不是墙体、房间边界、门洞、装饰或普通文字；若没有家具符号，不要声称图中已确定家具摆放。家具位置和图纸尺寸只作大致参考，不推断精确坐标。",
@@ -173,14 +184,26 @@ export function createDesignAssistantGateway(config: AiGatewayConfig): Plugin {
                 const prompt = `当前项目资料：${JSON.stringify({ ...context, images: images.map(({ assetId, name, role, tags }) => ({ assetId, name, role, tags })), attachments: attachmentContext })}\n\n${toolResults ? `本次工具执行结果（优先于执行前的历史状态）：${JSON.stringify(toolResults)}\n\n设计师的原始请求（仅继续未完成部分）：` : "设计师的问题："}${question}`;
                 const messages = [
                     { role: "system", content: instructions },
-                    ...history.filter((item) => (item.role === "user" || item.role === "assistant") && typeof item.content === "string").map(({ role, content, analysis, attachments, toolCalls }) => ({ role, content: `${content}${analysis ? `\n结构化分析：${JSON.stringify(analysis)}` : ""}${attachments?.length ? `\n附件：${attachments.map((item) => item.name).join("、")}` : ""}${toolCalls?.length ? `\n工具操作及实际结果：${JSON.stringify(toolCalls)}` : ""}` })),
+                    ...history.filter((item) => (item.role === "user" || item.role === "assistant") && typeof item.content === "string").map(({ role, content, analysis, attachments, toolCalls }) => ({
+                        role,
+                        content: role === "assistant" ? JSON.stringify({ answer: content, analysis, previousExecution: toolCalls })
+                            : attachments?.length ? `${content}\n附件：${attachments.map((item) => item.name).join("、")}` : content,
+                    })),
                     { role: "user", content: [{ type: "text", text: prompt }, ...images.map((image) => ({ type: "image_url", image_url: { url: image.dataUrl, detail: "high" } })), ...attachments.flatMap((item) => item.kind === "image" && item.dataUrl ? [{ type: "text", text: `图片附件：${item.name}` }, { type: "image_url", image_url: { url: item.dataUrl, detail: "high" } }] : (item.pages || []).flatMap((url, index) => [{ type: "text", text: `扫描版 PDF 附件：${item.name}，第 ${index + 1} 页（共 ${item.pageCount || item.pages!.length} 页）` }, { type: "image_url", image_url: { url, detail: "high" } }]))] },
                 ];
-                const result = parseResponse(responseText(await callAiChat(config, { model: config.model, temperature: 0.2, messages })).trim(), attachments);
+                const imageLengths = messages.flatMap(({ content }) => typeof content === "string" ? [] : content.flatMap((item) =>
+                    "image_url" in item && item.image_url ? [item.image_url.url.length] : []));
+                const result = parseResponse(responseText(await callAiChat(config, {
+                    model: config.model, temperature: 0.2, response_format: { type: "json_object" }, messages,
+                }, controller.signal, (attempt) => {
+                    console.info("[canvas-design-assistant]", JSON.stringify({ ...attempt, model: config.model, imageLengths }));
+                })).trim(), attachments);
                 if (!result.text && !result.toolCalls.length) return sendJson(res, 502, { error: "AI 没有返回有效建议，请重试。" });
                 sendJson(res, 200, result);
             } catch (error) {
-                sendJson(res, 502, { error: error instanceof Error ? error.message : "方案设计助手请求失败，请稍后重试。" });
+                if (!controller.signal.aborted) sendJson(res, 502, { error: error instanceof Error ? error.message : "方案设计助手请求失败，请稍后重试。" });
+            } finally {
+                res.off("close", disconnect);
             }
         });
     };

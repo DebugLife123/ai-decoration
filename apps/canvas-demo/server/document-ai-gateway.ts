@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { callAiChat, parseAiJsonObject, type AiGatewayConfig } from "./ai-gateway";
+import { callAiChat, missingAiKeyMessage, parseAiJsonObject, type AiGatewayConfig } from "./ai-gateway";
 import type { InteriorDesignDocument } from "../src/interior-document";
 type DocumentRequest = {
     projectTitle: string;
@@ -54,7 +54,7 @@ export function createDocumentAiGateway(config: AiGatewayConfig): Plugin {
     const install = (server: { middlewares: { use: (path: string, handler: (...args: any[]) => void) => void } }) => {
         server.middlewares.use("/api/ai/design-document", async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
             if (req.method !== "POST") return next();
-            if (!config.apiKey) return sendJson(res, 503, { error: "尚未配置 AI 服务密钥，请在画布模块根目录 .env 中设置 CODEX2API_API_KEY。" });
+            if (!config.apiKey) return sendJson(res, 503, { error: missingAiKeyMessage(config) });
             try {
                 const input = await readBody(req);
                 const visualReferences = (input.visualReferences || []).filter((item) => input.currentDocument.sections.some((section, index) => `section-${index}` === item.sourceId && section.imageAssetId === item.assetId) && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:image/"));

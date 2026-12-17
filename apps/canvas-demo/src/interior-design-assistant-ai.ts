@@ -4,8 +4,8 @@ import type { RoomCamera } from "./room-location";
 
 export type InteriorAssistantClarification = { question: string; options: Array<{ label: string; description?: string; recommended?: boolean }> };
 export type InteriorAssistantRoomVariant = { name: string; style: string; prompt: string; catalogIds: string[] };
-export type InteriorAssistantMessage = { role: "user" | "assistant"; content: string; analysis?: InteriorAssistantAnalysis; clarification?: InteriorAssistantClarification; attachments?: InteriorAssistantAttachment[]; visualContext?: Array<{ assetId: string; name: string; role?: string; tags: string[] }>; toolCalls?: InteriorAssistantToolCall[] };
-export type InteriorAssistantAnalysis = { summary?: string; prompt?: string; findings: Array<{ category: string; title: string; detail: string; roomName?: string; assetName?: string; priority?: "info" | "warning" | "risk" }>; nextSteps: string[] };
+export type InteriorAssistantMessage = { role: "user" | "assistant"; content: string; analysis?: InteriorAssistantAnalysis; promptFloorPlanId?: string; clarification?: InteriorAssistantClarification; attachments?: InteriorAssistantAttachment[]; visualContext?: Array<{ assetId: string; name: string; role?: string; tags: string[] }>; toolCalls?: InteriorAssistantToolCall[] };
+export type InteriorAssistantAnalysis = { summary?: string; prompt?: string; promptRoomId?: string; findings: Array<{ category: string; title: string; detail: string; roomName?: string; assetName?: string; priority?: "info" | "warning" | "risk" }>; nextSteps: string[] };
 export type InteriorAssistantAttachment = { id: string; name: string; kind: "image" | "document"; mimeType: string; size: number; dataUrl?: string; pages?: string[]; pageCount?: number; text?: string; status?: "ready" | "unsupported" | "too-large" | "empty"; projectAssetId?: string };
 export type InteriorAssistantImage = { assetId: string; name: string; role?: string; tags: string[]; dataUrl: string };
 export type InteriorAssistantWorkflowOp =
@@ -17,15 +17,16 @@ export type InteriorAssistantWorkflowOp =
     | { type: "attach_asset_to_room"; roomId: string; roomName: string; assetId: string; assetName: string }
     | { type: "import_attachment_to_room"; roomId: string; roomName: string; attachmentId: string; attachmentName: string }
     | { type: "archive_selected_result_to_room"; roomId: string; roomName: string }
+    | { type: "open_local_repaint"; assetId: string; prompt: string; targetRoomId?: string }
     | { type: "generate_room"; roomId: string; roomName: string; prompt?: string }
     | { type: "generate_room_variants"; roomId: string; roomName: string; variants: InteriorAssistantRoomVariant[] }
     | { type: "adopt_room_candidate"; roomId: string; roomName: string; assetId: string }
-    | { type: "generate_concept" }
-    | { type: "generate_whole_home"; count?: 1 };
+    | { type: "generate_concept"; count?: number }
+    | { type: "generate_whole_home"; count?: number };
 export type InteriorAssistantRoomGeneration = Extract<InteriorAssistantWorkflowOp, { type: "generate_room" }>;
 export type InteriorAssistantToolResult = { operation: string; status: "applied" | "failed"; toolCallId?: string; stepIndex?: number; result?: Record<string, unknown>; error?: string };
 export type InteriorAssistantToolStep = InteriorAssistantToolResult;
-export type InteriorAssistantToolCall = { id: string; name: "canvas_ops" | "document_patch" | "interior_ops"; title: string; ops?: CanvasAgentOp[]; workflowOps?: InteriorAssistantWorkflowOp[]; patch?: { title?: string; replaceSections?: boolean; sections?: Array<{ sourceTitle?: string; title: string; details?: string[]; imageAssetId?: string }> }; status?: "running" | "applied" | "partial" | "failed"; steps?: InteriorAssistantToolStep[]; error?: string };
+export type InteriorAssistantToolCall = { id: string; name: "canvas_ops" | "document_patch" | "interior_ops"; title: string; ops?: CanvasAgentOp[]; workflowOps?: InteriorAssistantWorkflowOp[]; patch?: { title?: string; replaceSections?: boolean; sections?: Array<{ sourceTitle?: string; title: string; details?: string[]; imageAssetId?: string }> }; status?: "running" | "applied" | "partial" | "failed" | "interrupted"; steps?: InteriorAssistantToolStep[]; error?: string };
 export type InteriorAssistantResponse = { text: string; analysis?: InteriorAssistantAnalysis; clarification?: InteriorAssistantClarification; toolCalls: InteriorAssistantToolCall[]; visualContext?: Array<{ assetId: string; name: string; role?: string; tags: string[] }> };
 export type InteriorAssistantFurniture = { name: string; category: string; variant: string; dimensions: string; styleTags?: string[]; materialTags?: string[]; colorTags?: string[]; roomTags?: string[]; functionTags?: string[]; visualDescription?: string; assetId: string };
 export type InteriorAssistantRequest = {
@@ -36,6 +37,8 @@ export type InteriorAssistantRequest = {
     floorPlanAnnotations: Array<{ roomId: string; roomName: string; origin: string; points: Array<{ x: number; y: number }> }>;
     generationSettings: { model: string; quality: string; size: string; count: number; background: string };
     floorPlanName?: string;
+    roomLayout?: { space?: string; source?: string; selectedReferences: string[]; preparedReferences?: string[]; currentPrompt?: string };
+    wholeHomeLayout?: { located: number; analyzed: number; unlocatedNames: string[] };
     cad?: { fileName: string; layer?: string; skippedEntities: number; outlines: Array<{ layer: string; closed: boolean; area: number }> };
     birdseye: { status: string; candidateNames: string[]; adoptedImageName?: string };
     wholeHome: { status: string; candidateNames: string[]; adoptedImageName?: string };

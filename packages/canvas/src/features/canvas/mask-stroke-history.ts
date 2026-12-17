@@ -1,6 +1,6 @@
 export type CanvasMaskDrawMode = "paint" | "erase";
 export type CanvasMaskPoint = { x: number; y: number };
-export type CanvasMaskStroke = { mode: CanvasMaskDrawMode; size: number; points: CanvasMaskPoint[] };
+export type CanvasMaskStroke = { mode: CanvasMaskDrawMode; size: number; points: CanvasMaskPoint[]; shape?: "rectangle" | "polygon" };
 export type CanvasMaskStrokeHistory<Entry = CanvasMaskStroke> = { undo: Entry[]; redo: Entry[] };
 
 export function commitCanvasMaskStroke<Entry>(history: CanvasMaskStrokeHistory<Entry>, stroke: CanvasMaskStroke): CanvasMaskStrokeHistory<Entry | CanvasMaskStroke> {

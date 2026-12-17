@@ -2,10 +2,10 @@ import type { RoomCamera, RoomPoint } from "./room-location";
 
 export type RoomFrame = { width: number; height: number };
 
-export function roomCameraLens(frame: RoomFrame) {
+export function roomCameraLens(frame: RoomFrame, resolution = 1024) {
     const longSide = Math.max(frame.width, frame.height);
-    const width = Math.max(1, Math.round(1024 * frame.width / longSide));
-    const height = Math.max(1, Math.round(1024 * frame.height / longSide));
+    const width = Math.max(1, Math.round(resolution * frame.width / longSide));
+    const height = Math.max(1, Math.round(resolution * frame.height / longSide));
     const focal = Math.min(width * 0.53, height * 0.65);
     return { width, height, focal, halfAngle: Math.atan(width / (2 * focal)) };
 }

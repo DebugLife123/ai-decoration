@@ -9,6 +9,7 @@ import { createDesignAssistantGateway } from "./server/design-assistant-gateway"
 import { createRoomDetectionGateway } from "./server/room-detection-gateway";
 import { createFurnitureCatalogGateway } from "./server/furniture-catalog-gateway";
 import { createCadConversionGateway } from "./server/cad-conversion-gateway";
+import type { AiGatewayConfig } from "./server/ai-gateway";
 
 const moduleRoot = fileURLToPath(new URL("../..", import.meta.url));
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
@@ -54,6 +55,36 @@ export default defineConfig(({ mode }) => {
     const aiApiKey = env.CODEX2API_API_KEY || env.AI_API_KEY || imageGatewayEnv.CODEX2API_API_KEY || imageGatewayEnv.AI_API_KEY || imageGatewayEnv.IMAGE_API_KEY || "";
     const aiModel = env.AI_VISION_MODEL || env.AI_MODEL || imageGatewayEnv.AI_VISION_MODEL || imageGatewayEnv.AI_MODEL || "gpt-6.1-sol";
     const analysisTimeoutMs = Number(env.AI_ANALYSIS_TIMEOUT_MS || imageGatewayEnv.AI_ANALYSIS_TIMEOUT_MS);
+    const roomRecognitionTimeoutMs = Number(env.AI_ROOM_RECOGNITION_TIMEOUT_MS);
+    const furnitureTimeoutMs = Number(env.AI_ROOM_LAYOUT_TIMEOUT_MS);
+    const deepseekRelayUrl = env.DEEPSEEK_RELAY_BASE_URL?.trim();
+    const deepseekRelayModel = env.DEEPSEEK_RELAY_MODEL?.trim() || "deepseek-v4.1-flash-1017";
+    const deepseekKey = (deepseekRelayUrl ? env.DEEPSEEK_RELAY_API_KEY : env.DEEPSEEK_API_KEY)?.trim();
+    const useDeepseek = Boolean(deepseekRelayUrl || deepseekKey);
+    const relayTimeoutCapMs = deepseekRelayUrl ? 110_000 : Infinity;
+    const analysisTimeout = Number.isFinite(analysisTimeoutMs) && analysisTimeoutMs >= 10000 && analysisTimeoutMs <= 600000
+        ? analysisTimeoutMs : 90000;
+    const recognitionTimeout = Number.isSafeInteger(roomRecognitionTimeoutMs) && roomRecognitionTimeoutMs >= 10000 && roomRecognitionTimeoutMs <= 600000
+        ? roomRecognitionTimeoutMs : 300000;
+    const aiConfig: AiGatewayConfig = {
+        baseUrl: deepseekRelayUrl || (useDeepseek ? "https://api.deepseek.com" : aiBaseUrl),
+        apiKey: useDeepseek ? deepseekKey || "" : aiApiKey,
+        model: deepseekRelayUrl ? deepseekRelayModel : useDeepseek ? "deepseek-flash" : aiModel,
+        ...(useDeepseek ? { thinking: "disabled" } : {}),
+        ...(deepseekRelayUrl ? { apiKeyVariable: "DEEPSEEK_RELAY_API_KEY" } : {}),
+        timeoutMs: Math.min(analysisTimeout, relayTimeoutCapMs),
+    };
+    const roomDetectionModel = env.AI_ROOM_DETECTION_MODEL?.trim() || aiConfig.model;
+    const roomRecognitionConfig = {
+        ...aiConfig,
+        model: roomDetectionModel,
+        ...(useDeepseek ? { thinking: "enabled" as const } : {}),
+        reviewModel: deepseekRelayUrl ? env.AI_ROOM_REVIEW_MODEL?.trim() : undefined,
+        layoutTimeoutMs: Number.isSafeInteger(furnitureTimeoutMs) && furnitureTimeoutMs >= 10000 && furnitureTimeoutMs <= 600000
+            ? furnitureTimeoutMs : Math.max(120000, analysisTimeout),
+        timeoutMs: recognitionTimeout,
+        relay: Boolean(deepseekRelayUrl),
+    };
     return {
     envDir: moduleRoot,
     build: { rollupOptions: { input: { canvas: resolve(appRoot, "index.html"), cad: resolve(appRoot, "cad.html") } } },
@@ -61,22 +92,8 @@ export default defineConfig(({ mode }) => {
         converter: env.ODA_FILE_CONVERTER?.trim() || "",
         python: env.CANVAS_CAD_PYTHON?.trim() || "python",
         mergeScript: fileURLToPath(new URL("./server/merge-cad-layout.py", import.meta.url)),
-    }), createFurnitureCatalogGateway(furnitureAssetDirectory), createDocumentAiGateway({
-        baseUrl: aiBaseUrl,
-        apiKey: aiApiKey,
-        model: aiModel,
-        timeoutMs: Number.isFinite(analysisTimeoutMs) && analysisTimeoutMs >= 10000 && analysisTimeoutMs <= 600000 ? analysisTimeoutMs : 90000,
-    }), createDesignAssistantGateway({
-        baseUrl: aiBaseUrl,
-        apiKey: aiApiKey,
-        model: aiModel,
-        timeoutMs: Number.isFinite(analysisTimeoutMs) && analysisTimeoutMs >= 10000 && analysisTimeoutMs <= 600000 ? analysisTimeoutMs : 90000,
-    }), createRoomDetectionGateway({
-        baseUrl: aiBaseUrl,
-        apiKey: aiApiKey,
-        model: aiModel,
-        timeoutMs: Number.isFinite(analysisTimeoutMs) && analysisTimeoutMs >= 10000 && analysisTimeoutMs <= 600000 ? analysisTimeoutMs : 90000,
-    })],
+    }), createFurnitureCatalogGateway(furnitureAssetDirectory), createDocumentAiGateway(aiConfig),
+        createDesignAssistantGateway(aiConfig), createRoomDetectionGateway(aiConfig, roomRecognitionConfig)],
     server: { fs: { allow: [moduleRoot, resolve(moduleRoot, "packages/canvas")] } },
     optimizeDeps: {
         esbuildOptions: { plugins: [{

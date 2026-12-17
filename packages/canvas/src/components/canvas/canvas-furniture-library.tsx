@@ -11,10 +11,11 @@ export type CanvasFurnitureLibraryProps = {
     disabled: boolean;
     selectedIds: string[];
     destinationLabel?: string;
+    triggerClassName?: string;
     onAdd: (item: CanvasFurnitureCatalogItem) => Promise<boolean>;
 };
 
-export function CanvasFurnitureLibrary({ theme, catalog, disabled, selectedIds, destinationLabel = "当前房间", onAdd }: CanvasFurnitureLibraryProps) {
+export function CanvasFurnitureLibrary({ theme, catalog, disabled, selectedIds, destinationLabel = "当前房间", triggerClassName = "mt-2", onAdd }: CanvasFurnitureLibraryProps) {
     const [open, setOpen] = useState(false);
     const [items, setItems] = useState<CanvasFurnitureCatalogItem[]>([]);
     const [query, setQuery] = useState("");
@@ -64,7 +65,7 @@ export function CanvasFurnitureLibrary({ theme, catalog, disabled, selectedIds, 
     };
 
     return <>
-        <Button type="text" size="small" className="mt-2" disabled={disabled} icon={<PackageSearch className="size-3.5" />} onClick={() => { setError(""); setOpen(true); }}>打开家具素材库</Button>
+        <Button type="text" size="small" className={triggerClassName} disabled={disabled} icon={<PackageSearch className="size-3.5" />} onClick={() => { setError(""); setOpen(true); }}>打开家具素材库</Button>
         <Modal className="canvas-overlay-modal" open={open} title={<span className="flex items-center gap-2"><Armchair className="size-4" />家具素材库</span>} footer={null} width="min(920px, 94vw)" onCancel={() => setOpen(false)}>
             <div className="mb-3 flex flex-wrap items-center gap-2">
                 <Input size="small" className="min-w-[180px] flex-1" aria-label="搜索家具" placeholder="商品名、货号、品类或颜色" prefix={<Search size={13} />} value={query} onChange={(event) => { setQuery(event.target.value); setVisibleCount(48); }} allowClear />

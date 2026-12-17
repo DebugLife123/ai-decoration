@@ -1,6 +1,7 @@
 import type { InteriorRoomFurniturePlan } from "./interior-workflow-persistence";
 
 export type RoomFurnitureMatch = Omit<InteriorRoomFurniturePlan, "reference"> & {
+    planMark?: string;
     reference?: { assetId: string; name: string; source: "manual" | "selected" | "catalog"; catalogId?: string; appearance?: string };
     issue?: string;
 };
@@ -22,11 +23,12 @@ const furnitureCategoryAliases = [
     { key: "side-table", names: ["边几", "角几", "边桌", "side table", "end table"] },
     { key: "coffee-table", names: ["茶几", "coffee table"] },
     { key: "armchair", names: ["休闲椅", "扶手椅", "单人椅", "沙发椅", "armchair", "easy chair", "lounge chair"] },
+    { key: "bar-stool", names: ["吧凳", "酒吧凳", "吧椅", "bar stool", "bar chair", "counter stool"] },
     { key: "footstool", names: ["脚凳", "footstool", "ottoman"] },
     { key: "sofa", names: ["沙发", "sofa", "sectional", "chaise longue"] },
     { key: "dining-chair", names: ["餐椅", "dining chair"] },
     { key: "tv", names: ["电视机", "电视", "tv", "television"] },
-    { key: "bedside-table", names: ["床头柜", "bedside table", "nightstand"] },
+    { key: "bedside-table", names: ["床头柜", "床边柜", "床边矮柜", "床头矮柜", "床侧矮柜", "bedside table", "nightstand"] },
     { key: "bed", names: ["床具", "双人床", "单人床", "床", "bed"] },
     { key: "rug", names: ["地毯", "rug"] },
     { key: "floor-lamp", names: ["落地灯", "floor lamp"] },
@@ -115,11 +117,12 @@ export async function requestFurnitureMatches(input: FurnitureMatchRequest, sign
 
 export function matchedFurniturePrompt(items: RoomFurnitureMatch[], referenceNumbers: ReadonlyMap<string, number>, numbered = false,
     { concise = false } = {}) {
-    const lines = items.flatMap(({ category, reference }) => {
+    const lines = items.flatMap(({ category, reference, planMark }) => {
         const number = reference && referenceNumbers.get(reference.assetId);
         if (!reference || !number) return [];
-        if (concise) return [`- ${category}外观参考第${number}张。`];
-        return [`- ${category}对应第 ${number} 张图的${reference.name}${reference.appearance ? `（${reference.appearance}）` : ""}。`];
+        const label = planMark ? planMark + " " + category : category;
+        if (concise) return [`- ${label}外观参考第${number}张。`];
+        return [`- ${label}对应第 ${number} 张图的${reference.name}${reference.appearance ? `（${reference.appearance}）` : ""}。`];
     });
     return lines.length ? [
         concise ? "商品图仅用于外观、颜色和材质。忽略背景和展示道具。"

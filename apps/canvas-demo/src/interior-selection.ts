@@ -13,7 +13,7 @@ export type InteriorSelectionContext =
 export function resolveInteriorSelection(assetId: string, state: Pick<InteriorWorkflowState, "floorPlanId" | "birdseyeCandidates" | "wholeHomeCandidates" | "rooms">, nodes: CanvasNodeData[], connections: CanvasConnection[]): InteriorSelectionContext {
     if (assetId === state.floorPlanId) return { kind: "floor-plan" };
     const owners: InteriorSelectionOwner[] = [
-        ...(state.birdseyeCandidates || []).map((candidate) => ({ target: { kind: "birdseye" } as const, title: "全屋概念草案", candidate })),
+        ...(state.birdseyeCandidates || []).map((candidate) => ({ target: { kind: "birdseye" } as const, title: "全屋鸟瞰", candidate })),
         ...(state.wholeHomeCandidates || []).map((candidate) => ({ target: { kind: "whole-home" } as const, title: "全屋鸟瞰汇总", candidate })),
         ...state.rooms.flatMap((room) => (room.candidates || []).map((candidate) => ({ target: { kind: "room", roomId: room.id } as const, title: room.name || "未命名房间", candidate }))),
     ];

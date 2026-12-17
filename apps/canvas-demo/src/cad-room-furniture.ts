@@ -1,10 +1,12 @@
 import type { IInsertEntity } from "dxf-parser";
-import type { CadFurnitureLink } from "./cad-room-links";
+import { cadRoomLinkSources, type CadFurnitureLink } from "./cad-room-links";
 import { cadFurnitureReferenceId } from "./cad-furniture-product";
 import type { DxfOutline, DxfPoint } from "./dxf-floor-plan";
 import { cadFurnitureShapeFromDxf, fitCadFurniture } from "./floor-plan-editor/cad-furniture";
 import { furniturePresets, type PlanFurniture } from "./floor-plan-editor/layout";
 import { furnitureProfileFromCadBlock } from "./floor-plan-editor/furniture-symbols";
+
+export const cadFurnitureDefaultFront = { x: 0, y: 1 };
 
 export function cadBlockLocalFront(from: DxfPoint, to: DxfPoint, rotation: number, scale: DxfPoint): DxfPoint | undefined {
     const dx = to.x - from.x, dy = to.y - from.y;
@@ -22,7 +24,7 @@ export function cadPlacedFurniture(link: CadFurnitureLink, insert: IInsertEntity
     if (!insert && !link.members && (outlines.length !== 1 || !outlines[0].closed)) throw new Error(`家具图元 ${link.handle} 需要一条闭合轮廓。`);
     let angle: number | undefined;
     if (insert) {
-        const local = link.front ?? { x: 0, y: 1 };
+        const local = link.front ?? cadFurnitureDefaultFront;
         const rotation = (insert.rotation ?? 0) * Math.PI / 180;
         const x = local.x * (insert.xScale ?? 1), y = local.y * (insert.yScale ?? 1);
         const origin = project(insert.position);
@@ -50,6 +52,7 @@ export function cadPlacedFurniture(link: CadFurnitureLink, insert: IInsertEntity
     const profile = furnitureProfileFromCadBlock(insert?.name);
     const matchingProfile = profile?.symbol === link.symbol ? profile : undefined;
     return { ...fitted, id, kind: "furniture", symbol: link.symbol, name: link.name ?? matchingProfile?.label ?? furniturePresets[link.symbol].label,
+        cadSources: cadRoomLinkSources(link).map(({ handle, type }) => ({ handle, type })),
         ...(matchingProfile ? { profileId: matchingProfile.id } : {}),
         ...(link.catalogId ? { product: { catalogId: link.catalogId, assetId: cadFurnitureReferenceId(link.catalogId) } } : {}),
         ...(!link.front ? { frontUnknown: true } : {}) };

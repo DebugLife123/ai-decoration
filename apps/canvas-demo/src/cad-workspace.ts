@@ -8,7 +8,8 @@ import { canvasThemes } from "@infinite-canvas/core/canvas-theme";
 import { useThemeStore } from "@infinite-canvas/core/theme-store";
 import { CadFloorPlanPanel, type CadControlDraft, type CadReferenceImage } from "./cad-floor-plan-panel";
 import { cadFloorPlanSourceHandles, cropCadFloorPlan } from "./cad-floor-plan-crop";
-import { cadFurnitureDefaultFront, cadFurnitureDrawingUnit, CadFurniturePlacementPreview, insertCadFurnitureBlock } from "./cad-furniture-blocks";
+import { cadFurnitureDrawingUnit, CadFurniturePlacementPreview, insertCadFurnitureBlock } from "./cad-furniture-blocks";
+import { cadFurnitureDefaultFront } from "./cad-room-furniture";
 import { CadFurnitureLibrary } from "./cad-furniture-library";
 import { cadFurnitureProductIds, readCadFurnitureProduct, type CadFurnitureProduct } from "./cad-furniture-product";
 import { cadFloorPlanTransform, type CadFloorPlanRegistration } from "./cad-floor-plan-registration";
@@ -17,7 +18,7 @@ import { cadBlockLocalFront } from "./cad-room-furniture";
 import { CadRoomLinksPanel } from "./cad-room-links-panel";
 import { indexCadSheets, type CadSheetEntry } from "./cad-sheet-index";
 import { cadRoomLinkSources, hasCadRoomLinkSources, resolveCadRoomEntity, type CadFurnitureLink, type CadRoomLink } from "./cad-room-links";
-import type { CadRoomScan, CadScannedRoom } from "./cad-room-scan";
+import type { CadRoomFurnitureReview, CadRoomScan, CadScannedRoom } from "./cad-room-scan";
 import type { CadDivider } from "./cad-room-topology";
 import { loadInteriorWorkflow, type InteriorWorkflowRoom } from "./interior-workflow-persistence";
 import { canvasDemoPersistence } from "./mock-persistence";
@@ -76,7 +77,12 @@ const app = createApp({
         const registrations = shallowReactive(new WeakMap<AcApDocument, CadFloorPlanRegistration>());
         const drafts = shallowReactive(new WeakMap<AcApDocument, RegistrationDraft>());
         const roomLinksByDocument = shallowReactive(new WeakMap<AcApDocument, Map<string, CadRoomLink[]>>());
-        const roomScans = shallowReactive(new WeakMap<AcApDocument, { registration: CadFloorPlanRegistration; scan: CadRoomScan }>());
+        const roomScans = shallowReactive(new WeakMap<AcApDocument, {
+            registration: CadFloorPlanRegistration;
+            scan: CadRoomScan;
+            furnitureReview?: CadRoomFurnitureReview;
+        }>());
+        const staleRoomData = shallowReactive(new WeakSet<AcApDocument>());
         const furnitureProductsByDocument = shallowReactive(new WeakMap<AcApDocument, CadFurnitureProduct[]>());
         const roomLinkContext = shallowRef<RoomLinkContext>();
         const reference = shallowRef<CadReferenceImage>();
@@ -90,6 +96,7 @@ const app = createApp({
         const roomScanProgress = ref("");
         let cancelPick: (() => void) | undefined;
         let cleanupActivation: (() => void) | undefined;
+        let cleanupRoomDataWatch: (() => void) | undefined;
         let revision: string | undefined;
         let savedDocument: AcApDocument | undefined;
 
@@ -118,6 +125,7 @@ const app = createApp({
             roomLinksByDocument.set(doc, new Map([[drawing.registration.floorPlanId, drawing.roomLinks ?? []]]));
             if (drawing.roomScan) roomScans.set(doc, { registration: drawing.registration, scan: drawing.roomScan });
             else roomScans.delete(doc);
+            staleRoomData.delete(doc);
             furnitureProductsByDocument.set(doc, drawing.furnitureProducts ?? []);
             roomLinkContext.value = undefined;
             savedStatus.value = "项目已采用 CAD 户型";
@@ -133,6 +141,7 @@ const app = createApp({
 
         onUnmounted(() => {
             cleanupActivation?.();
+            cleanupRoomDataWatch?.();
             if (unsubscribeDrawing) unsubscribeDrawing();
             cancelPick?.();
             roomScanController.value?.abort();
@@ -186,6 +195,12 @@ const app = createApp({
             }());
             const trackActiveDocument = ({ doc }: { doc: AcApDocument }) => {
                 if (activeDocument.value !== doc) {
+                    cleanupRoomDataWatch?.();
+                    const { events } = doc.database;
+                    const changes = [events.entityAppended, events.entityModified, events.entityErased, events.layerModified, events.layerErased];
+                    const markStale = () => { if (roomScans.has(doc)) staleRoomData.add(doc); };
+                    changes.forEach((event) => event.addEventListener(markStale));
+                    cleanupRoomDataWatch = () => changes.forEach((event) => event.removeEventListener(markStale));
                     cancelPick?.();
                     roomScanController.value?.abort();
                     showRegistration.value = false;
@@ -385,7 +400,7 @@ const app = createApp({
             return front;
         }
 
-        async function scanAllRooms(useVision: boolean) {
+        async function scanAllRooms(useVision: boolean, roomId?: string) {
             if (!projectId || !roomLinkContext.value || roomScanController.value) return;
             const context = roomLinkContext.value;
             const manager = AcApDocManager.instance;
@@ -402,16 +417,19 @@ const app = createApp({
                 const { registration } = context;
                 const { floorPlanId } = registration;
                 const links = roomLinksByDocument.get(doc)?.get(floorPlanId);
+                let lastRecognitionProgress = "正在读取当前 CAD 图纸";
                 const { events } = doc.database;
                 const observed = [events.entityAppended, events.entityModified, events.entityErased, events.layerModified, events.layerErased];
                 const changed = () => controller.abort(new Error("识别期间图纸已变化，请重新识别。"));
                 observed.forEach((event) => event.addEventListener(changed));
+                let phase = "读取当前图纸";
                 try {
+                    phase = "载入项目 CAD 与房间数据";
                     const [drawing, workflow, snapshot, { scanCadRooms }] = await Promise.all([
                         loadProjectCadDrawing(projectId), loadInteriorWorkflow(projectId), canvasDemoPersistence.load(), import("./cad-room-scan"),
                     ]);
                     const floorPlan = snapshot?.assetContents.find(({ assetId }) => assetId === floorPlanId)?.blob;
-                    if (useVision && !floorPlan) throw new Error("当前项目的户型底图内容缺失。");
+                    if (useVision && !roomId && !floorPlan) throw new Error("当前项目的户型底图内容缺失。");
                     if (!workflow || workflow.floorPlanId !== floorPlanId || context !== roomLinkContext.value
                         || doc !== manager.curDocument || manager.commandManager.activeCommand) throw new Error("当前户型或图纸已变化，请重新打开房间关联。");
                     signal.throwIfAborted();
@@ -420,9 +438,11 @@ const app = createApp({
                     const previous = prior?.id !== workflow.appliedCadRoomScanId ? prior : undefined;
                     const crop = doc === savedDocument ? drawing?.floorPlanCrop : undefined;
                     const floorPlanCrop = crop && { ...crop, sourceHandles: cadFloorPlanSourceHandles(doc.database, crop.points, crop.sourceLayers) };
+                    phase = "解析房间范围、图块和家具";
                     const result = await scanCadRooms({ name, dxf, registration, revision: crypto.randomUUID(), roomLinks: links, floorPlanCrop },
-                        useVision ? floorPlan : undefined, roomsFromCadScan(workflow.rooms, floorPlanId, previous), links ?? [], signal,
-                        (progress) => { roomScanProgress.value = progress; }, prior);
+                        useVision && !roomId ? floorPlan : undefined, roomsFromCadScan(workflow.rooms, floorPlanId, previous), links ?? [], signal,
+                        (progress) => { lastRecognitionProgress = progress; roomScanProgress.value = progress; }, prior,
+                        roomId ? { roomId, recognizeFurniture: useVision } : undefined);
                     const [latestDrawing, latestWorkflow] = await Promise.all([loadProjectCadDrawing(projectId), loadInteriorWorkflow(projectId)]);
                     signal.throwIfAborted();
                     const compareRooms = (rooms: InteriorWorkflowRoom[]) => JSON.stringify(rooms.map(({ id, name, type, location }) => [id, name, type, location]));
@@ -434,20 +454,34 @@ const app = createApp({
                         throw new Error("识别期间房间或图纸已变化，请重新识别。");
                     }
                     const furniture = result.additions.filter((link) => hasCadRoomLinkSources(doc, link));
+                    phase = "应用家具关联与扫描结果";
                     if (furniture.length !== result.additions.length) {
                         result.scan.issue = [result.scan.issue, "部分家具图元在编辑器中已失效。"].filter(Boolean).join(" ");
                     }
-                    if (furniture.length) roomLinksByDocument.set(doc, new Map(linksByPlan).set(floorPlanId, [...(links ?? []), ...furniture]));
-                    roomScans.set(doc, { registration, scan: result.scan });
+                    if (result.invalidatedLinks.length || furniture.length) {
+                        const rejected = new Set(result.invalidatedLinks);
+                        roomLinksByDocument.set(doc, new Map(linksByPlan).set(floorPlanId, [
+                            ...(links ?? []).filter((link) => !rejected.has(link)), ...furniture,
+                        ]));
+                    }
+                    if (furniture.length !== result.additions.length) staleRoomData.add(doc);
+                    else staleRoomData.delete(doc);
+                    roomScans.set(doc, { registration, scan: result.scan, furnitureReview: result.furnitureReview });
                     roomLinkContext.value = { ...context, rooms: roomsFromCadScan(latestWorkflow.rooms, floorPlanId, result.scan) };
-                    savedStatus.value = "点「保存到项目」后可在画布使用。";
+                    savedStatus.value = [
+                        result.invalidatedLinks.length ? `已排除 ${result.invalidatedLinks.length} 条无效家具关联。` : "",
+                        !roomId || result.invalidatedLinks.length || furniture.length ? "点「保存到项目」后可在画布使用。" : "",
+                    ].filter(Boolean).join("");
                 } catch (cause) {
                     if (controller.signal.aborted && controller.signal.reason instanceof Error && controller.signal.reason.name === "AbortError") {
-                        savedStatus.value = "已取消全屋识别。";
+                        savedStatus.value = roomId && useVision ? "已取消本房家具识别。" : "已取消房间读取。";
                         return;
                     }
                     if (controller.signal.aborted) throw controller.signal.reason;
-                    throw cause;
+                    const message = cause instanceof Error ? cause.message : "未知错误";
+                    const sourceFrame = cause instanceof Error ? cause.stack?.split("\n").map((line) => line.trim())
+                        .find((line) => line.includes("/src/cad-room-") || line.includes("/src/cad-workspace")) : undefined;
+                    throw new Error(`房间识别在“${lastRecognitionProgress || phase}”阶段失败：${message}${sourceFrame ? ` · ${sourceFrame}` : ""}`, { cause });
                 } finally {
                     observed.forEach((event) => event.removeEventListener(changed));
                     roomScanController.value = undefined;
@@ -570,7 +604,8 @@ const app = createApp({
             const roomScan = compatibleScan && {
                 ...compatibleScan,
                 rooms: compatibleScan.rooms.filter(({ id, location, labelPoint }) =>
-                    roomIds.has(id) || (!location && labelPoint) || (compatibleScan.id !== workflow?.appliedCadRoomScanId && !!location)),
+                    roomIds.has(id) || (!location && labelPoint) || (compatibleScan.id !== workflow?.appliedCadRoomScanId && !!location))
+                    .map((room) => staleRoomData.has(doc) ? { ...room, data: undefined } : room),
             };
             roomScan?.rooms.forEach(({ id }) => roomIds.add(id));
             const previousCrop = previousVariant?.crop;
@@ -668,6 +703,7 @@ const app = createApp({
                 roomLinksByDocument.set(doc, new Map([[selected.registration.floorPlanId, selected.roomLinks ?? []]]));
                 if (selected.roomScan) roomScans.set(doc, { registration: selected.registration, scan: selected.roomScan });
                 else roomScans.delete(doc);
+                staleRoomData.delete(doc);
             } else {
                 registrations.delete(doc);
                 roomLinksByDocument.delete(doc);
@@ -753,12 +789,14 @@ const app = createApp({
                 }
                 const dividers = active.crop.dividers ?? [];
                 const crop = { ...active.crop, dividers: divider ? [...dividers, divider] : dividers.filter((_, index) => index !== removeIndex) };
-                const variants = projectCadPlanVariants(drawing).map((variant) => variant.id === active.id ? { ...variant, crop } : variant);
+                const roomScan = drawing.roomScan && { ...drawing.roomScan, rooms: drawing.roomScan.rooms.map((room) => ({ ...room, data: undefined })) };
+                const variants = projectCadPlanVariants(drawing).map((variant) => variant.id === active.id ? { ...variant, crop, roomScan } : variant);
                 const saved = await saveProjectCadDrawing(projectId, {
-                    ...drawing, floorPlanCrop: crop, floorPlanVariants: variants, activeFloorPlanVariantId: active.id,
+                    ...drawing, floorPlanCrop: crop, roomScan, floorPlanVariants: variants, activeFloorPlanVariantId: active.id,
                 }, drawing.revision);
                 revision = saved.revision;
                 storedProjectDrawing.value = saved;
+                if (roomScans.has(doc)) staleRoomData.add(doc);
                 savedStatus.value = divider ? "已保存开放分界。可重新读取本版房间。" : "已移除开放分界。";
             });
         }
@@ -815,6 +853,7 @@ const app = createApp({
             const registration = showRegistration.value && doc && image ? draftFor(doc, image) : undefined;
             const review = registration ? reviewRegistration(registration) : undefined;
             const roomContext = roomLinkContext.value;
+            const roomScan = doc && roomContext ? currentRoomScan(doc, roomContext.registration) : undefined;
             const storedRoomLinks = doc && roomLinksByDocument.get(doc);
             const planVariants = doc === savedDocument ? projectCadPlanVariants(storedProjectDrawing.value) : [];
             const activePlanVariant = doc === savedDocument ? activeProjectCadPlanVariant(storedProjectDrawing.value) : undefined;
@@ -922,18 +961,30 @@ const app = createApp({
                     ]) : null,
                     doc && roomContext && !showFurnitureLibrary.value ? h(CadRoomLinksPanel, {
                         ...roomContext, doc, busy: locked, pickFurnitureFront, bindProduct: bindFurnitureProduct,
-                        recognizing: !!roomScanController.value, scan: currentRoomScan(doc, roomContext.registration), progress: roomScanProgress.value,
+                        recognizing: !!roomScanController.value, scan: roomScan, progress: roomScanProgress.value,
+                        furnitureReview: roomScan ? roomScans.get(doc)?.furnitureReview : undefined,
                         workspaceStatus: savedStatus.value,
+                        measurementsStale: staleRoomData.has(doc),
                         dividers: activePlanVariant?.crop.dividers, hasPlanVariant: Boolean(activePlanVariant),
                         catalog: furnitureCatalog, products: furnitureProductsByDocument.get(doc) ?? [],
                         links: storedRoomLinks?.get(roomContext.registration.floorPlanId) ?? [],
                         onOpenFurnitureLibrary: (roomId: string) => void run(() => openFurnitureLibrary(roomId)),
-                        onScanRooms: (useVision: boolean) => void scanAllRooms(useVision),
+                        onScanRooms: (useVision: boolean, furnitureRoomId?: string) => void scanAllRooms(useVision, furnitureRoomId),
                         onPickRoomRange: (room: CadScannedRoom) => void pickRoomRange(room),
                         onAddDivider: () => void editPlanDivider(),
                         onRemoveDivider: (index: number) => void editPlanDivider(index),
                         onCancelRecognition: () => roomScanController.value?.abort(),
-                        onChange: (links: CadRoomLink[]) => roomLinksByDocument.set(doc, new Map(storedRoomLinks).set(roomContext.registration.floorPlanId, links)),
+                        onChange: (links: CadRoomLink[], refreshMeasurements?: boolean, refreshRoomId?: string) => {
+                            const { floorPlanId } = roomContext.registration;
+                            const measureLinks = (items: CadRoomLink[] = []) => JSON.stringify(items.map((link) => {
+                                if (link.role !== "furniture") return link;
+                                const { catalogId: _catalogId, ...shape } = link;
+                                return shape;
+                            }));
+                            if (measureLinks(links) !== measureLinks(storedRoomLinks?.get(floorPlanId))) staleRoomData.add(doc);
+                            roomLinksByDocument.set(doc, new Map(storedRoomLinks).set(floorPlanId, links));
+                            if (refreshMeasurements) void scanAllRooms(false, refreshRoomId);
+                        },
                         onClose: () => { roomLinkContext.value = undefined; },
                     }) : null,
                 ]),

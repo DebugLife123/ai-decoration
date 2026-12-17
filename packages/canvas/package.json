@@ -118,6 +118,7 @@
         "./generation-media": "./src/lib/canvas/canvas-generation-helpers.ts",
         "./canvas-export": "./src/lib/canvas/canvas-export.ts",
         "./canvas/components/*": { "types": "./dist/components/canvas/*.d.ts", "default": "./src/components/canvas/*" },
+        "./canvas/lib/canvas-image-data": "./src/lib/canvas/canvas-image-data.ts",
         "./canvas/lib/*": "./src/lib/canvas/*",
         "./canvas/types/*": { "types": "./dist/types/*.d.ts", "default": "./src/types/*" },
         "./types/image": "./src/types/image.ts",
