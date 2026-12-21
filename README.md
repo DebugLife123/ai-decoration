@@ -50,3 +50,9 @@ node --experimental-strip-types --test server/aiGateway.test.mjs src/services/ai
 ## 户型识别生成
 
 AI 创作栏目新增独立的五节点工作流：户型分析、统一设计规划、分空间生图、质量复核与装修汇报。支持用户确认不确定结果，以及 PPT/PDF 导出。配置、接口、运行限制及测试说明见 docs/floorplan-recognition-workflow.md。
+
+## 共享演示账号（按环境启用）
+
+1. 为该环境生成独立的随机密码，设置服务端 `APP_DEMO_PASSWORD`，不要以 `VITE_` 开头或提交到 Git。设置 `DEMO_API_BASE` 为本站 HTTPS 地址，在可信终端运行 `python devtools/provision-demo.py`。它只通过注册/登录接口核验固定的普通个人账号，不重置已有密码，不充值。
+2. 在部署用 `.env` 设置 `APP_DEMO_LOGIN_ENABLED=true`。Compose 会把 `APP_DEMO_LOGIN_ENABLED` 和 `APP_DEMO_PASSWORD` 传给后端容器（Spring 属性 `app.demo.login-enabled`），并用原后端镜像重建该容器。只重建后端容器即可；撤回时关闭开关并重建后端。
+3. 从 `/login` 点击“使用演示账号登录”，应取得普通个人会话。积分另由已登录的平台管理员通过 `POST /api/v1/admin/credits/users/{userId}/grant` 一次性发放；500 积分为 50000 units。核对演示用户 ID 和发放流水后再操作，不要在登录、启动或发布时自动重复发放。
