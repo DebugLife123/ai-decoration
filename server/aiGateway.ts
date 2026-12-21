@@ -15,6 +15,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { CREDIT_COSTS, databaseCredits } from './databaseCredits.ts';
 import { fetchAiUpstream } from './aiTransport.ts';
+import { AiTaskQueue } from './aiTaskQueue.ts';
+import { homedir } from 'node:os';
 
 function insufficient(res: ServerResponse, result: { required: number; balance: number }) {
   return sendJson(res, 402, { error: `积分不足：本次需要 ${result.required} 积分，当前余额 ${result.balance}。请联系管理员核对余额。`, code: 'INSUFFICIENT_CREDITS', required: result.required, balance: result.balance });
@@ -28,6 +30,7 @@ type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: num
 type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
 type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
 type RoomImageEditRequest = { editMode?: 'local' | 'advice'; image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string };
+type RoomEditTaskPayload = { request: RoomImageEditRequest; holdId: { owner: string; id: string } };
 type ImageResult = { imageUrl: string };
 type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; maxAttempts?: number };
 type GenerationJob = {
@@ -587,6 +590,22 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     birdImageTimeoutMs: timeoutValue('AI_DESIGNER_BIRD_TIMEOUT_MS', DEFAULT_BIRD_IMAGE_TIMEOUT_MS),
     imageTimeoutMs: timeoutValue('AI_IMAGE_TIMEOUT_MS', DEFAULT_IMAGE_TIMEOUT_MS),
   };
+  const roomEditTasks = new AiTaskQueue<RoomEditTaskPayload, ImageResult & { model?: string; review?: StructureReview }>({
+    root: env.AI_TASK_DIR || resolve(homedir(), '.decoration', 'designer-plans', '_ai-tasks'),
+    concurrency: Math.max(1, Number(env.AI_TASK_CONCURRENCY || 1)),
+    processors: {
+      'room-image-edit': async (task) => {
+        try {
+          const result = await editRoomImageRequest(config, task.payload.request, { requestId: task.requestId });
+          await settleHold(task.payload.holdId, CREDIT_COSTS.roomEdit, '方案图片编辑');
+          return result;
+        } catch (error) {
+          await refundHold(task.payload.holdId);
+          throw error;
+        }
+      },
+    },
+  });
   const designer = designerPlanApi(env, async (prompt, images) => {
     const content = [{type:'text',text:prompt}, ...images.map(url=>({type:'image_url',image_url:{url,detail:'high'}}))];
     let failure: unknown;
@@ -723,7 +742,31 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
       sendJson(res, 502, { error: error instanceof Error ? error.message : '局部编辑失败，请稍后重试。' });
     }
   };
-  // Coalesce duplicate tabs and reconnects by account + original image + room context.
+  const roomEditTaskMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const path = (req.url || '/').split('?')[0].replace(/^\/+/, '');
+    const identity = await resolveIdentity(req);
+    if (!identity) return sendJson(res, 401, { error: '请先登录后再使用 AI 生成功能。' });
+    if (req.method === 'POST' && !path) {
+      if (!config.apiKey) return sendJson(res, 500, { error: '未检测到 CODEX2API_API_KEY 或 AI_API_KEY。' });
+      const requestId = crypto.randomUUID();
+      const request = await readBody(req) as RoomImageEditRequest;
+      const hold = await holdCredits(identity, CREDIT_COSTS.roomEdit, '方案图片编辑');
+      if (!hold.ok) return insufficient(res, hold);
+      try {
+        const task = await roomEditTasks.submit({ requestId, type: 'room-image-edit', owner: identity.userId, payload: { request, holdId: hold.holdId }, stage: 'queued', message: '图片编辑已进入队列。' });
+        return sendJson(res, 202, { taskId: task.id, requestId, status: task.state, message: task.message });
+      } catch (error) {
+        await refundHold(hold.holdId);
+        return sendJson(res, 503, { error: error instanceof Error ? error.message : '图片编辑任务无法排队。', requestId });
+      }
+    }
+    if (req.method === 'GET' && path) {
+      const task = await roomEditTasks.get(path, identity.userId);
+      if (!task) return sendJson(res, 404, { error: '图片编辑任务不存在或已过期。' });
+      return sendJson(res, 200, task);
+    }
+    return next();
+  };  // Coalesce duplicate tabs and reconnects by account + original image + room context.
   const annotationJobs = new Map<string, { promise: Promise<ImageResult>; expires: number; settled: boolean }>();
   const annotationMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     if (req.method !== 'POST') return next();
@@ -830,6 +873,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     server.middlewares.use('/api/ai/generate', safe(gatewayMiddleware));
     server.middlewares.use('/api/ai/generation-jobs', safe(jobMiddleware));
     server.middlewares.use('/api/ai/edit-room-image', safe(roomEditMiddleware));
+    server.middlewares.use('/api/ai/edit-room-image-jobs', safe(roomEditTaskMiddleware));
     server.middlewares.use('/api/ai/analyze-floorplan', safe(analyzeMiddleware));
     server.middlewares.use('/api/ai/annotate-floorplan', safe(annotationMiddleware));
     server.middlewares.use('/api/ai/public-space-analysis', safe(publicAnalysisMiddleware));
