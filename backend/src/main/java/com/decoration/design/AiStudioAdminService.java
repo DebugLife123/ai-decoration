@@ -134,11 +134,11 @@ public class AiStudioAdminService {
 
     public PublicModels publicModels() {
         var settings = jdbc.queryForObject("select model, allowed_models_json::text, generation_credit_cost from ai_studio_admin_settings where id=1",
-                (rs, row) -> new PublicModelsRow(rs.getString("model"), readStrings(rs.getString("allowed_models_json")), rs.getInt("generation_credit_cost")));
-        List<String> models = settings.allowedModels().isEmpty() && !settings.model().isBlank()
-                ? List.of(settings.model()) : settings.allowedModels();
-        String defaultModel = models.contains(settings.model()) ? settings.model() : models.stream().findFirst().orElse("");
-        return new PublicModels(models, defaultModel, settings.generationCreditCost());
+                (rs, row) -> new PublicModelsRow(firstConfigured(rs.getString("model"), defaultModel),
+                        readStrings(rs.getString("allowed_models_json")), rs.getInt("generation_credit_cost")));
+        List<String> models = configuredModels(settings.allowedModels(), settings.model());
+        String selectedModel = models.contains(settings.model()) ? settings.model() : models.stream().findFirst().orElse("");
+        return new PublicModels(models, selectedModel, settings.generationCreditCost());
     }
 
     private record PublicModelsRow(String model, List<String> allowedModels, int generationCreditCost) { }
