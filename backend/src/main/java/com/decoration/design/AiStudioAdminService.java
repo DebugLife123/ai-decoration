@@ -41,21 +41,39 @@ public class AiStudioAdminService {
     private final AdminAuditLogService audit;
     private final Path storageRoot;
     private final String encryptionSecret;
+    private final String defaultProvider;
+    private final String defaultBaseUrl;
+    private final String defaultModel;
+    private final String defaultApiKey;
 
     public AiStudioAdminService(JdbcTemplate jdbc, ObjectMapper mapper, AdminAuditLogService audit,
             @Value("${app.storage.local-dir:./var/uploads}") String storageDir,
-            @Value("${app.ai-studio.encryption-key:}") String encryptionSecret) {
+            @Value("${app.ai-studio.encryption-key:}") String encryptionSecret,
+            @Value("${app.ai-studio.defaults.provider:openai-compatible}") String defaultProvider,
+            @Value("${app.ai-studio.defaults.base-url:}") String defaultBaseUrl,
+            @Value("${app.ai-studio.defaults.model:}") String defaultModel,
+            @Value("${app.ai-studio.defaults.api-key:}") String defaultApiKey) {
         this.jdbc = jdbc; this.mapper = mapper; this.audit = audit;
         this.storageRoot = Path.of(storageDir).toAbsolutePath().normalize().resolve("ai-studio");
         this.encryptionSecret = encryptionSecret;
+        this.defaultProvider = defaultProvider;
+        this.defaultBaseUrl = defaultBaseUrl;
+        this.defaultModel = defaultModel;
+        this.defaultApiKey = defaultApiKey;
     }
 
     public AdminSettings settings() {
         return jdbc.queryForObject("select provider, base_url, model, allowed_models_json::text, chat_protocol, chat_model, encrypted_api_key is not null as key_set, encrypted_chat_api_key is not null as chat_key_set, templates_json::text, generation_credit_cost, updated_at from ai_studio_admin_settings where id = 1",
-                (rs, row) -> new AdminSettings(rs.getString("provider"), rs.getString("base_url"), rs.getString("model"), readStrings(rs.getString("allowed_models_json")),
-                        rs.getString("chat_protocol"), rs.getString("chat_model"),
-                        rs.getBoolean("key_set"), rs.getBoolean("key_set") ? "••••••••" : "",
-                        readJson(rs.getString("templates_json")), rs.getBoolean("chat_key_set"), rs.getInt("generation_credit_cost"), rs.getTimestamp("updated_at").toInstant()));
+                (rs, row) -> {
+                    String model = firstConfigured(rs.getString("model"), defaultModel);
+                    String encryptedKey = rs.getBoolean("key_set") ? "configured" : defaultApiKey;
+                    return new AdminSettings(firstConfigured(rs.getString("provider"), defaultProvider),
+                            firstConfigured(rs.getString("base_url"), defaultBaseUrl), model,
+                            configuredModels(readStrings(rs.getString("allowed_models_json")), model),
+                            rs.getString("chat_protocol"), rs.getString("chat_model"),
+                            rs.getBoolean("key_set") || !blank(defaultApiKey), !blank(encryptedKey) ? "••••••••" : "",
+                            readJson(rs.getString("templates_json")), rs.getBoolean("chat_key_set"), rs.getInt("generation_credit_cost"), rs.getTimestamp("updated_at").toInstant());
+                });
     }
 
     ChatSettings chatSettings() {
@@ -67,7 +85,22 @@ public class AiStudioAdminService {
 
     GenerationSettings generationSettings() {
         return jdbc.queryForObject("select provider, base_url, model, allowed_models_json::text, encrypted_api_key from ai_studio_admin_settings where id = 1",
-                (rs, row) -> new GenerationSettings(rs.getString("provider"), rs.getString("base_url"), rs.getString("model"), readStrings(rs.getString("allowed_models_json")), rs.getString("encrypted_api_key")));
+                (rs, row) -> {
+                    String model = firstConfigured(rs.getString("model"), defaultModel);
+                    String encryptedKey = rs.getString("encrypted_api_key");
+                    if (blank(encryptedKey) && !blank(defaultApiKey)) encryptedKey = encrypt(defaultApiKey);
+                    return new GenerationSettings(firstConfigured(rs.getString("provider"), defaultProvider),
+                            firstConfigured(rs.getString("base_url"), defaultBaseUrl), model,
+                            configuredModels(readStrings(rs.getString("allowed_models_json")), model), encryptedKey);
+                });
+    }
+
+    private static String firstConfigured(String configured, String fallback) {
+        return blank(configured) ? fallback : configured;
+    }
+    private static boolean blank(String value) { return value == null || value.isBlank(); }
+    private static List<String> configuredModels(List<String> configured, String model) {
+        return configured.isEmpty() && !blank(model) ? List.of(model) : configured;
     }
 
     record GenerationSettings(String provider, String baseUrl, String model, List<String> allowedModels, String encryptedApiKey) { }
