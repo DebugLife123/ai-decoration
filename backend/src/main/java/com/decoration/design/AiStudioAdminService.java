@@ -45,6 +45,8 @@ public class AiStudioAdminService {
     private final String defaultBaseUrl;
     private final String defaultModel;
     private final String defaultApiKey;
+    private final String defaultChatProtocol;
+    private final String defaultChatModel;
 
     public AiStudioAdminService(JdbcTemplate jdbc, ObjectMapper mapper, AdminAuditLogService audit,
             @Value("${app.storage.local-dir:./var/uploads}") String storageDir,
@@ -52,7 +54,9 @@ public class AiStudioAdminService {
             @Value("${app.ai-studio.defaults.provider:openai-compatible}") String defaultProvider,
             @Value("${app.ai-studio.defaults.base-url:}") String defaultBaseUrl,
             @Value("${app.ai-studio.defaults.model:}") String defaultModel,
-            @Value("${app.ai-studio.defaults.api-key:}") String defaultApiKey) {
+            @Value("${app.ai-studio.defaults.api-key:}") String defaultApiKey,
+            @Value("${app.ai-studio.defaults.chat-protocol:OPENAI_RESPONSES}") String defaultChatProtocol,
+            @Value("${app.ai-studio.defaults.chat-model:}") String defaultChatModel) {
         this.jdbc = jdbc; this.mapper = mapper; this.audit = audit;
         this.storageRoot = Path.of(storageDir).toAbsolutePath().normalize().resolve("ai-studio");
         this.encryptionSecret = encryptionSecret;
@@ -60,6 +64,8 @@ public class AiStudioAdminService {
         this.defaultBaseUrl = defaultBaseUrl;
         this.defaultModel = defaultModel;
         this.defaultApiKey = defaultApiKey;
+        this.defaultChatProtocol = defaultChatProtocol;
+        this.defaultChatModel = defaultChatModel;
     }
 
     public AdminSettings settings() {
@@ -78,7 +84,14 @@ public class AiStudioAdminService {
 
     ChatSettings chatSettings() {
         return jdbc.queryForObject("select base_url, chat_protocol, chat_model, coalesce(encrypted_chat_api_key, encrypted_api_key) as encrypted_api_key from ai_studio_admin_settings where id = 1",
-                (rs, row) -> new ChatSettings(rs.getString("base_url"), rs.getString("chat_protocol"), rs.getString("chat_model"), rs.getString("encrypted_api_key")));
+                (rs, row) -> {
+                    String encryptedKey = rs.getString("encrypted_api_key");
+                    if (blank(encryptedKey) && !blank(defaultApiKey)) encryptedKey = encrypt(defaultApiKey);
+                    String protocol = rs.getString("chat_protocol");
+                    if (blank(protocol) || "UNCONFIGURED".equalsIgnoreCase(protocol)) protocol = defaultChatProtocol;
+                    return new ChatSettings(firstConfigured(rs.getString("base_url"), defaultBaseUrl), protocol,
+                            firstConfigured(rs.getString("chat_model"), defaultChatModel), encryptedKey);
+                });
     }
 
     record ChatSettings(String baseUrl, String protocol, String model, String encryptedApiKey) { }
