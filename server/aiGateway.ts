@@ -98,6 +98,27 @@ export function textFrom(payload: any): string {
   const content = payload?.choices?.[0]?.message?.content;
   return Array.isArray(content) ? content.map((item) => item?.text ?? '').join('') : typeof content === 'string' ? content : '';
 }
+const MAX_ASYNC_IMAGE_BYTES = 24 * 1024 * 1024;
+const MAX_IMAGE_DOWNLOAD_ATTEMPTS = 3;
+const IMAGE_DOWNLOAD_ATTEMPT_TIMEOUT_MS = 45_000;
+const MAX_IMAGE_REDIRECTS = 3;
+
+function imageMime(data: Buffer): string | null {
+  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+function inlineImageFromBase64(value: unknown): string | null {
+  if (typeof value !== 'string' || !value || value.length > Math.ceil(MAX_ASYNC_IMAGE_BYTES / 3) * 4) return null;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 === 1) return null;
+  const data = Buffer.from(value, 'base64');
+  if (!data.length || data.length > MAX_ASYNC_IMAGE_BYTES) return null;
+  const mime = imageMime(data);
+  return mime ? `data:${mime};base64,${value}` : null;
+}
+
 export function imageFrom(payload: any): string | null {
   const item = payload?.data?.[0];
   if (typeof item?.b64_json === 'string' && item.b64_json.length > 0) {
@@ -349,42 +370,99 @@ export class AcceptedImageTaskError extends Error {
   constructor(message: string, cause?: unknown) { super(message); this.name = 'AcceptedImageTaskError'; Object.assign(this, { cause }); }
 }
 
-async function downloadAsyncImage(imageUrl: string, requestId: string, deadline: number, base: string): Promise<string> {
+class ImageDownloadError extends Error {
+  retryable: boolean;
+  constructor(message: string, retryable = false) { super(message); this.name = 'ImageDownloadError'; this.retryable = retryable; }
+}
+
+function validateImageUrl(value: string, baseOrigin: string): URL {
   let url: URL;
-  try { url = new URL(imageUrl); } catch { throw new Error('异步生图任务返回了无效图片地址。'); }
-  if (url.protocol !== 'https:' || url.origin !== new URL(base).origin || url.username || url.password) throw new Error('异步生图图片地址不是安全的 HTTPS 地址。');
-  const controller = new AbortController();
-  const timeoutMs = Math.max(1, Math.min(90_000, deadline - Date.now()));
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  const startedAt = Date.now();
-  try {
-    const response = await fetch(url, { signal: controller.signal, redirect: 'error' });
-    if (!response.ok) throw new Error(`异步图片下载失败（HTTP ${response.status}）。`);
-    const declaredLength = Number(response.headers.get('content-length') || 0);
-    if (declaredLength > 24 * 1024 * 1024) throw new Error('异步生成图片超过 24MB 限制。');
-    if (!response.body) throw new Error('异步图片下载响应为空。');
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
+  try { url = new URL(value); } catch { throw new Error('异步生图任务返回了无效图片地址。'); }
+  if (url.protocol !== 'https:' || url.username || url.password || ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(url.hostname)) {
+    throw new ImageDownloadError('异步生图图片地址不是安全的 HTTPS 地址。');
+  }
+  {
+    const baseHost = new URL(baseOrigin).hostname.toLowerCase();
+    const targetHost = url.hostname.toLowerCase();
+    const allowed = url.port === new URL(baseOrigin).port && (targetHost === baseHost || targetHost.endsWith(`.${baseHost}`));
+    if (!allowed) throw new ImageDownloadError('异步生图图片地址跳转到了未允许的域名。');
+  }
+  return url;
+}
+
+async function downloadAsyncImage(imageUrl: string, requestId: string, deadline: number, base: string): Promise<string> {
+  // The provider may return a short-lived CDN URL. Keep the URL constrained to HTTPS,
+  // but allow the provider to redirect from its API host to that CDN.
+  const baseOrigin = new URL(baseUrl(base)).origin;
+  const initialUrl = validateImageUrl(imageUrl, baseOrigin);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= MAX_IMAGE_DOWNLOAD_ATTEMPTS; attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const controller = new AbortController();
+    const timeoutMs = Math.min(IMAGE_DOWNLOAD_ATTEMPT_TIMEOUT_MS, remaining);
+    // Reset the idle timer on progress; a slow but healthy transfer may exceed 45 s.
+    const absoluteTimer = setTimeout(() => controller.abort(), remaining);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const startedAt = Date.now();
+    let current = initialUrl;
+    let redirects = 0;
     let bytes = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > 24 * 1024 * 1024) { await reader.cancel(); throw new Error('异步生成图片超过 24MB 限制。'); }
-      chunks.push(value);
+    try {
+      while (true) {
+        const response = await fetchAiUpstream(current.href, { signal: controller.signal, redirect: 'manual', headers: { Accept: 'image/*' } });
+        timeout.refresh();
+        if ([301, 302, 303, 307, 308].includes(response.status)) {
+          const location = response.headers.get('location');
+          await response.body?.cancel();
+          if (!location || redirects >= MAX_IMAGE_REDIRECTS) throw new ImageDownloadError('异步图片下载重定向次数过多或缺少地址。');
+          current = validateImageUrl(new URL(location, current).toString(), baseOrigin);
+          redirects += 1;
+          continue;
+        }
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw new ImageDownloadError(`异步图片下载失败（HTTP ${response.status}）。`, [408, 425, 429, 500, 502, 503, 504, 524].includes(response.status));
+        }
+        const declaredLength = Number(response.headers.get('content-length') || 0);
+        if (declaredLength > MAX_ASYNC_IMAGE_BYTES) throw new ImageDownloadError('异步生成图片超过 24MB 限制。');
+        if (!response.body) throw new ImageDownloadError('异步图片下载响应为空。', true);
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          timeout.refresh();
+          bytes += value.byteLength;
+          if (bytes > MAX_ASYNC_IMAGE_BYTES) { await reader.cancel(); throw new ImageDownloadError('异步生成图片超过 24MB 限制。'); }
+          chunks.push(value);
+        }
+        const data = Buffer.concat(chunks, bytes);
+        const mime = imageMime(data);
+        if (!mime) throw new ImageDownloadError(`异步图片下载内容不是有效的 PNG、JPEG 或 WEBP 图片（content-type=${response.headers.get('content-type') || 'unknown'}）。`);
+        logAiEvent({ event: 'upstream_image_download', requestId, stage: 'image-download', durationMs: Date.now() - startedAt, status: response.status, inputImageBytes: bytes, attempt, redirects, sourceOrigin: current.origin === baseOrigin ? 'api' : 'cdn', outcome: 'success' });
+        return `data:${mime};base64,${data.toString('base64')}`;
+      }
+    } catch (error) {
+      lastError = error;
+      const timedOut = error instanceof Error && error.name === 'AbortError';
+      logAiEvent({ event: 'upstream_image_download', requestId, stage: 'image-download', durationMs: Date.now() - startedAt, attempt, redirects, sourceOrigin: current.origin === baseOrigin ? 'api' : 'cdn', bytes, timeoutMs, outcome: timedOut ? 'local_timeout' : 'failure', reason: error instanceof ImageDownloadError ? error.message.split('（content-type=')[0] : networkErrorCode(error) || (timedOut ? 'idle_or_total_timeout' : 'network_error') });
+      const retryable = timedOut || !(error instanceof ImageDownloadError) || error.retryable;
+      if (retryable && attempt < MAX_IMAGE_DOWNLOAD_ATTEMPTS && deadline - Date.now() > 0) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(1000 * 2 ** (attempt - 1), Math.max(1, deadline - Date.now()))));
+        // Retry the same signed URL first; the provider task result remains valid.
+        continue;
+      }
+      if (timedOut) throw new AiDeadlineError('异步生成已完成，但下载图片超时。');
+      throw error;
+    } finally {
+      controller.abort();
+      clearTimeout(timeout);
+      clearTimeout(absoluteTimer);
     }
-    const data = Buffer.concat(chunks.map(chunk => Buffer.from(chunk)));
-    const mime = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'image/png'
-      : data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff ? 'image/jpeg'
-        : data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP' ? 'image/webp' : '';
-    if (!mime) throw new Error('异步图片下载内容不是有效的 PNG、JPEG 或 WEBP 图片。');
-    logAiEvent({ event: 'upstream_image_download', requestId, stage: 'image-download', durationMs: Date.now() - startedAt, status: response.status, inputImageBytes: bytes, outcome: 'success' });
-    return `data:${mime};base64,${data.toString('base64')}`;
-  } catch (error) {
-    logAiEvent({ event: 'upstream_image_download', requestId, stage: 'image-download', durationMs: Date.now() - startedAt, outcome: error instanceof Error && error.name === 'AbortError' ? 'local_timeout' : 'failure' });
-    if (error instanceof Error && error.name === 'AbortError') throw new AiDeadlineError('异步生成已完成，但下载图片超时。');
-    throw error;
-  } finally { controller.abort(); clearTimeout(timeout); }
+  }
+  if (lastError instanceof Error && lastError.name === 'AbortError') throw new AiDeadlineError('异步生成已完成，但下载图片超时。');
+  throw lastError instanceof Error ? lastError : new Error('异步图片下载失败。');
 }
 
 export async function callImageAsync(config: GatewayConfig, path: '/images/edits' | '/images/generations', init: RequestInit, context: AiCallContext = {}): Promise<ImageResult> {
@@ -429,8 +507,14 @@ export async function callImageAsync(config: GatewayConfig, path: '/images/edits
       throw new AcceptedImageTaskError(`已受理任务，查询失败（${e instanceof UpstreamError ? e.status : '网络异常'}）。`, e);
     }
     if (task.status === 'completed') {
-      const url = task.result?.data?.[0]?.url || task.image_url;
-      try { return { imageUrl: await downloadAsyncImage(url, requestId, deadline, config.baseUrl) }; }
+      const item = task.result?.data?.[0] || task.data?.[0];
+      const inline = inlineImageFromBase64(item?.b64_json);
+      if (inline) {
+        logAiEvent({ event: 'upstream_image_inline', requestId, stage: 'image-download', inputImageBytes: Math.floor((inline.length - inline.indexOf(',') - 1) * 0.75), outcome: 'success' });
+        return { imageUrl: inline };
+      }
+      const url = item?.url || task.image_url;
+      try { return { imageUrl: await downloadAsyncImage(url, requestId, Date.now() + 180_000, config.baseUrl) }; }
       catch (e) { throw new AcceptedImageTaskError('上游已生成，但图片未下载成功。', e); }
     }
     if (task.status === 'failed') throw new AcceptedImageTaskError(`异步生图任务失败（HTTP ${Number(task.http_status) || '未知'}）。`);
