@@ -171,14 +171,18 @@ class AiStudioGenerationServiceTest {
 
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://www.codex2api.com/v1/images/edits"))
+        server.expect(requestTo("https://www.codex2api.com/v1/images/edits/async"))
                 .andExpect(method(POST))
                 .andExpect(content().string(allOf(
                         containsString("name=\"response_format\""),
                         containsString("\r\nb64_json\r\n"),
                         containsString("name=\"image\"; filename=\"reference.webp\""))))
+                .andRespond(withStatus(HttpStatusCode.valueOf(202)).contentType(MediaType.APPLICATION_JSON)
+                        .header("Retry-After", "0").body("{\"task_id\":\"imgtask_test\"}"));
+        server.expect(requestTo("https://www.codex2api.com/v1/images/tasks/imgtask_test"))
+                .andExpect(method(org.springframework.http.HttpMethod.GET))
                 .andRespond(withSuccess("""
-                        {"data":[{"url":"https://images.example/result.png","b64_json":"AQID"}]}
+                        {"status":"completed","result":{"data":[{"url":"https://images.example/result.png","b64_json":"AQID"}]}}
                         """, MediaType.APPLICATION_JSON));
 
         var service = new AiStudioGenerationService(admin, new ObjectMapper(), ENCRYPTION_SECRET, builder);
@@ -219,7 +223,7 @@ class AiStudioGenerationServiceTest {
 
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://www.codex2api.com/v1/images/edits"))
+        server.expect(requestTo("https://www.codex2api.com/v1/images/edits/async"))
                 .andExpect(method(POST))
                 .andRespond(withStatus(HttpStatusCode.valueOf(status))
                         .contentType(MediaType.TEXT_HTML).body("<html>Gateway timed out</html>"));

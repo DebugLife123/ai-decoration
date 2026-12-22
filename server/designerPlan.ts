@@ -12,12 +12,13 @@ import { databaseCredits, CREDIT_COSTS } from './databaseCredits.ts';
 import { designerRoomNames } from '../src/features/designerPlan/spaces.ts';
 
 type Vision = (prompt: string, images: string[]) => Promise<string>;
-type Render = (prompt: string, images: string[], stage: 'designer-bird-image' | 'designer-room-image') => Promise<string>;
+type Render = (prompt: string, images: string[], stage: 'designer-bird-image' | 'designer-room-image', pending?: { resumeId?: string; checkpoint(id: string): Promise<void> }) => Promise<string>;
 type User = { userId: string; displayName: string };
 type RecordState = DesignerProject & {
   styleNote: string;
   owner: string;
   outputEdits?: OutputEdit[];
+  pendingImage?: { subject: string; attempt: number; id: string };
 };
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const uid = /^[0-9a-f-]{36}$/;
@@ -202,6 +203,7 @@ export function manualImage(value: unknown) {
 type WorkPhase = NonNullable<DesignerProject['retryPhase']>;
 const legacyMissingShot = '无法从当前图纸可靠定位局部或机位，未生成此空间。';
 const decisionMessage = '请选择使用当前鸟瞰进入逐房出图，或先人工修改。';
+const birdReviewTimeoutNote = '鸟瞰图已生成，自动复核超时，未判定通过。请对照原图人工核实。';
 const legacyTimeout = /模型服务响应超时|(?:请求|总耗时)超过 [\d.]+ 秒/;
 function restoreProject(p: RecordState) {
   // Projects saved before checkpoints still retain their source, room queue and candidates.
@@ -213,6 +215,17 @@ function restoreProject(p: RecordState) {
   ) {
     p.phase = 'decision';
     p.message = decisionMessage;
+  }
+  // Older workers blocked on review even after saving the candidate. Offer the same
+  // manual decision as a live review timeout, without replaying a paid operation.
+  const last = p.candidates.at(-1);
+  if (p.phase === 'blocked' && p.retryPhase === 'bird' && !p.pendingImage &&
+      (p.message === '模型响应超时' || legacyTimeout.test(p.message)) &&
+      last?.subject === birdName && last.note === '等待复核' && last.status === 'unknown') {
+    last.note = birdReviewTimeoutNote;
+    p.phase = 'decision';
+    p.message = birdReviewTimeoutNote;
+    delete p.retryPhase;
   }
   if (p.approved && p.sheet && p.phase === 'blocked' && !p.retryPhase && /^\d+ 个空间未通过复核/.test(p.message)) {
     const missing = designerRoomNames(p.sheet.rooms).some(name => !p.candidates.some(c => c.subject === name));
@@ -236,19 +249,20 @@ function interrupted(p: RecordState) {
   }
 }
 class ModelTimeout extends Error {}
-function withTimeoutLabel<A extends unknown[], T>(fn: (...args: A) => Promise<T>) {
+function withTimeoutLabel<A extends unknown[], T>(fn: (...args: A) => Promise<T>, label: string) {
   return async (...args: A) => {
     try {
       return await fn(...args);
     } catch (error) {
       const e = error as Error & { status?: number; code?: string; cause?: { code?: string } };
+      if ((error as { accepted?: boolean } | null)?.accepted) throw error;
       if (
         [408, 504, 524].includes(e?.status ?? 0) ||
         e?.name === 'TimeoutError' ||
         /timeout|timedout|timed out|超时/i.test([e?.code, e?.cause?.code, e?.message].join(' ')) ||
         legacyTimeout.test(e?.message ?? '')
       )
-        throw new ModelTimeout('模型响应超时');
+        throw new ModelTimeout(label, { cause: error });
       throw error;
     }
   };
@@ -260,9 +274,9 @@ export function designerPlanApi(
   renderModel: Render,
   readModel: (image: string) => Promise<PlanSheet>,
 ) {
-  const readSheet = withTimeoutLabel(readModel),
-    vision = withTimeoutLabel(visionModel),
-    render = withTimeoutLabel(renderModel);
+  const readSheet = withTimeoutLabel(readModel, '户型图识读超时，尚未开始生图。'),
+    vision = withTimeoutLabel(visionModel, '视觉分析超时。'),
+    render = withTimeoutLabel(renderModel, '图片生成请求超时。');
   const wallet = databaseCredits(env),
     root = env.DESIGNER_PLAN_DIR || join(homedir(), '.decoration', 'designer-plans');
   const folder = (p: RecordState) => join(root, hash(p.owner), p.id);
@@ -421,12 +435,15 @@ export function designerPlanApi(
                   : prompt,
                 repair && last ? (room ? [...renderRefs, last] : [last, ...renderRefs]) : renderRefs,
                 room ? 'designer-room-image' : 'designer-bird-image',
+                { resumeId: p.pendingImage?.subject === subject && p.pendingImage.attempt === n ? p.pendingImage.id : undefined,
+                  checkpoint: async id => { p.pendingImage = { subject, attempt: n, id }; await save(p); } },
               );
               if (!pic.test(result)) throw err('服务未返回内嵌图片，未采用外部图片地址。');
               return result;
             },
           );
         } catch (error) {
+          if ((error as Error & { accepted?: boolean }).accepted) { if (p.pendingImage) p.retryPhase = room ? 'rooms' : 'bird'; throw error; }
           const previous = p.candidates.find(candidate => candidate.subject === subject && candidate.attempt === n - 1);
           if (!room) throw error;
           if (!previous) {
@@ -446,6 +463,7 @@ export function designerPlanApi(
           note: '等待复核',
           attempt: n,
         };
+        delete p.pendingImage;
         p.candidates.push(c);
         p.message = `${subject} · 正在对照原图复核`;
         await save(p);
@@ -458,13 +476,12 @@ export function designerPlanApi(
       );
         v = verdict(review, !room, !!room);
       } catch (error) {
-        if (!room && error instanceof ModelTimeout) throw error;
         if (room) {
           c.note = '单空间复核记录不完整，机位及布局待核实。';
           await save(p);
           return false;
         }
-        c.note = '自动复核记录不完整，请设计师对照原图核实。';
+        c.note = error instanceof ModelTimeout ? birdReviewTimeoutNote : '自动复核记录不完整，请设计师对照原图核实。';
         await save(p);
         return false;
       }
@@ -497,7 +514,7 @@ export function designerPlanApi(
       } else if (phase === 'bird') {
         await runView(p, u, '全屋鸟瞰');
         p.phase = 'decision';
-        p.message = decisionMessage;
+        p.message = p.candidates.at(-1)?.note === birdReviewTimeoutNote ? birdReviewTimeoutNote : decisionMessage;
       } else {
         const names = designerRoomNames(p.sheet!.rooms);
         for (const room of p.sheet!.rooms.filter((r) => names.includes(r.label))) {
@@ -560,6 +577,7 @@ export function designerPlanApi(
       if (!activeAtReadStart && !active.has(id)) interrupted(p);
       if (req.method === 'GET' && !action) {
         const {
+          pendingImage: _pending,
           owner: _owner,
           styleNote: _note,
           outputEdits: _edits,

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 
 const config = parseEnv(readFileSync(new URL('../.env', import.meta.url), 'utf8'));
-const backendKeys = /^(CREDIT_GATEWAY_SECRET|APP_DEMO_LOGIN_ENABLED|APP_DEMO_PASSWORD|JWT_SECRET|SERVER_PORT|CORS_ALLOWED_ORIGINS|APP_UPLOAD_DIR|DATABASE_.*|ADMIN_BOOTSTRAP_.*)$/;
+const backendKeys = /^(AI_IMAGE_MODE|CREDIT_GATEWAY_SECRET|APP_DEMO_LOGIN_ENABLED|APP_DEMO_PASSWORD|JWT_SECRET|SERVER_PORT|CORS_ALLOWED_ORIGINS|APP_UPLOAD_DIR|DATABASE_.*|ADMIN_BOOTSTRAP_.*)$/;
 const backendEnv = Object.fromEntries(Object.entries(config).filter(([key]) => backendKeys.test(key)));
 const env = {
   ...process.env,

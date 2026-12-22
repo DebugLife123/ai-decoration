@@ -6,7 +6,7 @@ import { createBackendProxyPlugin } from './server/backendProxy.js'
 import { adminDevicePlugin } from './server/adminDevice.js'
 import { resolve } from 'node:path'
 
-const aiEnvKeys = ['CODEX2API_API_KEY', 'AI_IMAGE_API_KEY', 'AI_BASE_URL', 'AI_VISION_MODEL', 'AI_IMAGE_MODEL', 'AI_API_KEY', 'AI_MODEL', 'IMAGE_MODEL', 'AI_VISION_FALLBACK_MODELS', 'AI_ANALYSIS_TOTAL_TIMEOUT_MS', 'AI_ANALYSIS_TIMEOUT_MS', 'AI_REVIEW_TIMEOUT_MS', 'AI_IMAGE_TIMEOUT_MS', 'AI_DESIGNER_BIRD_TIMEOUT_MS', 'CREDIT_GATEWAY_SECRET']
+const aiEnvKeys = ['CODEX2API_API_KEY', 'AI_IMAGE_API_KEY', 'AI_BASE_URL', 'AI_IMAGE_MODE', 'AI_VISION_MODEL', 'AI_IMAGE_MODEL', 'AI_API_KEY', 'AI_MODEL', 'IMAGE_MODEL', 'AI_VISION_FALLBACK_MODELS', 'AI_ANALYSIS_TOTAL_TIMEOUT_MS', 'AI_ANALYSIS_TIMEOUT_MS', 'AI_REVIEW_TIMEOUT_MS', 'AI_IMAGE_TIMEOUT_MS', 'AI_DESIGNER_BIRD_TIMEOUT_MS', 'CREDIT_GATEWAY_SECRET']
 
 export default defineConfig(() => {
   const env = process.env as Record<string, string | undefined>
@@ -26,6 +26,7 @@ export default defineConfig(() => {
     baseUrl: loadedEnv.AI_BASE_URL || 'https://codex2api.com',
     apiKey: loadedEnv.CODEX2API_API_KEY || loadedEnv.AI_API_KEY || '',
     imageApiKey: loadedEnv.AI_IMAGE_API_KEY,
+    imageMode: loadedEnv.AI_IMAGE_MODE,
     visionModel: loadedEnv.AI_VISION_MODEL || loadedEnv.AI_MODEL || 'gpt-6.3-astra',
     imageModel: loadedEnv.AI_IMAGE_MODEL || loadedEnv.IMAGE_MODEL || 'gpt-image-1',
     visionFallbackModels: (loadedEnv.AI_VISION_FALLBACK_MODELS || '').split(',').map(model => model.trim()).filter(Boolean),

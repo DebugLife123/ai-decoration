@@ -134,11 +134,7 @@ public class AiStudioGenerationService {
             body.put("size", requestSize(model, request.ratio())).put("quality", quality(request.resolution()));
             if (request.transparent()) body.put("background", "transparent");
         }
-        return client.post().uri(endpoint(settings.baseUrl(), "images/generations"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("Authorization", "Bearer " + key)
-                .body(body.toString())
-                .retrieve().body(JsonNode.class);
+        return imageCall(endpoint(settings.baseUrl(), "images/generations"), key, MediaType.APPLICATION_JSON, body.toString());
     }
 
     private JsonNode callEdit(AiStudioAdminService.GenerationSettings settings, String key, String model,
@@ -156,11 +152,7 @@ public class AiStudioGenerationService {
             body.set("image", mapper.createObjectNode()
                     .put("type", "image_url")
                     .put("url", "data:" + stored.mediaType() + ";base64," + Base64.getEncoder().encodeToString(bytes)));
-            return client.post().uri(endpoint(settings.baseUrl(), "images/edits"))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header("Authorization", "Bearer " + key)
-                    .body(body.toString())
-                    .retrieve().body(JsonNode.class);
+            return imageCall(endpoint(settings.baseUrl(), "images/edits"), key, MediaType.APPLICATION_JSON, body.toString());
         }
         var image = new ByteArrayResource(bytes) { @Override public String getFilename() { return stored.fileName(); } };
         HttpHeaders imageHeaders = new HttpHeaders();
@@ -181,11 +173,44 @@ public class AiStudioGenerationService {
             }
         }
         form.add("image", new HttpEntity<>(image, imageHeaders));
-        return client.post().uri(editEndpoint)
-                .contentType(MediaType.MULTIPART_FORM_DATA)
-                .header("Authorization", "Bearer " + key)
-                .body(form)
-                .retrieve().body(JsonNode.class);
+        return imageCall(editEndpoint, key, MediaType.MULTIPART_FORM_DATA, form);
+    }
+
+    @Value("${AI_IMAGE_MODE:auto}")
+    private String imageMode = "auto";
+
+    private JsonNode imageCall(String endpoint, String key, MediaType type, Object body) {
+        URI uri = URI.create(endpoint);
+        boolean async = !"sync".equalsIgnoreCase(imageMode) && "https".equals(uri.getScheme())
+                && List.of("www.codex2api.com", "codex2api.com").contains(uri.getHost());
+        var response = client.post().uri(async ? endpoint + "/async" : endpoint).contentType(type)
+                .header("Authorization", "Bearer " + key).body(body).retrieve().toEntity(JsonNode.class);
+        if (!async) return response.getBody();
+        JsonNode task = response.getBody();
+        String id = task == null ? "" : task.path("task_id").asText(task.path("id").asText(""));
+        if (response.getStatusCode().value() != 202 || !id.matches("[A-Za-z0-9_-]{1,180}"))
+            throw providerError("上游未返回有效的异步图片任务编号，请核对提交记录");
+        String query = endpoint.substring(0, endpoint.lastIndexOf("/")) + "/tasks/" + id;
+        long limit = System.currentTimeMillis() + Duration.ofMinutes(15).toMillis();
+        while (task != null) {
+            long expiry = task.path("expires_at").asLong(0);
+            if (expiry > 0) limit = Math.min(limit, TimeUnit.SECONDS.toMillis(expiry));
+            long wait = 3000;
+            String retry = response.getHeaders().getFirst("Retry-After");
+            if (retry != null && retry.matches("[0-9]{1,6}")) wait = Long.parseLong(retry) * 1000;
+            if (System.currentTimeMillis() + wait >= limit) break;
+            try { Thread.sleep(wait); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); throw providerError("异步图片等待中断，未重新提交"); }
+            response = client.get().uri(query).header("Authorization", "Bearer " + key).retrieve().toEntity(JsonNode.class);
+            task = response.getBody();
+            if (task == null) break;
+            switch (task.path("status").asText()) {
+                case "completed": return task.path("result");
+                case "processing": continue;
+                default: throw providerError("异步图片任务未成功，未重新提交");
+            }
+        }
+        throw providerError("异步图片任务等待结束，未重新提交");
     }
 
     private List<GeneratedImage> readImages(JsonNode payload) {

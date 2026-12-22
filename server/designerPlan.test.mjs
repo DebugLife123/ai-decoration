@@ -229,7 +229,6 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       if (direct) {
         await waitFor('blocked'); await simulateRestart('bird');
         await retry('bird', 0);
-        await retry('bird', 0);
       }
       const manual = await waitFor('decision');
       assert.ok(renders.length && renders.every(r => r.stage === 'designer-bird-image'));
@@ -265,8 +264,9 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       }
       assert.deepEqual(
         manual.candidates.map((c) => [c.attempt, c.status]),
-        [[3, 'fail']],
+        [[3, direct ? 'unknown' : 'fail']],
       );
+      if (direct) assert.match(manual.message, /鸟瞰图已生成，自动复核超时/);
       assert.equal(renders.length, 3);
       for (const r of renders) assert.match(r.prompt, /可开启窗扇关闭/);
       assert.match(renders[2].prompt, /应为 open，实见 closed/);
@@ -297,7 +297,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         assert.deepEqual((await waitFor('done')).candidates, done.candidates);
         assert.equal(done.approved, image);
         assert.equal(renders.length, 5);
-        assert.equal(reviews, 4);
+        assert.equal(reviews, 3);
         assert.deepEqual(
           done.candidates.map((c) => c.subject),
           ['全屋鸟瞰', '客厅', '主卧'],
