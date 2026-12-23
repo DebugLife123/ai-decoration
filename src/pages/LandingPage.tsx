@@ -281,6 +281,7 @@ export default function LandingPage() {
       <div className="ld-footer-legal">
         <span>湖南省易装盟匠信息科技有限公司</span>
         <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">湘ICP备2026061493号-1</a>
+        <a href="https://beian.mps.gov.cn/#/query/webSearch?code=43040802000261" target="_blank" rel="noopener noreferrer">湘公网安备43040802000261号</a>
       </div>
     </footer>
   </div>;
