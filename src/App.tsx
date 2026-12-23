@@ -51,6 +51,7 @@ import AdminSaasPlansPage from './pages/AdminSaasPlansPage';
 import AdminResellersPage from './pages/AdminResellersPage';
 import ResellerPage from './pages/ResellerPage';
 import ResellerLoginPage from './pages/ResellerLoginPage';
+import LegalDocumentPage from './pages/LegalDocumentPage';
 
 function RoleRoute({ role, children }: { role: 'consumer' | 'business' | 'reseller'; children: ReactNode }) {
   const currentRole = useAppStore((state) => state.role);
@@ -92,7 +93,7 @@ function App() {
   const isAuthenticated = useAppStore((state) => Boolean(state.authSession));
   const loadProjects = useAppStore((state) => state.loadProjects);
   const location = useLocation();
-  const isPublicDisplay = !isAuthenticated && (/^\/(?:inspiration|materials|cases|budget|subscription)?\/?$/.test(location.pathname) || /^\/companies\/[^/]+\/?$/.test(location.pathname));
+  const isPublicDisplay = !isAuthenticated && (/^\/(?:inspiration|materials|cases|budget|subscription)?\/?$/.test(location.pathname) || /^\/companies\/[^/]+\/?$/.test(location.pathname) || /^\/legal\/(?:user-agreement|privacy-policy|refunds)\/?$/.test(location.pathname));
 
   useEffect(() => {
     if (isAuthenticated && role !== 'admin' && role !== 'reseller') void loadProjects();
@@ -117,6 +118,7 @@ function App() {
           <Route path="/login/demo" element={isAuthenticated ? <Navigate to={safeLoginDestination(new URLSearchParams(location.search).get('next')) || '/'} replace /> : <DemoLoginPage />} />
           <Route path="/admin/login" element={isAuthenticated ? <Navigate to={role === 'admin' ? '/admin' : role === 'business' ? '/business' : '/'} replace /> : <AdminLoginPage />} />
           <Route path="/" element={isAuthenticated ? <RoleRoute role="consumer"><LandingPage /></RoleRoute> : <LandingPage />} />
+          <Route path="/legal/:document" element={<LegalDocumentPage />} />
           <Route path="/inspiration" element={<PublicDisplayRoute><InspirationPage /></PublicDisplayRoute>} />
           <Route path="/ai-studio/library" element={<RoleRoute role="consumer"><Suspense fallback={<p role="status">正在读取创作记录…</p>}><StudioPreview archive /></Suspense></RoleRoute>} />
           <Route path="/ai-studio/*" element={<RoleRoute role="consumer"><Suspense fallback={<p role="status">正在打开创作台…</p>}><StudioPreview /></Suspense></RoleRoute>} />
