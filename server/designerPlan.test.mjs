@@ -169,9 +169,9 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       };
       const source = await png('white'),
         replacement = await png('red');
-      const render = async (prompt, images, stage) => {
+      const render = async (prompt, images) => {
         if (renders.length === 1) timeoutOnce('render-repair');
-        renders.push({ prompt, images, stage });
+        renders.push({ prompt, images });
         versions.push(await png({ r: 20 * renders.length, g: 50, b: 60 }));
         return versions.at(-1);
       };
@@ -229,9 +229,9 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       if (direct) {
         await waitFor('blocked'); await simulateRestart('bird');
         await retry('bird', 0);
+        await retry('bird', 0);
       }
       const manual = await waitFor('decision');
-      assert.ok(renders.length && renders.every(r => r.stage === 'designer-bird-image'));
       if (mode === 'incomplete') {
         assert.equal(manual.candidates.length, 1);
         const [bird] = manual.candidates;
@@ -255,7 +255,6 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         const done = await waitFor('done');
         assert.equal(done.approved, adopted);
         assert.equal(renders.length, 2);
-        assert.equal(renders[1].stage, 'designer-room-image');
         assert.deepEqual(renders[1].images, [
           await cropReference(source, shot.cadBox),
           await cropReference(replacement, shot.birdBox),
@@ -264,9 +263,8 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
       }
       assert.deepEqual(
         manual.candidates.map((c) => [c.attempt, c.status]),
-        [[3, direct ? 'unknown' : 'fail']],
+        [[3, 'fail']],
       );
-      if (direct) assert.match(manual.message, /鸟瞰图已生成，自动复核超时/);
       assert.equal(renders.length, 3);
       for (const r of renders) assert.match(r.prompt, /可开启窗扇关闭/);
       assert.match(renders[2].prompt, /应为 open，实见 closed/);
@@ -297,7 +295,7 @@ for (const mode of ['manual', 'retry', 'incomplete', 'recompose', 'blocked-passa
         assert.deepEqual((await waitFor('done')).candidates, done.candidates);
         assert.equal(done.approved, image);
         assert.equal(renders.length, 5);
-        assert.equal(reviews, 3);
+        assert.equal(reviews, 4);
         assert.deepEqual(
           done.candidates.map((c) => c.subject),
           ['全屋鸟瞰', '客厅', '主卧'],

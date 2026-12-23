@@ -15,14 +15,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { CREDIT_COSTS, databaseCredits } from './databaseCredits.ts';
 import { fetchAiUpstream } from './aiTransport.ts';
-import { AiTaskQueue } from './aiTaskQueue.ts';
-import { homedir } from 'node:os';
 
 function insufficient(res: ServerResponse, result: { required: number; balance: number }) {
   return sendJson(res, 402, { error: `积分不足：本次需要 ${result.required} 积分，当前余额 ${result.balance}。请联系管理员核对余额。`, code: 'INSUFFICIENT_CREDITS', required: result.required, balance: result.balance });
 }
 
-export type GatewayConfig = { baseUrl: string; apiKey: string; imageApiKey?: string; visionModel: string; imageModel: string; analysisTimeoutMs?: number; visionFallbackModels?: string[]; analysisTotalTimeoutMs?: number; reviewTimeoutMs?: number; imageTimeoutMs?: number; birdImageTimeoutMs?: number; imageMode?: string };
+export type GatewayConfig = { baseUrl: string; apiKey: string; imageApiKey?: string; visionModel: string; imageModel: string; analysisTimeoutMs?: number; visionFallbackModels?: string[]; analysisTotalTimeoutMs?: number; reviewTimeoutMs?: number; imageTimeoutMs?: number };
 type RoomBounds = { x: number; y: number; width: number; height: number };
 type RoomEvidence = { type: string; detail: string };
 type IdentifiedRoom = { id?: string; name: string; description: string; suggestedName?: string; confidence?: number | null; status?: 'confirmed' | 'identified' | 'unknown'; evidence?: RoomEvidence[]; adjacentTo?: string[]; bounds?: RoomBounds | null };
@@ -30,9 +28,8 @@ type PlanImageMeta = { sourceWidth: number; sourceHeight: number; sentWidth: num
 type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: string; photo?: string; floorPlan?: string; imageMeta?: PlanImageMeta; photos?: string[]; source?: 'cad' | 'floorplan'; analysis?: string; rooms?: IdentifiedRoom[]; selectedRooms?: string[]; roomReferenceImages?: { name: string; image: string }[]; taskId?: string; templateId?: string; styleReferenceImage?: string; referenceAssetId?: string };
 type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
 type RoomImageEditRequest = { editMode?: 'local' | 'advice'; image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string };
-type RoomEditTaskPayload = { request: RoomImageEditRequest; holdId: { owner: string; id: string } };
 type ImageResult = { imageUrl: string };
-type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; resumeId?: string; checkpoint?: (id: string) => Promise<void>; onResponse?: (r: Response) => void; maxAttempts?: number; timeoutMs?: number };
+type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; maxAttempts?: number };
 type GenerationJob = {
   id: string;
   requestId: string;
@@ -68,7 +65,6 @@ function baseUrl(value: string) { return value.replace(/\/+$/, '').replace(/\/v1
 const DEFAULT_ANALYSIS_TIMEOUT_MS = 120_000;
 const DEFAULT_REVIEW_TIMEOUT_MS = 90_000;
 const DEFAULT_IMAGE_TIMEOUT_MS = 180_000;
-const DEFAULT_BIRD_IMAGE_TIMEOUT_MS = 360_000;
 function imageByteLength(image: string) {
   const comma = image.indexOf(',');
   return comma >= 0 ? Math.floor((image.length - comma - 1) * 0.75) : 0;
@@ -98,27 +94,6 @@ export function textFrom(payload: any): string {
   const content = payload?.choices?.[0]?.message?.content;
   return Array.isArray(content) ? content.map((item) => item?.text ?? '').join('') : typeof content === 'string' ? content : '';
 }
-const MAX_ASYNC_IMAGE_BYTES = 24 * 1024 * 1024;
-const MAX_IMAGE_DOWNLOAD_ATTEMPTS = 3;
-const IMAGE_DOWNLOAD_ATTEMPT_TIMEOUT_MS = 45_000;
-const MAX_IMAGE_REDIRECTS = 3;
-
-function imageMime(data: Buffer): string | null {
-  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
-  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  return null;
-}
-
-function inlineImageFromBase64(value: unknown): string | null {
-  if (typeof value !== 'string' || !value || value.length > Math.ceil(MAX_ASYNC_IMAGE_BYTES / 3) * 4) return null;
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 === 1) return null;
-  const data = Buffer.from(value, 'base64');
-  if (!data.length || data.length > MAX_ASYNC_IMAGE_BYTES) return null;
-  const mime = imageMime(data);
-  return mime ? `data:${mime};base64,${value}` : null;
-}
-
 export function imageFrom(payload: any): string | null {
   const item = payload?.data?.[0];
   if (typeof item?.b64_json === 'string' && item.b64_json.length > 0) {
@@ -158,12 +133,11 @@ export class InvalidAnalysisError extends Error {}
 
 export async function callApi(config: GatewayConfig, path: string, init: RequestInit, context: AiCallContext = {}) {
   const isImageRequest = path.startsWith('/images/');
-  const isDesignerBird = isImageRequest && context.stage === 'designer-bird-image';
-  const timeoutMs = context.timeoutMs || (isDesignerBird ? config.birdImageTimeoutMs || DEFAULT_BIRD_IMAGE_TIMEOUT_MS : isImageRequest
+  const timeoutMs = isImageRequest
     ? config.imageTimeoutMs || DEFAULT_IMAGE_TIMEOUT_MS
     : context.stage === 'room-review'
       ? config.reviewTimeoutMs || DEFAULT_REVIEW_TIMEOUT_MS
-      : config.analysisTimeoutMs || DEFAULT_ANALYSIS_TIMEOUT_MS);
+      : config.analysisTimeoutMs || DEFAULT_ANALYSIS_TIMEOUT_MS;
   const startedAt = Date.now();
   const requestId = context.requestId || crypto.randomUUID();
   const inputImageBytes = context.inputImageBytes ?? (typeof init.body === 'string' ? [...init.body.matchAll(/data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=]+)/gi)].reduce((sum, match) => sum + Math.floor(match[1].length * 0.75), 0) : undefined);
@@ -176,16 +150,13 @@ export async function callApi(config: GatewayConfig, path: string, init: Request
     let status: number | undefined;
     let upstreamRequestId: string | undefined;
     let responseReceived = false;
-    let headersMs: number | undefined;
     try {
       const apiKey = isImageRequest ? config.imageApiKey || config.apiKey : config.apiKey;
       const response = await fetchAiUpstream(`${baseUrl(config.baseUrl)}/v1${path}`, {
         ...init,
         signal: controller.signal,
         headers: { Authorization: `Bearer ${apiKey}`, ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...init.headers },
-      }, isDesignerBird);
-      context.onResponse?.(response);
-      headersMs = Date.now() - attemptStartedAt;
+      });
       responseReceived = true;
       status = response.status;
       upstreamRequestId = response.headers.get('x-request-id') || response.headers.get('request-id') || undefined;
@@ -196,18 +167,18 @@ export async function callApi(config: GatewayConfig, path: string, init: Request
       const raw = await response.text();
       let payload: any;
       try { payload = raw ? JSON.parse(raw) : {}; } catch { payload = { raw }; }
-      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, timeoutMs, headersMs, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: 'success' });
+      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: 'success' });
       return payload;
     } catch (error) {
       lastError = error;
       const retryableStatus = !isImageRequest && error instanceof UpstreamError && [408, 429, 502, 503, 504, 524].includes(error.status);
       const retryableNetwork = !responseReceived && !(error instanceof UpstreamError) && !(error instanceof Error && error.name === 'AbortError');
       if (attempt < maxAttempts && (retryableStatus || retryableNetwork)) {
-        logAiEvent({ event: 'upstream_retry', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: retryableNetwork ? networkErrorCode(error) : undefined, timeoutMs, headersMs, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, reason: retryableStatus ? `http_${error instanceof UpstreamError ? error.status : 'error'}` : 'network_error' });
+        logAiEvent({ event: 'upstream_retry', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: retryableNetwork ? networkErrorCode(error) : undefined, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, reason: retryableStatus ? `http_${error instanceof UpstreamError ? error.status : 'error'}` : 'network_error' });
         await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
         continue;
       }
-      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: !responseReceived ? networkErrorCode(error) : undefined, timeoutMs, headersMs, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: error instanceof Error && error.name === 'AbortError' ? 'local_timeout' : 'failure' });
+      logAiEvent({ event: 'upstream_request', requestId, operation: context.operation || 'unspecified', stage: context.stage || path, path, model: context.model, inputImageBytes, attempt, status, upstreamRequestId, networkErrorCode: !responseReceived ? networkErrorCode(error) : undefined, attemptDurationMs: Date.now() - attemptStartedAt, durationMs: Date.now() - startedAt, outcome: error instanceof Error && error.name === 'AbortError' ? 'local_timeout' : 'failure' });
       if (error instanceof Error && error.name === 'AbortError') throw new AiDeadlineError(`${context.stage === 'room-review' ? '效果图复核' : isImageRequest ? '图片生成' : 'AI 分析'}请求超过 ${timeoutMs / 1000} 秒，本次步骤未完成。`);
       if (error instanceof UpstreamError) throw error;
       throw Object.assign(new AiConnectionError(`上游接口连接失败：${error instanceof Error ? error.message : '未知网络错误'}`), { code: networkErrorCode(error) });
@@ -365,169 +336,11 @@ export function roomsFrom(text: string): IdentifiedRoom[] {
   throw new Error('户型识别模型未返回有效空间列表，请重试或更换清晰的户型图片。');
 }
 
-export class AcceptedImageTaskError extends Error {
-  accepted = true;
-  constructor(message: string, cause?: unknown) { super(message); this.name = 'AcceptedImageTaskError'; Object.assign(this, { cause }); }
-}
-
-class ImageDownloadError extends Error {
-  retryable: boolean;
-  constructor(message: string, retryable = false) { super(message); this.name = 'ImageDownloadError'; this.retryable = retryable; }
-}
-
-function validateImageUrl(value: string, baseOrigin: string): URL {
-  let url: URL;
-  try { url = new URL(value); } catch { throw new Error('异步生图任务返回了无效图片地址。'); }
-  if (url.protocol !== 'https:' || url.username || url.password || ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(url.hostname)) {
-    throw new ImageDownloadError('异步生图图片地址不是安全的 HTTPS 地址。');
-  }
-  {
-    const baseHost = new URL(baseOrigin).hostname.toLowerCase();
-    const targetHost = url.hostname.toLowerCase();
-    const allowed = url.port === new URL(baseOrigin).port && (targetHost === baseHost || targetHost.endsWith(`.${baseHost}`));
-    if (!allowed) throw new ImageDownloadError('异步生图图片地址跳转到了未允许的域名。');
-  }
-  return url;
-}
-
-async function downloadAsyncImage(imageUrl: string, requestId: string, deadline: number, base: string): Promise<string> {
-  // The provider may return a short-lived CDN URL. Keep the URL constrained to HTTPS,
-  // but allow the provider to redirect from its API host to that CDN.
-  const baseOrigin = new URL(baseUrl(base)).origin;
-  const initialUrl = validateImageUrl(imageUrl, baseOrigin);
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= MAX_IMAGE_DOWNLOAD_ATTEMPTS; attempt += 1) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) break;
-    const controller = new AbortController();
-    const timeoutMs = Math.min(IMAGE_DOWNLOAD_ATTEMPT_TIMEOUT_MS, remaining);
-    // Reset the idle timer on progress; a slow but healthy transfer may exceed 45 s.
-    const absoluteTimer = setTimeout(() => controller.abort(), remaining);
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    const startedAt = Date.now();
-    let current = initialUrl;
-    let redirects = 0;
-    let bytes = 0;
-    try {
-      while (true) {
-        const response = await fetchAiUpstream(current.href, { signal: controller.signal, redirect: 'manual', headers: { Accept: 'image/*' } });
-        timeout.refresh();
-        if ([301, 302, 303, 307, 308].includes(response.status)) {
-          const location = response.headers.get('location');
-          await response.body?.cancel();
-          if (!location || redirects >= MAX_IMAGE_REDIRECTS) throw new ImageDownloadError('异步图片下载重定向次数过多或缺少地址。');
-          current = validateImageUrl(new URL(location, current).toString(), baseOrigin);
-          redirects += 1;
-          continue;
-        }
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new ImageDownloadError(`异步图片下载失败（HTTP ${response.status}）。`, [408, 425, 429, 500, 502, 503, 504, 524].includes(response.status));
-        }
-        const declaredLength = Number(response.headers.get('content-length') || 0);
-        if (declaredLength > MAX_ASYNC_IMAGE_BYTES) throw new ImageDownloadError('异步生成图片超过 24MB 限制。');
-        if (!response.body) throw new ImageDownloadError('异步图片下载响应为空。', true);
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          timeout.refresh();
-          bytes += value.byteLength;
-          if (bytes > MAX_ASYNC_IMAGE_BYTES) { await reader.cancel(); throw new ImageDownloadError('异步生成图片超过 24MB 限制。'); }
-          chunks.push(value);
-        }
-        const data = Buffer.concat(chunks, bytes);
-        const mime = imageMime(data);
-        if (!mime) throw new ImageDownloadError(`异步图片下载内容不是有效的 PNG、JPEG 或 WEBP 图片（content-type=${response.headers.get('content-type') || 'unknown'}）。`);
-        logAiEvent({ event: 'upstream_image_download', requestId, stage: 'image-download', durationMs: Date.now() - startedAt, status: response.status, inputImageBytes: bytes, attempt, redirects, sourceOrigin: current.origin === baseOrigin ? 'api' : 'cdn', outcome: 'success' });
-        return `data:${mime};base64,${data.toString('base64')}`;
-      }
-    } catch (error) {
-      lastError = error;
-      const timedOut = error instanceof Error && error.name === 'AbortError';
-      logAiEvent({ event: 'upstream_image_download', requestId, stage: 'image-download', durationMs: Date.now() - startedAt, attempt, redirects, sourceOrigin: current.origin === baseOrigin ? 'api' : 'cdn', bytes, timeoutMs, outcome: timedOut ? 'local_timeout' : 'failure', reason: error instanceof ImageDownloadError ? error.message.split('（content-type=')[0] : networkErrorCode(error) || (timedOut ? 'idle_or_total_timeout' : 'network_error') });
-      const retryable = timedOut || !(error instanceof ImageDownloadError) || error.retryable;
-      if (retryable && attempt < MAX_IMAGE_DOWNLOAD_ATTEMPTS && deadline - Date.now() > 0) {
-        await new Promise(resolve => setTimeout(resolve, Math.min(1000 * 2 ** (attempt - 1), Math.max(1, deadline - Date.now()))));
-        // Retry the same signed URL first; the provider task result remains valid.
-        continue;
-      }
-      if (timedOut) throw new AiDeadlineError('异步生成已完成，但下载图片超时。');
-      throw error;
-    } finally {
-      controller.abort();
-      clearTimeout(timeout);
-      clearTimeout(absoluteTimer);
-    }
-  }
-  if (lastError instanceof Error && lastError.name === 'AbortError') throw new AiDeadlineError('异步生成已完成，但下载图片超时。');
-  throw lastError instanceof Error ? lastError : new Error('异步图片下载失败。');
-}
-
-export async function callImageAsync(config: GatewayConfig, path: '/images/edits' | '/images/generations', init: RequestInit, context: AiCallContext = {}): Promise<ImageResult> {
-  const requestId = context.requestId || crypto.randomUUID();
-  const asyncMode = config.imageMode === 'async' || (config.imageMode !== 'sync' && ['https://www.codex2api.com', 'https://codex2api.com'].includes(new URL(config.baseUrl).origin));
-  if (!asyncMode && !context.resumeId) {
-    const imageUrl = imageFrom(await callApi(config, path, init, context));
-    if (!imageUrl) throw new Error('模型未返回图片。');
-    return { imageUrl };
-  }
-  const budget = context.stage === 'designer-bird-image' ? config.birdImageTimeoutMs || DEFAULT_BIRD_IMAGE_TIMEOUT_MS : config.imageTimeoutMs || DEFAULT_IMAGE_TIMEOUT_MS;
-  const deadline = Date.now() + budget;
-  let expires = deadline, wait = 3000, status = 0;
-  const onResponse = (r: Response) => {
-    status = r.status;
-    const seconds = Number(r.headers.get('retry-after') ?? 3);
-    wait = Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds * 1000, deadline - Date.now()) : 3000;
-  };
-  let id = context.resumeId;
-  if (!id) {
-    try {
-      const submitted = await callApi(config, `${path}/async`, init, { ...context, requestId, onResponse, stage: `${context.stage || 'image'}-submit`, timeoutMs: 60_000, maxAttempts: 1 });
-      id = submitted?.task_id || submitted?.id;
-      if (status !== 202 || !id || !/^[A-Za-z0-9_-]{1,180}$/.test(id)) throw new Error();
-      if (submitted.expires_at > 0) expires = Math.min(deadline, submitted.expires_at * 1000);
-      await context.checkpoint?.(id);
-    } catch (e) {
-      if (e instanceof UpstreamError && e.status < 500) throw e;
-      throw new AcceptedImageTaskError('无法确认异步任务提交结果，请先核对上游记录，不要重复生成。', e);
-    }
-  }
-  let transient = 0;
-  while (Date.now() < expires) {
-    await new Promise(resolve => setTimeout(resolve, Math.min(wait, expires - Date.now())));
-    if (Date.now() >= expires) break;
-    let task;
-    try {
-      task = await callApi(config, `/images/tasks/${encodeURIComponent(id)}`, { method: 'GET' }, { ...context, requestId, onResponse, stage: `${context.stage || 'image'}-poll`, maxAttempts: 1, timeoutMs: Math.min(30_000, expires - Date.now()) });
-      transient = 0;
-    } catch (e) {
-      if (!(e instanceof UpstreamError && ![408,429,500,502,503,504,524].includes(e.status)) && ++transient <= 4) { wait = Math.max(wait, 1000 * 2 ** transient); continue; }
-      throw new AcceptedImageTaskError(`已受理任务，查询失败（${e instanceof UpstreamError ? e.status : '网络异常'}）。`, e);
-    }
-    if (task.status === 'completed') {
-      const item = task.result?.data?.[0] || task.data?.[0];
-      const inline = inlineImageFromBase64(item?.b64_json);
-      if (inline) {
-        logAiEvent({ event: 'upstream_image_inline', requestId, stage: 'image-download', inputImageBytes: Math.floor((inline.length - inline.indexOf(',') - 1) * 0.75), outcome: 'success' });
-        return { imageUrl: inline };
-      }
-      const url = item?.url || task.image_url;
-      try { return { imageUrl: await downloadAsyncImage(url, requestId, Date.now() + 180_000, config.baseUrl) }; }
-      catch (e) { throw new AcceptedImageTaskError('上游已生成，但图片未下载成功。', e); }
-    }
-    if (task.status === 'failed') throw new AcceptedImageTaskError(`异步生图任务失败（HTTP ${Number(task.http_status) || '未知'}）。`);
-    if (task.status !== 'processing') throw new AcceptedImageTaskError('异步任务状态无法识别。');
-    if (task.expires_at > 0) expires = Math.min(deadline, task.expires_at * 1000);
-  }
-  throw new AcceptedImageTaskError('异步任务等待超时或已到期，未重新提交。');
-}
-
 export async function generate(config: GatewayConfig, prompt: string, context: AiCallContext = {}): Promise<ImageResult> {
-  const result = await callImageAsync(config, '/images/generations', { method: 'POST', body: JSON.stringify({ model: config.imageModel, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }) }, { ...context, model: config.imageModel });
-  if (!result.imageUrl) throw new Error('生图接口没有返回图片，请检查当前生图模型配置。');
-  return result;
+  const payload = await callApi(config, '/images/generations', { method: 'POST', body: JSON.stringify({ model: config.imageModel, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }) }, { ...context, model: config.imageModel });
+  const imageUrl = imageFrom(payload);
+  if (!imageUrl) throw new Error('生图接口没有返回图片，请检查当前生图模型配置。');
+  return { imageUrl };
 }
 async function mapConcurrent<T, R>(items: T[], limit: number, mapper: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -553,7 +366,10 @@ async function edit(config: GatewayConfig, images: string | string[], prompt: st
     form.append(sources.length > 1 || styleReference ? 'image[]' : 'image', source, filename);
   });
   if (styleReference) form.append('image[]', styleReference, 'style-reference.jpg');
-  return callImageAsync(config, '/images/edits', { method: 'POST', body: form }, { ...context, model: config.imageModel, inputImageBytes });
+  const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, model: config.imageModel, inputImageBytes });
+  const imageUrl = imageFrom(payload);
+  if (!imageUrl) throw new Error('图片编辑接口没有返回图片。');
+  return { imageUrl };
 }
 
 export async function generatePublicSpaceAnalysis(config: GatewayConfig, image: string, roomName: string, style: string, context: AiCallContext = {}): Promise<ImageResult> {
@@ -577,7 +393,7 @@ export async function generatePlanAnnotation(config: GatewayConfig, floorPlan: s
       return result;
     } catch (error) {
       lastError = error;
-      if ((error as Error & { accepted?: boolean }).accepted || (error instanceof UpstreamError && [400, 401, 403].includes(error.status))) throw error;
+      if (error instanceof UpstreamError && [400, 401, 403].includes(error.status)) throw error;
     }
     if (attempt === 0) logAiEvent({ event: 'plan_annotation_retry', requestId: context.requestId, operation: 'plan-annotation', attempt: 2 });
   }
@@ -624,8 +440,9 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   const basePrompt = String(form.get('prompt'));
   const result = await generateReviewedImage(async correction => {
     form.set('prompt', [basePrompt, correction].filter(Boolean).join('\n'));
-    const result = await callImageAsync(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: adviceMode ? 'advice-image-edit' : 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
-    const imageUrl = result.imageUrl;
+    const payload = await callApi(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: adviceMode ? 'advice-image-edit' : 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
+    const imageUrl = imageFrom(payload);
+    if (!imageUrl) throw new Error('图片编辑接口没有返回图片。');
     return { imageUrl };
   }, candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${roomName}。原始识别证据：${JSON.stringify(request.room || {})}`, { ...context, operation: 'room-image-edit' }, request.roomCrop, request.overview));
   return { ...result, model: config.imageModel };
@@ -653,7 +470,7 @@ async function photoFlow(config: GatewayConfig, request: GenerateRequest, contex
   if (!photo) throw new Error('请先上传一张现场毛坯照片。');
   const prompt = `将这张现场毛坯空间改造成${request.style}风格的室内设计效果图。保留原有墙体、门窗、空间比例和视角，不改变不可移动结构；补充合理的墙面、地面、吊顶、灯光、家具、软装和收纳。${request.prompt || ''}。输出真实室内设计渲染图，干净、自然、适合方案沟通。`;
   try { return { type: 'photo', analysis: await analyze(config, photo, 'photo', context), ...(await edit(config, photo, prompt, { ...context, operation: 'photo-generation', stage: 'photo-image-generation' })) }; }
-  catch (editError) { if ((editError as Error & { accepted?: boolean }).accepted) throw editError; const analysis = await analyze(config, photo, 'photo', context); return { type: 'photo', analysis, ...(await generate(config, `${prompt}\n现场照片分析：${analysis}`, { ...context, operation: 'photo-generation', stage: 'photo-image-generation' })), fallback: String(editError) }; }
+  catch (editError) { const analysis = await analyze(config, photo, 'photo', context); return { type: 'photo', analysis, ...(await generate(config, `${prompt}\n现场照片分析：${analysis}`, { ...context, operation: 'photo-generation', stage: 'photo-image-generation' })), fallback: String(editError) }; }
 }
 
 function updateGenerationJob(job: GenerationJob, updates: Partial<GenerationJob>) {
@@ -758,31 +575,13 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
   };
   const config: GatewayConfig = {
     baseUrl: env.AI_BASE_URL || 'https://codex2api.com', apiKey: env.CODEX2API_API_KEY || env.AI_API_KEY || '', imageApiKey: env.AI_IMAGE_API_KEY,
-    visionModel: env.AI_VISION_MODEL || env.AI_MODEL || 'gpt-6.3-astra', imageModel: env.AI_IMAGE_MODEL || env.IMAGE_MODEL || 'gpt-image-1',
+    visionModel: env.AI_VISION_MODEL || env.AI_MODEL || 'gpt-6.1-sol', imageModel: env.AI_IMAGE_MODEL || env.IMAGE_MODEL || 'gpt-image-1',
     visionFallbackModels: (env.AI_VISION_FALLBACK_MODELS || '').split(',').map(model => model.trim()).filter(Boolean),
     analysisTotalTimeoutMs: timeoutValue('AI_ANALYSIS_TOTAL_TIMEOUT_MS', 300_000),
     analysisTimeoutMs: timeoutValue('AI_ANALYSIS_TIMEOUT_MS', DEFAULT_ANALYSIS_TIMEOUT_MS),
     reviewTimeoutMs: timeoutValue('AI_REVIEW_TIMEOUT_MS', DEFAULT_REVIEW_TIMEOUT_MS),
-    imageMode: env.AI_IMAGE_MODE,
-    birdImageTimeoutMs: timeoutValue('AI_DESIGNER_BIRD_TIMEOUT_MS', DEFAULT_BIRD_IMAGE_TIMEOUT_MS),
     imageTimeoutMs: timeoutValue('AI_IMAGE_TIMEOUT_MS', DEFAULT_IMAGE_TIMEOUT_MS),
   };
-  const roomEditTasks = new AiTaskQueue<RoomEditTaskPayload, ImageResult & { model?: string; review?: StructureReview }>({
-    root: env.AI_TASK_DIR || resolve(homedir(), '.decoration', 'designer-plans', '_ai-tasks'),
-    concurrency: Math.max(1, Number(env.AI_TASK_CONCURRENCY || 1)),
-    processors: {
-      'room-image-edit': async (task) => {
-        try {
-          const result = await editRoomImageRequest(config, task.payload.request, { requestId: task.requestId });
-          await settleHold(task.payload.holdId, CREDIT_COSTS.roomEdit, '方案图片编辑');
-          return result;
-        } catch (error) {
-          await refundHold(task.payload.holdId);
-          throw error;
-        }
-      },
-    },
-  });
   const designer = designerPlanApi(env, async (prompt, images) => {
     const content = [{type:'text',text:prompt}, ...images.map(url=>({type:'image_url',image_url:{url,detail:'high'}}))];
     let failure: unknown;
@@ -791,7 +590,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
       catch(e){failure=e;if(!(e instanceof UpstreamError && [403,404].includes(e.status))) throw e;}
     }
     throw failure;
-  }, async(prompt,images,stage,pending)=>(await edit(config,images,prompt,{operation:'designer-plan',stage,maxAttempts:1,...pending})).imageUrl, (image) => readDesignerSheet(config, image));
+  }, async(prompt,images)=>(await edit(config,images,prompt,{operation:'designer-plan',maxAttempts:1})).imageUrl, (image) => readDesignerSheet(config, image));
   const jobs = new Map<string, GenerationJob>();
   // Inputs are retained only while a partial job can be retried. Never return them from a status endpoint.
   const retryInputs = new Map<string, GenerateRequest>();
@@ -919,31 +718,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
       sendJson(res, 502, { error: error instanceof Error ? error.message : '局部编辑失败，请稍后重试。' });
     }
   };
-  const roomEditTaskMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-    const path = (req.url || '/').split('?')[0].replace(/^\/+/, '');
-    const identity = await resolveIdentity(req);
-    if (!identity) return sendJson(res, 401, { error: '请先登录后再使用 AI 生成功能。' });
-    if (req.method === 'POST' && !path) {
-      if (!config.apiKey) return sendJson(res, 500, { error: '未检测到 CODEX2API_API_KEY 或 AI_API_KEY。' });
-      const requestId = crypto.randomUUID();
-      const request = await readBody(req) as RoomImageEditRequest;
-      const hold = await holdCredits(identity, CREDIT_COSTS.roomEdit, '方案图片编辑');
-      if (!hold.ok) return insufficient(res, hold);
-      try {
-        const task = await roomEditTasks.submit({ requestId, type: 'room-image-edit', owner: identity.userId, payload: { request, holdId: hold.holdId }, stage: 'queued', message: '图片编辑已进入队列。' });
-        return sendJson(res, 202, { taskId: task.id, requestId, status: task.state, message: task.message });
-      } catch (error) {
-        await refundHold(hold.holdId);
-        return sendJson(res, 503, { error: error instanceof Error ? error.message : '图片编辑任务无法排队。', requestId });
-      }
-    }
-    if (req.method === 'GET' && path) {
-      const task = await roomEditTasks.get(path, identity.userId);
-      if (!task) return sendJson(res, 404, { error: '图片编辑任务不存在或已过期。' });
-      return sendJson(res, 200, task);
-    }
-    return next();
-  };  // Coalesce duplicate tabs and reconnects by account + original image + room context.
+  // Coalesce duplicate tabs and reconnects by account + original image + room context.
   const annotationJobs = new Map<string, { promise: Promise<ImageResult>; expires: number; settled: boolean }>();
   const annotationMiddleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     if (req.method !== 'POST') return next();
@@ -1050,7 +825,6 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
     server.middlewares.use('/api/ai/generate', safe(gatewayMiddleware));
     server.middlewares.use('/api/ai/generation-jobs', safe(jobMiddleware));
     server.middlewares.use('/api/ai/edit-room-image', safe(roomEditMiddleware));
-    server.middlewares.use('/api/ai/edit-room-image-jobs', safe(roomEditTaskMiddleware));
     server.middlewares.use('/api/ai/analyze-floorplan', safe(analyzeMiddleware));
     server.middlewares.use('/api/ai/annotate-floorplan', safe(annotationMiddleware));
     server.middlewares.use('/api/ai/public-space-analysis', safe(publicAnalysisMiddleware));

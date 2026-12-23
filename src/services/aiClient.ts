@@ -75,36 +75,6 @@ export async function toSupportedImageDataUrl(image: string): Promise<string> {
   });
 }
 
-export type RoomEditTask = {
-  id: string;
-  requestId: string;
-  state: 'queued' | 'running' | 'succeeded' | 'failed';
-  stage: string;
-  message: string;
-  attempts: number;
-  updatedAt: string;
-  error?: string;
-  result?: { imageUrl: string; model?: string; review?: StructureReview };
-};
-
-async function pollRoomEditTask(taskId: string): Promise<{ imageUrl: string; model: string; review?: StructureReview }> {
-  let missingSince = 0;
-  while (true) {
-    await new Promise(resolve => window.setTimeout(resolve, 1200));
-    const response = await fetch(`/api/ai/edit-room-image-jobs/${encodeURIComponent(taskId)}`, { cache: 'no-store', headers: gatewayIdentityHeaders() });
-    if (response.status === 404) {
-      missingSince ||= Date.now();
-      if (Date.now() - missingSince > 20_000) throw new Error('图片编辑任务已过期或服务已重启，请重新提交。');
-      continue;
-    }
-    if (!response.ok) throw new Error('暂时无法获取图片编辑进度。');
-    missingSince = 0;
-    const task = await response.json() as RoomEditTask;
-    if (task.state === 'succeeded' && task.result?.imageUrl) return { imageUrl: task.result.imageUrl, model: task.result.model || 'configured-image-model', review: task.result.review };
-    if (task.state === 'failed') throw new Error(task.error || '局部编辑失败，请稍后重试。');
-  }
-}
-
 export async function editRoomImage(input: { image: string; mask?: string; editMode?: 'local' | 'advice'; instruction: string; roomName: string; style: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string }): Promise<{ imageUrl: string; model: string; review?: StructureReview }> {
   const [image, floorPlan, overview, roomCrop] = await Promise.all([
     toSupportedImageDataUrl(input.image),
@@ -112,12 +82,10 @@ export async function editRoomImage(input: { image: string; mask?: string; editM
     input.overview ? toSupportedImageDataUrl(input.overview) : undefined,
     input.roomCrop ? toSupportedImageDataUrl(input.roomCrop) : undefined,
   ]);
-  const response = await fetch('/api/ai/edit-room-image-jobs', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ ...input, image, floorPlan, overview, roomCrop }) });
-  const payload = await response.json() as { taskId?: string; imageUrl?: string; model?: string; review?: StructureReview; error?: string };
-  if (!response.ok) throw new Error(payload.error || '图片修改任务创建失败，请稍后重试。');
-  if (payload.imageUrl) return { imageUrl: payload.imageUrl, model: payload.model || 'configured-image-model', review: payload.review };
-  if (!payload.taskId) throw new Error('图片修改任务未返回任务编号。');
-  return pollRoomEditTask(payload.taskId);
+  const response = await fetch('/api/ai/edit-room-image', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ ...input, image, floorPlan, overview, roomCrop }) });
+  const payload = await response.json() as { imageUrl?: string; model?: string; review?: StructureReview; error?: string };
+  if (!response.ok || !payload.imageUrl) throw new Error(payload.error || '图片修改失败，请稍后重试。');
+  return { imageUrl: payload.imageUrl, model: payload.model || 'configured-image-model', review: payload.review };
 }
 export async function analyzeFloorPlan(floorPlan: string, source: PlanSource = 'floorplan', imageMeta?: PlanImageMeta): Promise<FloorPlanAnalysis> {
   const response = await fetch('/api/ai/analyze-floorplan', { method: 'POST', headers: { 'Content-Type': 'application/json', ...gatewayIdentityHeaders() }, body: JSON.stringify({ floorPlan, source, imageMeta }) });
