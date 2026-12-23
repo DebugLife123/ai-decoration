@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { databaseCredits, CREDIT_COSTS } from './databaseCredits.ts';
-import { callImageUpstream, readBody, type GatewayConfig } from './aiGateway.ts';
+import { callImageAsync, readBody, type GatewayConfig } from './aiGateway.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, next: () => void) => Promise<void>;
 const okImage = (v: unknown): v is string => typeof v === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(v);
@@ -19,7 +19,7 @@ async function render(config: GatewayConfig, req: IncomingMessage) {
   const blob = (s:string) => new Blob([Buffer.from(s.slice(s.indexOf(',')+1),'base64')],{type:s.slice(5,s.indexOf(';'))});
   refs.forEach((s,i) => {const image=blob(s);form.append(refs.length===1?'image':'image[]',image,`reference-${i+1}.${image.type.split('/')[1]}`);});
   if(body.mask) form.append('mask',blob(body.mask),'mask.png');
-  return callImageUpstream(config, refs.length ? '/images/edits' : '/images/generations', { method:'POST', body:refs.length ? form : JSON.stringify({...settings,n:1}) }, { operation:'canvas-image', stage:'canvas-image', maxAttempts:1 });
+  return callImageAsync(config, refs.length ? '/images/edits' : '/images/generations', { method:'POST', body:refs.length ? form : JSON.stringify({...settings,n:1}) }, { operation:'canvas-image', stage:'canvas-image', maxAttempts:1 });
 }
 
 export function hostedCanvasGateway(env:Record<string,string>, config:GatewayConfig): Handler {

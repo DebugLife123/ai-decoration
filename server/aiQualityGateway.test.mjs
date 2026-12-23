@@ -18,7 +18,7 @@ async function scenario(statuses, work){
    const prompt=String(init.body.get('prompt'));
    const kind=init.body.has('mask') || prompt.includes('本次按修改建议改图')?'edit':prompt.includes('本张只生成“客厅”')?'room':'cover';
    const index=counters[kind]=(counters[kind]||0)+1;
-   calls.push({kind,prompt,hasMask:init.body.has('mask'),images:await Promise.all(init.body.getAll('image[]').map(async file=>({name:file.name,text:await file.text()})))});const b64=Buffer.concat([Buffer.from('iVBORw0KGgo=', 'base64'), Buffer.from(`${kind}-${index}`)]).toString('base64');assets.set(`data:image/png;base64,${b64}`,kind);
+   calls.push({kind,prompt,hasMask:init.body.has('mask'),images:await Promise.all(init.body.getAll('image[]').map(async file=>({name:file.name,text:await file.text()})))});const b64=Buffer.from(`${kind}-${index}`).toString('base64');assets.set(`data:image/png;base64,${b64}`,kind);
    return response({data:[{b64_json:b64}]});
   }
   if(path.endsWith('/chat/completions')){
