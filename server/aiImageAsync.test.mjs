@@ -36,3 +36,16 @@ test('async image download refuses non-HTTPS redirect targets', async()=>{
   const original=globalThis.fetch;globalThis.fetch=async(url)=>{const target=String(url);if(target.endsWith('/images/edits/async'))return Response.json({id:'imgtask-insecure',status:'processing'},{status:202,headers:{'retry-after':'0'}});if(target.endsWith('/images/tasks/imgtask-insecure'))return Response.json({status:'completed',image_url:'https://mock.invalid/image.png'});if(target==='https://mock.invalid/image.png')return new Response(null,{status:302,headers:{location:'http://mock.invalid/image.png'}});throw new Error('redirect target must not be fetched');};
   try {await assert.rejects(callImageAsync(config,'/images/edits',{method:'POST',body:new FormData()}),e=>e instanceof AcceptedImageTaskError&&e.accepted&&/HTTPS/.test(String(e.cause?.message)));} finally {globalThis.fetch=original;}
 });
+
+
+test('completed task returns HTTPS image URL to browser without gateway download when enabled', async()=>{
+  const original=globalThis.fetch; const calls=[];
+  globalThis.fetch=async(url,init)=>{const target=String(url);calls.push(target);if(target.endsWith('/images/edits/async'))return Response.json({id:'imgtask-url',status:'processing'},{status:202,headers:{'retry-after':'0'}});if(target.endsWith('/images/tasks/imgtask-url'))return Response.json({status:'completed',image_url:'https://images.cdn.example/generated.png?sig=temporary'});throw new Error('gateway must not fetch the image URL: '+target);};
+  try {const result=await callImageAsync({...config,imageDeliveryMode:'remote-url'},'/images/edits',{method:'POST',body:new FormData()},{imageDelivery:'remote-url'});assert.equal(result.imageUrl,'https://images.cdn.example/generated.png?sig=temporary');assert.equal(result.delivery,'remote-url');assert.equal(calls.length,2);assert.equal(calls.some(url=>url.includes('cdn.example')),false);} finally {globalThis.fetch=original;}
+});
+
+test('remote URL mode still prefers inline base64 from the completed task', async()=>{
+  const original=globalThis.fetch; const bytes=Buffer.from([137,80,78,71,13,10,26,10,1,2]);let imageFetches=0;
+  globalThis.fetch=async(url)=>{const target=String(url);if(target.endsWith('/images/edits/async'))return Response.json({id:'imgtask-url-b64',status:'processing'},{status:202,headers:{'retry-after':'0'}});if(target.endsWith('/images/tasks/imgtask-url-b64'))return Response.json({status:'completed',result:{data:[{b64_json:bytes.toString('base64'),url:'https://cdn.example/image.png'}]}});imageFetches++;throw new Error('unexpected image fetch');};
+  try {const result=await callImageAsync({...config,imageDeliveryMode:'remote-url'},'/images/edits',{method:'POST',body:new FormData()},{imageDelivery:'remote-url'});assert.equal(result.imageUrl,'data:image/png;base64,'+bytes.toString('base64'));assert.equal(result.delivery,undefined);assert.equal(imageFetches,0);} finally {globalThis.fetch=original;}
+});

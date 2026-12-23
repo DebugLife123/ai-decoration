@@ -22,7 +22,8 @@ function insufficient(res: ServerResponse, result: { required: number; balance: 
   return sendJson(res, 402, { error: `积分不足：本次需要 ${result.required} 积分，当前余额 ${result.balance}。请联系管理员核对余额。`, code: 'INSUFFICIENT_CREDITS', required: result.required, balance: result.balance });
 }
 
-export type GatewayConfig = { baseUrl: string; apiKey: string; imageApiKey?: string; visionModel: string; imageModel: string; analysisTimeoutMs?: number; visionFallbackModels?: string[]; analysisTotalTimeoutMs?: number; reviewTimeoutMs?: number; imageTimeoutMs?: number; birdImageTimeoutMs?: number; imageMode?: string };
+export type ImageDelivery = 'inline' | 'remote-url';
+export type GatewayConfig = { baseUrl: string; apiKey: string; imageApiKey?: string; visionModel: string; imageModel: string; analysisTimeoutMs?: number; visionFallbackModels?: string[]; analysisTotalTimeoutMs?: number; reviewTimeoutMs?: number; imageTimeoutMs?: number; birdImageTimeoutMs?: number; imageMode?: string; imageDeliveryMode?: ImageDelivery | 'download' };
 type RoomBounds = { x: number; y: number; width: number; height: number };
 type RoomEvidence = { type: string; detail: string };
 type IdentifiedRoom = { id?: string; name: string; description: string; suggestedName?: string; confidence?: number | null; status?: 'confirmed' | 'identified' | 'unknown'; evidence?: RoomEvidence[]; adjacentTo?: string[]; bounds?: RoomBounds | null };
@@ -31,8 +32,8 @@ type GenerateRequest = { mode: 'photo' | 'floorplan'; style: string; prompt?: st
 type AnalyzeRequest = { floorPlan?: string; imageMeta?: PlanImageMeta; source?: 'cad' | 'floorplan' };
 type RoomImageEditRequest = { editMode?: 'local' | 'advice'; image?: string; mask?: string; instruction?: string; roomName?: string; style?: string; floorPlan?: string; overview?: string; room?: IdentifiedRoom; roomCrop?: string };
 type RoomEditTaskPayload = { request: RoomImageEditRequest; holdId: { owner: string; id: string } };
-type ImageResult = { imageUrl: string };
-type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; resumeId?: string; checkpoint?: (id: string) => Promise<void>; onResponse?: (r: Response) => void; maxAttempts?: number; timeoutMs?: number };
+export type ImageResult = { imageUrl: string; delivery?: ImageDelivery };
+type AiCallContext = { requestId?: string; operation?: string; stage?: string; model?: string; inputImageBytes?: number; resumeId?: string; checkpoint?: (id: string) => Promise<void>; onResponse?: (r: Response) => void; maxAttempts?: number; timeoutMs?: number; imageDelivery?: ImageDelivery };
 type GenerationJob = {
   id: string;
   requestId: string;
@@ -375,6 +376,19 @@ class ImageDownloadError extends Error {
   constructor(message: string, retryable = false) { super(message); this.name = 'ImageDownloadError'; this.retryable = retryable; }
 }
 
+function configuredBrowserDelivery(config: GatewayConfig, context: AiCallContext): AiCallContext {
+  return config.imageDeliveryMode === 'remote-url' ? { ...context, imageDelivery: 'remote-url' } : context;
+}
+
+function validateBrowserImageUrl(value: string): URL {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error('异步生图任务返回了无效图片地址。'); }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw new Error('异步生图图片地址不是安全的 HTTPS 地址。');
+  }
+  return url;
+}
+
 function validateImageUrl(value: string, baseOrigin: string): URL {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error('异步生图任务返回了无效图片地址。'); }
@@ -514,7 +528,18 @@ export async function callImageAsync(config: GatewayConfig, path: '/images/edits
         return { imageUrl: inline };
       }
       const url = item?.url || task.image_url;
-      try { return { imageUrl: await downloadAsyncImage(url, requestId, Date.now() + 180_000, config.baseUrl) }; }
+      if (context.imageDelivery === 'remote-url') {
+        try {
+          // Return the completed provider URL as-is so the browser performs the image GET.
+          // Do not log the URL: signed provider URLs may contain temporary credentials.
+          const browserUrl = validateBrowserImageUrl(String(url || '')).href;
+          logAiEvent({ event: 'upstream_image_url_passthrough', requestId, stage: 'image-delivery', outcome: 'success' });
+          return { imageUrl: browserUrl, delivery: 'remote-url' };
+        } catch (e) {
+          throw new AcceptedImageTaskError('上游已生成，但返回的图片地址无效。', e);
+        }
+      }
+      try { return { imageUrl: await downloadAsyncImage(url, requestId, Date.now() + 180_000, config.baseUrl), delivery: 'inline' }; }
       catch (e) { throw new AcceptedImageTaskError('上游已生成，但图片未下载成功。', e); }
     }
     if (task.status === 'failed') throw new AcceptedImageTaskError(`异步生图任务失败（HTTP ${Number(task.http_status) || '未知'}）。`);
@@ -525,7 +550,7 @@ export async function callImageAsync(config: GatewayConfig, path: '/images/edits
 }
 
 export async function generate(config: GatewayConfig, prompt: string, context: AiCallContext = {}): Promise<ImageResult> {
-  const result = await callImageAsync(config, '/images/generations', { method: 'POST', body: JSON.stringify({ model: config.imageModel, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }) }, { ...context, model: config.imageModel });
+  const result = await callImageAsync(config, '/images/generations', { method: 'POST', body: JSON.stringify({ model: config.imageModel, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }) }, configuredBrowserDelivery(config, { ...context, model: config.imageModel }));
   if (!result.imageUrl) throw new Error('生图接口没有返回图片，请检查当前生图模型配置。');
   return result;
 }
@@ -559,7 +584,7 @@ async function edit(config: GatewayConfig, images: string | string[], prompt: st
 export async function generatePublicSpaceAnalysis(config: GatewayConfig, image: string, roomName: string, style: string, context: AiCallContext = {}): Promise<ImageResult> {
   if (!/^data:image\/(png|jpeg|webp);base64,/.test(image) || imageByteLength(image) > 24 * 1024 * 1024) throw new Error('公共区分析需要有效的空间效果图（不超过24MB）。');
   const prompt = `分析输入的住宅公共区效果图，生成一份住宅空间家居搭配分析图，以3D立体轴测角度的爆炸图展示，清晰标注每件家具的名称，同时给出配色参考。每个材质的纹理缩略图排列在右侧，各部分均配有清晰中英文标注，注明结构名称与功能说明，整体布局兼具专业性与视觉逻辑性，呈现清晰、整洁且具有科技感的解析示意图。纯白色背景。语言硬性要求：所有标题、家具名、材质名和功能说明仅使用简体中文与英文双语，简体中文在上、英文在下；禁止俄文、西里尔字母及其他语言，不要把中文翻译成俄文。标题使用“公共区空间爆炸分析 / Living Space Exploded Analysis”，固定标签使用“沙发 / Sofa”“茶几 / Coffee Table”“电视柜 / TV Cabinet”“吊顶 / Ceiling”“材质参考 / Material Reference”“配色参考 / Color Palette”。输出前逐项检查所有中文标签确实为简体汉字。空间：${roomName}；风格：${style}。必须以输入效果图为唯一设计依据，保留其家具种类、数量、形态、相对位置、材质、颜色及可见墙窗关系，禁止换成其他房间或添加输入图不可见的家具。仅为分析展示适度拆开天花、墙面及家具层次，使用细引线连接标注；不可把拆解示意当作实际拆墙方案。右侧材质缩略图应来自图中可见材质，底部为配色色卡及简短搭配说明。中英文文字清晰、避免遮挡主体，所有标注和色卡完整保留在画面内。未能判断的材质用“参考”措辞，不编造品牌、型号、精确尺寸或施工参数。`;
-  return edit(config, image, prompt, { ...context, operation: 'public-space-analysis', stage: 'public-space-analysis' });
+  return edit(config, image, prompt, configuredBrowserDelivery(config, { ...context, operation: 'public-space-analysis', stage: 'public-space-analysis' }));
 }
 
 /** The report drawing is an image edit of the uploaded plan, independent of optional room bounds. */
@@ -571,7 +596,7 @@ export async function generatePlanAnnotation(config: GatewayConfig, floorPlan: s
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const result = await edit(config, floorPlan, prompt, { ...context, operation: 'plan-annotation', stage: 'plan-annotation-image', maxAttempts: 1 });
+      const result = await edit(config, floorPlan, prompt, configuredBrowserDelivery(config, { ...context, operation: 'plan-annotation', stage: 'plan-annotation-image', maxAttempts: 1 }));
       if (result.imageUrl === floorPlan) throw new Error('图像模型返回了未标注的原图。');
       // The generated annotation is used directly; no vision review or review-driven regeneration.
       return result;
@@ -624,7 +649,7 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   const basePrompt = String(form.get('prompt'));
   const result = await generateReviewedImage(async correction => {
     form.set('prompt', [basePrompt, correction].filter(Boolean).join('\n'));
-    const result = await callImageAsync(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: adviceMode ? 'advice-image-edit' : 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
+    const result = await callImageAsync(config, '/images/edits', { method: 'POST', body: form }, configuredBrowserDelivery(config, { ...context, operation: 'room-image-edit', stage: adviceMode ? 'advice-image-edit' : 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes }));
     const imageUrl = result.imageUrl;
     return { imageUrl };
   }, candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${roomName}。原始识别证据：${JSON.stringify(request.room || {})}`, { ...context, operation: 'room-image-edit' }, request.roomCrop, request.overview));
@@ -652,7 +677,7 @@ async function photoFlow(config: GatewayConfig, request: GenerateRequest, contex
   const photo = request.photo || request.photos?.[0];
   if (!photo) throw new Error('请先上传一张现场毛坯照片。');
   const prompt = `将这张现场毛坯空间改造成${request.style}风格的室内设计效果图。保留原有墙体、门窗、空间比例和视角，不改变不可移动结构；补充合理的墙面、地面、吊顶、灯光、家具、软装和收纳。${request.prompt || ''}。输出真实室内设计渲染图，干净、自然、适合方案沟通。`;
-  try { return { type: 'photo', analysis: await analyze(config, photo, 'photo', context), ...(await edit(config, photo, prompt, { ...context, operation: 'photo-generation', stage: 'photo-image-generation' })) }; }
+  try { return { type: 'photo', analysis: await analyze(config, photo, 'photo', context), ...(await edit(config, photo, prompt, configuredBrowserDelivery(config, { ...context, operation: 'photo-generation', stage: 'photo-image-generation' }))) }; }
   catch (editError) { if ((editError as Error & { accepted?: boolean }).accepted) throw editError; const analysis = await analyze(config, photo, 'photo', context); return { type: 'photo', analysis, ...(await generate(config, `${prompt}\n现场照片分析：${analysis}`, { ...context, operation: 'photo-generation', stage: 'photo-image-generation' })), fallback: String(editError) }; }
 }
 
@@ -759,6 +784,7 @@ export function createAiGatewayPlugin(env: Record<string, string>): Plugin {
   const config: GatewayConfig = {
     baseUrl: env.AI_BASE_URL || 'https://codex2api.com', apiKey: env.CODEX2API_API_KEY || env.AI_API_KEY || '', imageApiKey: env.AI_IMAGE_API_KEY,
     visionModel: env.AI_VISION_MODEL || env.AI_MODEL || 'gpt-6.3-astra', imageModel: env.AI_IMAGE_MODEL || env.IMAGE_MODEL || 'gpt-image-1',
+    imageDeliveryMode: env.AI_IMAGE_DELIVERY_MODE === 'remote-url' ? 'remote-url' : 'download',
     visionFallbackModels: (env.AI_VISION_FALLBACK_MODELS || '').split(',').map(model => model.trim()).filter(Boolean),
     analysisTotalTimeoutMs: timeoutValue('AI_ANALYSIS_TOTAL_TIMEOUT_MS', 300_000),
     analysisTimeoutMs: timeoutValue('AI_ANALYSIS_TIMEOUT_MS', DEFAULT_ANALYSIS_TIMEOUT_MS),
