@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { createServer, request } from 'node:http';
 import { generatePlanAnnotation, createAiGatewayPlugin } from './aiGateway.ts';
 const config={baseUrl:'http://model.invalid',apiKey:'vision-key',imageApiKey:'image-key',visionModel:'vision',imageModel:'image',imageTimeoutMs:1000,reviewTimeoutMs:1000};
-const floorPlan='data:image/png;base64,YQ==';
+const floorPlan='data:image/png;base64,iVBORw0KGgo=';
 const rooms=[{id:'r1',name:'客厅',description:'原图客厅',bounds:null},{id:'r2',name:'卧室',description:'原图卧室',bounds:null}];
-const rendered=()=>new Response(JSON.stringify({data:[{b64_json:'YW5ub3RhdGVk'}]}));
+const rendered=()=>new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoA'}]}));
 async function mocked(fetcher,work){const original=globalThis.fetch;globalThis.fetch=fetcher;try{await work();}finally{globalThis.fetch=original;}}
 test('平面解析只调用生图接口，直接使用结果，不调用视觉复核或自动纠图',async()=>{
  const paths=[];
@@ -14,7 +14,7 @@ test('平面解析只调用生图接口，直接使用结果，不调用视觉�
   assert.equal(init.headers.Authorization,'Bearer image-key');assert.equal(init.body.get('model'),'image');
   assert.ok(init.body.get('image') instanceof Blob);assert.match(init.body.get('prompt'),/不依赖外部坐标/);assert.match(init.body.get('prompt'),/E9DCC8/);
   return rendered();
- },async()=>{assert.equal((await generatePlanAnnotation(config,floorPlan,rooms)).imageUrl,'data:image/png;base64,YW5ub3RhdGVk');assert.equal(paths.length,1);});
+ },async()=>{assert.equal((await generatePlanAnnotation(config,floorPlan,rooms)).imageUrl,'data:image/png;base64,iVBORw0KGgoA');assert.equal(paths.length,1);});
 });
 test('图片接口持续失败最多尝试两次，不伪造成功结果',async()=>{
  let calls=0;await mocked(async url=>{assert.ok(url.endsWith('/images/edits'));calls++;return new Response('',{status:503});},async()=>{await assert.rejects(generatePlanAnnotation(config,floorPlan,rooms));assert.equal(calls,2);});
@@ -35,4 +35,4 @@ test('自动标注端点需要登录，合并重复请求，跨账号隔离且�
  });}finally{await new Promise(resolve=>server.close(resolve));}
 });
 
-test('上游返回同一张原图也不能通过，自动尝试后明确失败',async()=>{let calls=0;await mocked(async()=>{calls++;return new Response(JSON.stringify({data:[{b64_json:'YQ=='}]}));},async()=>{await assert.rejects(generatePlanAnnotation(config,floorPlan,rooms),/未标注的原图/);assert.equal(calls,2);});});
+test('上游返回同一张原图也不能通过，自动尝试后明确失败',async()=>{let calls=0;await mocked(async()=>{calls++;return new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgo='}]}));},async()=>{await assert.rejects(generatePlanAnnotation(config,floorPlan,rooms),/未标注的原图/);assert.equal(calls,2);});});

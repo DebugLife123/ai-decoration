@@ -119,22 +119,6 @@ function inlineImageFromBase64(value: unknown): string | null {
   return mime ? `data:${mime};base64,${value}` : null;
 }
 
-export function imageFrom(payload: any): string | null {
-  const item = payload?.data?.[0];
-  if (typeof item?.b64_json === 'string' && item.b64_json.length > 0) {
-    const mime = item.b64_json.startsWith('/9j/')
-      ? 'image/jpeg'
-      : item.b64_json.startsWith('iVBORw0KGgo')
-        ? 'image/png'
-        : item.b64_json.startsWith('UklGR')
-          ? 'image/webp'
-          : 'image/png';
-    return `data:${mime};base64,${item.b64_json}`;
-  }
-  if (typeof item?.url === 'string') return item.url;
-  return typeof payload?.image_url === 'string' ? payload.image_url : null;
-}
-
 // Never expose upstream HTML, credentials, or provider internals to the browser.
 export function upstreamErrorMessage(status: number): string {
   if ([408, 504, 524].includes(status)) return `模型服务响应超时（${status}），本次识别未完成，请稍后重试。`;
@@ -465,12 +449,18 @@ async function downloadAsyncImage(imageUrl: string, requestId: string, deadline:
   throw lastError instanceof Error ? lastError : new Error('异步图片下载失败。');
 }
 
-export async function callImageAsync(config: GatewayConfig, path: '/images/edits' | '/images/generations', init: RequestInit, context: AiCallContext = {}): Promise<ImageResult> {
+export async function callImageUpstream(config: GatewayConfig, path: '/images/edits' | '/images/generations', init: RequestInit, context: AiCallContext = {}): Promise<ImageResult> {
   const requestId = context.requestId || crypto.randomUUID();
-  const asyncMode = config.imageMode === 'async' || (config.imageMode !== 'sync' && ['https://www.codex2api.com', 'https://codex2api.com'].includes(new URL(config.baseUrl).origin));
-  if (!asyncMode && !context.resumeId) {
-    const imageUrl = imageFrom(await callApi(config, path, init, context));
-    if (!imageUrl) throw new Error('模型未返回图片。');
+  // The browser polls our business job, not the provider. Keep old checkpoints resumable.
+  if (config.imageMode !== 'async' && !context.resumeId) {
+    const payload = await callApi(config, path, init, { ...context, requestId, maxAttempts: 1 }).catch(error => {
+      if (error instanceof AiDeadlineError || error instanceof AiConnectionError) {
+        throw new AcceptedImageTaskError('同步生图连接中断或超时，无法确认上游结果，未重新提交。', error);
+      }
+      throw error;
+    });
+    const imageUrl = inlineImageFromBase64(payload?.data?.[0]?.b64_json);
+    if (!imageUrl) throw new AcceptedImageTaskError('同步生图响应缺少有效的 b64_json 图片，未下载外链或重新提交。');
     return { imageUrl };
   }
   const budget = context.stage === 'designer-bird-image' ? config.birdImageTimeoutMs || DEFAULT_BIRD_IMAGE_TIMEOUT_MS : config.imageTimeoutMs || DEFAULT_IMAGE_TIMEOUT_MS;
@@ -525,7 +515,7 @@ export async function callImageAsync(config: GatewayConfig, path: '/images/edits
 }
 
 export async function generate(config: GatewayConfig, prompt: string, context: AiCallContext = {}): Promise<ImageResult> {
-  const result = await callImageAsync(config, '/images/generations', { method: 'POST', body: JSON.stringify({ model: config.imageModel, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }) }, { ...context, model: config.imageModel });
+  const result = await callImageUpstream(config, '/images/generations', { method: 'POST', body: JSON.stringify({ model: config.imageModel, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }) }, { ...context, model: config.imageModel });
   if (!result.imageUrl) throw new Error('生图接口没有返回图片，请检查当前生图模型配置。');
   return result;
 }
@@ -553,7 +543,7 @@ async function edit(config: GatewayConfig, images: string | string[], prompt: st
     form.append(sources.length > 1 || styleReference ? 'image[]' : 'image', source, filename);
   });
   if (styleReference) form.append('image[]', styleReference, 'style-reference.jpg');
-  return callImageAsync(config, '/images/edits', { method: 'POST', body: form }, { ...context, model: config.imageModel, inputImageBytes });
+  return callImageUpstream(config, '/images/edits', { method: 'POST', body: form }, { ...context, model: config.imageModel, inputImageBytes });
 }
 
 export async function generatePublicSpaceAnalysis(config: GatewayConfig, image: string, roomName: string, style: string, context: AiCallContext = {}): Promise<ImageResult> {
@@ -624,7 +614,7 @@ async function editRoomImageRequest(config: GatewayConfig, request: RoomImageEdi
   const basePrompt = String(form.get('prompt'));
   const result = await generateReviewedImage(async correction => {
     form.set('prompt', [basePrompt, correction].filter(Boolean).join('\n'));
-    const result = await callImageAsync(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: adviceMode ? 'advice-image-edit' : 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
+    const result = await callImageUpstream(config, '/images/edits', { method: 'POST', body: form }, { ...context, operation: 'room-image-edit', stage: adviceMode ? 'advice-image-edit' : 'local-image-edit', model: config.imageModel, inputImageBytes: imageSize + referenceBytes });
     const imageUrl = result.imageUrl;
     return { imageUrl };
   }, candidate => reviewStructureImage(config, candidate, request.floorPlan, `目标空间：${roomName}。原始识别证据：${JSON.stringify(request.room || {})}`, { ...context, operation: 'room-image-edit' }, request.roomCrop, request.overview));
