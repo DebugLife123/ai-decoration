@@ -19,7 +19,7 @@ async function render(config: GatewayConfig, req: IncomingMessage) {
   const blob = (s:string) => new Blob([Buffer.from(s.slice(s.indexOf(',')+1),'base64')],{type:s.slice(5,s.indexOf(';'))});
   refs.forEach((s,i) => {const image=blob(s);form.append(refs.length===1?'image':'image[]',image,`reference-${i+1}.${image.type.split('/')[1]}`);});
   if(body.mask) form.append('mask',blob(body.mask),'mask.png');
-  return callImageAsync(config, refs.length ? '/images/edits' : '/images/generations', { method:'POST', body:refs.length ? form : JSON.stringify({...settings,n:1}) }, { operation:'canvas-image', stage:'canvas-image', maxAttempts:1, ...(config.imageDeliveryMode === 'remote-url' ? { imageDelivery: 'remote-url' as const } : {}) });
+  return callImageAsync(config, refs.length ? '/images/edits' : '/images/generations', { method:'POST', body:refs.length ? form : JSON.stringify({...settings,n:1}) }, { operation:'canvas-image', stage:'canvas-image', maxAttempts:1 });
 }
 
 export function hostedCanvasGateway(env:Record<string,string>, config:GatewayConfig): Handler {
